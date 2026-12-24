@@ -2,7 +2,7 @@
 //! invoices, calculated by dokkan-core.
 
 use crate::{day_number, Db, DbError, DbResult};
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use dokkan_core::parties::{
     aging, statement, AgingBuckets, OpenItem, PartyId, PartyMovement, Statement,
 };
@@ -454,5 +454,126 @@ impl Db {
         .fetch_one(&self.pool)
         .await?;
         Ok(balance)
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ItemMovementRow {
+    pub business_date: NaiveDate,
+    pub created_at: DateTime<Utc>,
+    pub kind: String,
+    pub document_type: String,
+    pub sequence: Option<i64>,
+    pub party_name: Option<String>,
+    pub user_name: Option<String>,
+    /// Signed: inbound positive, outbound negative (base units).
+    pub quantity: Decimal,
+    pub unit_cost: Decimal,
+    pub total_cost: Decimal,
+    pub balance_after: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ItemMovement {
+    pub opening: Decimal,
+    pub total_in: Decimal,
+    pub total_out: Decimal,
+    pub closing: Decimal,
+    pub rows: Vec<ItemMovementRow>,
+}
+
+impl Db {
+    /// Full ledger for one item in one warehouse: opening balance,
+    /// every movement in the period with a running balance, closing.
+    pub async fn item_movement(
+        &self,
+        company_id: Uuid,
+        warehouse_id: Uuid,
+        item_id: Uuid,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> DbResult<ItemMovement> {
+        let opening: Decimal = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(CASE WHEN kind = 'inbound' THEN quantity ELSE -quantity END), 0)
+               FROM stock_movements
+              WHERE company_id = $1 AND warehouse_id = $2 AND item_id = $3
+                AND business_date < $4",
+        )
+        .bind(company_id)
+        .bind(warehouse_id)
+        .bind(item_id)
+        .bind(from)
+        .fetch_one(&self.pool)
+        .await?;
+        #[derive(sqlx::FromRow)]
+        struct Raw {
+            business_date: NaiveDate,
+            created_at: DateTime<Utc>,
+            kind: String,
+            document_type: String,
+            sequence: Option<i64>,
+            party_name: Option<String>,
+            user_name: Option<String>,
+            quantity: Decimal,
+            unit_cost: Decimal,
+            total_cost: Decimal,
+        }
+        let raw = sqlx::query_as::<_, Raw>(
+            "SELECT m.business_date, m.created_at, m.kind, m.document_type,
+                    i.sequence, p.name AS party_name,
+                    COALESCE(NULLIF(u.name, ''), u.email) AS user_name,
+                    m.quantity, m.unit_cost, m.total_cost
+               FROM stock_movements m
+               LEFT JOIN invoices i
+                 ON i.company_id = m.company_id AND i.id = m.document_id
+               LEFT JOIN parties p
+                 ON p.company_id = m.company_id AND p.id = i.party_id
+               LEFT JOIN users u
+                 ON u.company_id = m.company_id AND u.id = m.created_by
+              WHERE m.company_id = $1 AND m.warehouse_id = $2 AND m.item_id = $3
+                AND m.business_date BETWEEN $4 AND $5
+              ORDER BY m.business_date, m.created_at, m.id",
+        )
+        .bind(company_id)
+        .bind(warehouse_id)
+        .bind(item_id)
+        .bind(from)
+        .bind(to)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut balance = opening;
+        let mut total_in = Decimal::ZERO;
+        let mut total_out = Decimal::ZERO;
+        let mut rows = Vec::with_capacity(raw.len());
+        for row in raw {
+            let signed = if row.kind == "inbound" {
+                total_in += row.quantity;
+                row.quantity
+            } else {
+                total_out += row.quantity;
+                -row.quantity
+            };
+            balance += signed;
+            rows.push(ItemMovementRow {
+                business_date: row.business_date,
+                created_at: row.created_at,
+                kind: row.kind,
+                document_type: row.document_type,
+                sequence: row.sequence,
+                party_name: row.party_name,
+                user_name: row.user_name,
+                quantity: signed,
+                unit_cost: row.unit_cost,
+                total_cost: row.total_cost,
+                balance_after: balance,
+            });
+        }
+        Ok(ItemMovement {
+            opening,
+            total_in,
+            total_out,
+            closing: balance,
+            rows,
+        })
     }
 }

@@ -70,6 +70,21 @@ fn find_pg_bin() -> Option<PathBuf> {
         .find(|dir| dir.join(format!("initdb{EXE_SUFFIX}")).exists())
 }
 
+fn find_web_dir() -> Option<PathBuf> {
+    if let Some(dir) = env_path("DOKKAN_WEB_DIR") {
+        return Some(dir);
+    }
+    let base = exe_dir();
+    let candidates = [
+        base.join("resources/web"),
+        base.join("../resources/web"),
+        base.join("web"),
+    ];
+    candidates
+        .into_iter()
+        .find(|dir| dir.join("index.html").exists())
+}
+
 fn find_server_bin() -> PathBuf {
     if let Some(path) = env_path("DOKKAN_SERVER_BIN") {
         return path;
@@ -262,7 +277,14 @@ fn run() -> Result<(), String> {
         .env("JWT_SECRET", &secrets.jwt_secret)
         .env("DOKKAN_HOME", &home)
         .env("DOKKAN_PG_BIN", &pg_bin)
-        .env("BIND_ADDR", format!("127.0.0.1:{api_port}"))
+        .env(
+            "BIND_ADDR",
+            format!(
+                "{}:{api_port}",
+                std::env::var("DOKKAN_BIND").unwrap_or_else(|_| "0.0.0.0".to_string())
+            ),
+        )
+        .envs(find_web_dir().map(|dir| ("DOKKAN_WEB_DIR", dir)))
         .stdout(Stdio::from(server_log))
         .stderr(Stdio::from(server_log_err))
         .spawn()

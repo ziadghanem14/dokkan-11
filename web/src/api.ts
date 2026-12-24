@@ -4,9 +4,15 @@
 // Inside the standalone desktop app the embedded server listens on
 // 18080; in browser development the dev server is on 8080.
 const IN_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+// In a phone/PC browser the UI is served by dokkan-server itself, so the
+// API is the same origin. Vite dev (5173) still talks to the dev server.
+const BROWSER_API =
+  typeof window !== 'undefined' && window.location.port !== '5173'
+    ? window.location.origin
+    : 'http://127.0.0.1:8080';
 export const API_URL =
   (import.meta.env.VITE_API_URL as string | undefined) ??
-  (IN_TAURI ? 'http://127.0.0.1:18080' : 'http://127.0.0.1:8080');
+  (IN_TAURI ? 'http://127.0.0.1:18080' : BROWSER_API);
 
 export interface Tokens {
   access_token: string;

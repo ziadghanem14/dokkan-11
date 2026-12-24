@@ -1,4 +1,4 @@
-import { DatabaseBackup, Lock, Plus, RotateCcw } from 'lucide-react';
+import { DatabaseBackup, Lock, Plus, RotateCcw, Smartphone } from 'lucide-react';
 import { useState } from 'react';
 import { get, post, type BackupInfo, type Branch, type Warehouse } from '../api';
 import { Modal, PageHeader } from '../components/ui';
@@ -153,6 +153,33 @@ export default function Settings() {
             ) : (
               <p className="text-sm text-stone-400">قفل الفترة محتاج صلاحية قفل الفترة من المالك</p>
             )}
+          </section>
+
+          <section className="card p-5">
+            <h2 className="mb-1 flex items-center gap-2 font-bold">
+              <Smartphone className="h-5 w-5 text-brand-700" />
+              الدخول من الموبايل أو أي متصفح
+            </h2>
+            <div className="space-y-2 text-sm leading-relaxed text-stone-500">
+              <p>
+                وانت على نفس شبكة المحل، افتح من موبايلك أو أي جهاز:
+                <span className="mx-1 rounded bg-paper px-2 py-0.5 font-bold text-ink" dir="ltr">
+                  http://عنوان-الجهاز:18080
+                </span>
+                وسجل بنفس حسابك وصلاحياتك. عنوان الجهاز هتلاقيه في إعدادات الشبكة على جهاز المحل
+                (شكله 192.168.x.x).
+              </p>
+              <p>
+                من بره المحل: ثبت Tailscale على جهاز المحل وموبايلك بنفس الحساب، وافتح
+                عنوان الجهاز اللي Tailscale هيدهولك (شكله 100.x.x.x) بنفس البورت 18080.
+                كده الدخول من بره بيبقى خاص بيك بس.
+              </p>
+              <p className="font-semibold text-brick">
+                ما تفتحش البورت ده على الراوتر للإنترنت العام، وخلي كلمات سر الحسابات قوية،
+                لأن أي حد على شبكة المحل يقدر يوصل لصفحة الدخول.
+              </p>
+              <p>البرنامج على جهاز المحل لازم يكون مفتوح عشان الدخول من الموبايل يشتغل.</p>
+            </div>
           </section>
 
           <BackupSection canManage={canBackup} />

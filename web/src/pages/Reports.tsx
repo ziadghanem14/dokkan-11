@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { get, type Aging, type Party, type Statement } from '../api';
+import { get, type Aging, type Item, type Party, type Statement } from '../api';
 import { Empty, ErrorBox, Field, Loading, PageHeader } from '../components/ui';
-import { Decimal, addDaysIso, money, todayIso } from '../format';
+import { Decimal, addDaysIso, money, qty, todayIso } from '../format';
+import { useSession } from '../context';
 import { useLoad } from '../hooks';
 
 const accountNames: Record<string, string> = {
@@ -209,13 +210,14 @@ function AccountsTab() {
 }
 
 
-type ReportTab = 'accounts' | 'profit' | 'analysis';
+type ReportTab = 'accounts' | 'profit' | 'analysis' | 'movement';
 
 export default function Reports() {
   const [tab, setTab] = useState<ReportTab>('profit');
   const tabs: Array<[ReportTab, string]> = [
     ['profit', 'أرباح وخسائر'],
     ['analysis', 'تحليل مبيعات ومشتريات'],
+    ['movement', 'حركة الأصناف'],
     ['accounts', 'كشف حساب وميزان'],
   ];
   return (
@@ -235,6 +237,7 @@ export default function Reports() {
       {tab === 'accounts' && <AccountsTab />}
       {tab === 'profit' && <ProfitLossTab />}
       {tab === 'analysis' && <AnalysisTab />}
+      {tab === 'movement' && <ItemMovementTab />}
     </div>
   );
 }
@@ -461,3 +464,192 @@ function AnalysisTab() {
 }
 
 
+
+const MOVEMENT_LABEL: Record<string, string> = {
+  sale: 'بيع',
+  purchase: 'شراء',
+  sale_return: 'مرتجع بيع',
+  purchase_return: 'مرتجع شراء',
+  opening_stock: 'رصيد افتتاحي',
+  stock_adjustment: 'جرد وتسوية',
+  stock_transfer: 'تحويل مخزن',
+  invoice_void: 'إلغاء فاتورة',
+};
+
+interface MovementRow {
+  business_date: string;
+  created_at: string;
+  kind: string;
+  document_type: string;
+  sequence: number | null;
+  party_name: string | null;
+  user_name: string | null;
+  quantity: string;
+  unit_cost: string;
+  total_cost: string;
+  balance_after: string;
+}
+
+interface ItemMovement {
+  opening: string;
+  total_in: string;
+  total_out: string;
+  closing: string;
+  rows: MovementRow[];
+}
+
+function ItemMovementTab() {
+  const session = useSession();
+  const [itemId, setItemId] = useState('');
+  const [search, setSearch] = useState('');
+  const [warehouseId, setWarehouseId] = useState(session.warehouseId);
+  const [from, setFrom] = useState(addDaysIso(todayIso(), -29));
+  const [to, setTo] = useState(todayIso());
+  const items = useLoad(() => get<Item[]>('/items'), []);
+  const filtered =
+    items.state.status === 'ready'
+      ? items.state.data.filter(
+          (item) =>
+            !search.trim() ||
+            item.name.toLowerCase().includes(search.trim().toLowerCase()) ||
+            item.sku.toLowerCase().includes(search.trim().toLowerCase()),
+        )
+      : [];
+  const selected = filtered.find((item) => item.id === itemId) ?? filtered[0];
+  const { state, reload } = useLoad(
+    () =>
+      selected
+        ? get<ItemMovement>(
+            `/reports/item-movement?item_id=${selected.id}&warehouse_id=${warehouseId}&from=${from}&to=${to}`,
+          )
+        : Promise.resolve(null),
+    [selected?.id, warehouseId, from, to],
+  );
+
+  return (
+    <div>
+      <div className="card mb-4 flex flex-wrap items-end gap-3 p-4">
+        <label className="block min-w-[180px] flex-1">
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">دور على صنف</span>
+          <input
+            className="input"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="الاسم أو الكود"
+          />
+        </label>
+        <label className="block min-w-[220px] flex-1">
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">الصنف</span>
+          <select
+            className="input"
+            value={selected?.id ?? ''}
+            onChange={(e) => setItemId(e.target.value)}
+          >
+            {filtered.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} ({item.sku})
+              </option>
+            ))}
+          </select>
+        </label>
+        {session.warehouses.length > 1 && (
+          <label className="block">
+            <span className="mb-1 block text-[13px] font-bold text-stone-500">المخزن</span>
+            <select className="input !w-auto" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+              {session.warehouses.map((warehouse) => (
+                <option key={warehouse.id} value={warehouse.id}>
+                  {warehouse.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">من</span>
+          <input type="date" className="input !w-auto" value={from} onChange={(e) => setFrom(e.target.value)} />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">لحد</span>
+          <input type="date" className="input !w-auto" value={to} onChange={(e) => setTo(e.target.value)} />
+        </label>
+      </div>
+
+      {state.status === 'loading' && <Loading />}
+      {state.status === 'error' && <ErrorBox message={state.message} onRetry={reload} />}
+      {state.status === 'ready' && state.data && selected && (
+        <>
+          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[
+              ['رصيد أول الفترة', state.data.opening],
+              ['دخل', state.data.total_in],
+              ['خرج', state.data.total_out],
+              ['رصيد آخر الفترة', state.data.closing],
+            ].map(([label, value]) => (
+              <div key={label} className="card p-4">
+                <p className="text-[13px] font-bold text-stone-500">{label}</p>
+                <p className="mt-1 text-2xl font-extrabold tabular-nums">
+                  {qty(value)} <span className="text-sm font-semibold text-stone-400">{selected.base_unit_name}</span>
+                </p>
+              </div>
+            ))}
+          </div>
+          {state.data.rows.length === 0 ? (
+            <Empty title="مفيش حركة على الصنف ده في الفترة دي" />
+          ) : (
+            <div className="card overflow-x-auto">
+              <table className="w-full min-w-[820px]">
+                <thead className="border-b border-stone-100 bg-stone-50/70">
+                  <tr>
+                    <th className="th">التاريخ</th>
+                    <th className="th">الحركة</th>
+                    <th className="th">المستند</th>
+                    <th className="th">العميل/المورد</th>
+                    <th className="th">الكمية</th>
+                    <th className="th">تكلفة الوحدة</th>
+                    <th className="th">الرصيد بعدها</th>
+                    <th className="th">بواسطة</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {state.data.rows.map((row, index) => {
+                    const incoming = row.kind === 'inbound';
+                    return (
+                      <tr key={index} className="hover:bg-brand-50/50">
+                        <td className="td whitespace-nowrap text-stone-500">
+                          {row.business_date}
+                          {' · '}
+                          {new Date(row.created_at).toLocaleTimeString('ar-EG', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </td>
+                        <td className="td">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[12px] font-bold ${
+                              incoming ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
+                            }`}
+                          >
+                            {MOVEMENT_LABEL[row.document_type] ?? row.document_type}
+                          </span>
+                        </td>
+                        <td className="td text-stone-500">{row.sequence ? `#${row.sequence}` : '—'}</td>
+                        <td className="td">{row.party_name ?? '—'}</td>
+                        <td className={`td font-bold tabular-nums ${incoming ? 'text-emerald-700' : 'text-brick'}`}>
+                          {incoming ? '+' : ''}
+                          {qty(row.quantity)}
+                        </td>
+                        <td className="td tabular-nums">{money(row.unit_cost)}</td>
+                        <td className="td font-extrabold tabular-nums">{qty(row.balance_after)}</td>
+                        <td className="td text-stone-500">{row.user_name ?? '—'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

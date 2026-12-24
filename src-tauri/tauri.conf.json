@@ -39,7 +39,8 @@
       "binaries/dokkan-server"
     ],
     "resources": [
-      "resources/postgres"
+      "resources/postgres",
+      "resources/web"
     ]
   },
   "identifier": "com.dokkan.app",

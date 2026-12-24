@@ -55,7 +55,16 @@ Write-Host '==> Installing frontend dependencies...' -ForegroundColor Cyan
 Push-Location web
 npm install
 if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+npm run build
+if ($LASTEXITCODE -ne 0) { throw 'frontend build failed' }
 Pop-Location
+
+# Bundle the web UI so the embedded server can serve it to a phone or
+# any browser on the shop network at http://<pc-address>:18080
+Write-Host '==> Bundling web UI for phone/browser access...' -ForegroundColor Cyan
+if (Test-Path 'src-tauri\resources\web') { Remove-Item 'src-tauri\resources\web' -Recurse -Force }
+New-Item -ItemType Directory -Force 'src-tauri\resources\web' | Out-Null
+Copy-Item 'web\dist\*' 'src-tauri\resources\web' -Recurse -Force
 
 if (-not (Get-Command cargo-tauri -ErrorAction SilentlyContinue)) {
     Write-Host '==> Installing Tauri CLI (one time, takes a few minutes)...' -ForegroundColor Cyan

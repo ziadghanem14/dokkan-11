@@ -1262,6 +1262,38 @@ async fn invoice_analysis(
     ))
 }
 
+#[derive(Deserialize)]
+struct ItemMovementQuery {
+    item_id: Uuid,
+    warehouse_id: Uuid,
+    from: NaiveDate,
+    to: NaiveDate,
+}
+
+async fn item_movement(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<ItemMovementQuery>,
+) -> ApiResult<dokkan_db::reports::ItemMovement> {
+    if !user.permissions.contains("reports") && !user.permissions.contains("stock") {
+        return Err(ApiError::forbidden(
+            "ماعندكش صلاحية تعمل العملية دي، كلم المالك يفعّلهالك",
+        ));
+    }
+    Ok(Json(
+        state
+            .db
+            .item_movement(
+                user.company_id,
+                query.warehouse_id,
+                query.item_id,
+                query.from,
+                query.to,
+            )
+            .await?,
+    ))
+}
+
 async fn vat_report(
     State(state): State<AppState>,
     user: AuthUser,
@@ -1667,7 +1699,7 @@ async fn transfer_stock(
 }
 
 pub fn router(state: AppState) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/health", get(health))
         .route("/openapi.json", get(openapi))
         .route("/auth/register-company", post(register_company))
@@ -1699,6 +1731,7 @@ pub fn router(state: AppState) -> Router {
         .route("/reports/profit-loss", get(profit_loss))
         .route("/reports/analysis", get(invoice_analysis))
         .route("/reports/vat", get(vat_report))
+        .route("/reports/item-movement", get(item_movement))
         .route("/import/items", post(import_items))
         .route("/import/parties", post(import_parties))
         .route("/import/opening-stock", post(import_opening_stock))
@@ -1733,5 +1766,19 @@ pub fn router(state: AppState) -> Router {
         // frontend origin before any public deployment.
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
-        .with_state(state)
+        .with_state(state);
+    // Phone/browser access: when the web UI bundle is present, the same
+    // server serves it, so any browser on the shop network (or the
+    // owner's Tailscale) opens the program at http://<pc-address>:18080
+    // and logs in with the same accounts and permissions.
+    match std::env::var("DOKKAN_WEB_DIR") {
+        Ok(dir) if std::path::Path::new(&dir).join("index.html").exists() => {
+            let index = std::path::Path::new(&dir).join("index.html");
+            router.fallback_service(
+                tower_http::services::ServeDir::new(&dir)
+                    .fallback(tower_http::services::ServeFile::new(index)),
+            )
+        }
+        _ => router,
+    }
 }
