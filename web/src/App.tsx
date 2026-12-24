@@ -11,7 +11,6 @@ import {
   Upload,
   Settings as SettingsIcon,
   ShoppingCart,
-  Store,
   Truck,
   Undo2,
   Redo2,
@@ -48,6 +47,7 @@ import Cheques from './pages/Cheques';
 import Shift from './pages/Shift';
 import Installments from './pages/Installments';
 import SalesHistory from './pages/SalesHistory';
+import logo from './assets/logo.png';
 import ImportPage from './pages/Import';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
@@ -278,10 +278,11 @@ export default function App() {
         {/* Sidebar (right in RTL) */}
         <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col bg-brand-800 p-4 text-white max-lg:w-[76px] max-lg:px-2.5">
           <div className="mb-7 flex items-center gap-3 px-1.5 pt-1">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber2">
-              <Store className="h-5 w-5" />
+            <img src={logo} alt="MVP Gaming Center" className="h-11 w-11 shrink-0 rounded-2xl bg-white object-contain p-0.5" />
+            <span className="leading-tight max-lg:hidden">
+              <span className="block text-lg font-extrabold tracking-wide" dir="ltr">MVP</span>
+              <span className="block text-[11px] font-semibold text-brand-100/70" dir="ltr">GAMING CENTER</span>
             </span>
-            <span className="text-xl font-bold max-lg:hidden">دكان</span>
           </div>
 
           <nav className="flex-1 space-y-1 overflow-y-auto" aria-label="التنقل الرئيسي">

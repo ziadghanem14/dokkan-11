@@ -1,4 +1,4 @@
-import { Store } from 'lucide-react';
+import logo from '../assets/logo.png';
 import { useState } from 'react';
 import { post, storeTokens, type Tokens } from '../api';
 import { Field } from '../components/ui';
@@ -38,10 +38,11 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
       {/* Identity panel */}
       <aside className="relative hidden w-[42%] flex-col justify-between overflow-hidden bg-brand-800 p-10 text-white lg:flex">
         <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber2 text-white">
-            <Store className="h-6 w-6" />
+          <img src={logo} alt="MVP Gaming Center" className="h-14 w-14 rounded-2xl bg-white object-contain p-1" />
+          <span className="leading-tight">
+            <span className="block text-2xl font-extrabold tracking-wide" dir="ltr">MVP</span>
+            <span className="block text-xs font-semibold text-brand-100/70" dir="ltr">GAMING CENTER</span>
           </span>
-          <span className="text-2xl font-bold">دكان</span>
         </div>
         <div>
           <p className="text-4xl font-bold leading-snug">
@@ -68,7 +69,7 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
             </div>
           </div>
         </div>
-        <p className="text-sm text-brand-100/60">دكان — نظام مخازن وحسابات للمحلات والموزعين في مصر</p>
+        <p className="text-sm text-brand-100/60">MVP Gaming Center — إدارة المحل والمخزن والحسابات</p>
         <div
           aria-hidden
           className="pointer-events-none absolute -bottom-32 -left-32 h-80 w-80 rounded-full border-[28px] border-white/5"
@@ -79,14 +80,15 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
       <main className="flex flex-1 items-center justify-center p-6">
         <div className="w-full max-w-md">
           <div className="mb-8 flex items-center gap-3 lg:hidden">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-brand-700 text-white">
-              <Store className="h-6 w-6" />
+            <img src={logo} alt="MVP Gaming Center" className="h-14 w-14 rounded-2xl bg-white object-contain p-1 shadow-card" />
+            <span className="leading-tight">
+              <span className="block text-2xl font-extrabold tracking-wide" dir="ltr">MVP</span>
+              <span className="block text-xs font-semibold text-stone-500" dir="ltr">GAMING CENTER</span>
             </span>
-            <span className="text-2xl font-bold">دكان</span>
           </div>
 
           <h1 className="text-2xl font-bold">
-            {mode === 'login' ? 'أهلًا بيك تاني' : 'ابدأ محلك على دكان'}
+            {mode === 'login' ? 'أهلًا بيك تاني' : 'ابدأ إعداد المحل'}
           </h1>
           <p className="mt-1.5 text-sm text-stone-500">
             {mode === 'login'
