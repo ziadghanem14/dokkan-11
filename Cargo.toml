@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/db", "crates/server"]
+members = ["crates/core", "crates/db", "crates/server", "crates/standalone"]
 # Tauri shell builds on the target OS (Windows) with its own toolchain.
 exclude = ["src-tauri"]
 

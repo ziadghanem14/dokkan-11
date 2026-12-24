@@ -65,16 +65,23 @@ npm run dev        # http://localhost:5173 — بيكلم API على 127.0.0.1:8
                    # عنوان تاني: VITE_API_URL=http://server:8080 npm run dev
 ```
 
-بناء تطبيق Windows (على جهاز Windows نفسه، مرة واحدة تثبيت المتطلبات:
-Rust من rustup، وNode، وMicrosoft C++ Build Tools، وWebView2 موجود مع
-Windows 11):
+بناء الـ **exe المستقل** لويندوز (installer واحد فيه الواجهة والسيرفر
+وPostgreSQL مدمج ومشرف تشغيل — المحل يثبت ويفتح، من غير سيرفر خارجي.
+التفاصيل والحدود في `docs/standalone-exe.md`). على جهاز Windows نفسه
+(مرة واحدة: Rust من rustup، وNode، وMicrosoft C++ Build Tools،
+وWebView2 موجود مع Windows 11):
 
 ```powershell
-cd web; npm install; cd ..
-cargo install tauri-cli --version "^2"
-cargo tauri dev     # تشغيل تطويري
-cargo tauri build   # installer NSIS في src-tauri\target\release\bundle\nsis\
+powershell -ExecutionPolicy Bypass -File .\build-windows.ps1
+# الناتج: src-tauri\target\release\bundle\nsis\Dokkan_0.1.0_x64-setup.exe
 ```
+
+أو من غير جهاز ويندوز: ارفع المشروع على GitHub وشغل workflow
+«Build standalone Windows installer» من تبويب Actions، والـ exe
+هيطلع artifact جاهز للتحميل. المشرف نفسه (`crates/standalone`)
+متحقق منه فعليًا على لينكس: أول تشغيل بيجهز القاعدة، وقفل التطبيق
+بيوقف كل حاجة نضيف، وإعادة التشغيل بتلاقي البيانات. بناء الـ
+installer نفسه لسه ما اتجربش على ويندوز فعلي.
 
 النسخ الاحتياطي اليومي من جهاز السيرفر: `scripts/backup.sh` أو
 `scripts/backup.ps1` مع `DATABASE_URL`، وانسخ النسخ بره الجهاز.

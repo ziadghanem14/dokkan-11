@@ -1,10 +1,13 @@
-name: Build Windows installer (exe)
+name: Build standalone Windows installer (exe)
 
 on:
   workflow_dispatch:
   push:
     tags:
       - 'v*'
+
+env:
+  PG_VERSION: 16.6-1
 
 jobs:
   build-windows:
@@ -25,7 +28,43 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
+          workspaces: |
+            .
+            src-tauri
+
+      - name: Build server + supervisor sidecars
+        shell: pwsh
+        run: |
+          cargo build --release -p dokkan-server -p dokkan-standalone
+          $triple = (rustc -vV | Select-String '^host:').ToString().Split(' ')[1]
+          New-Item -ItemType Directory -Force 'src-tauri\binaries' | Out-Null
+          Copy-Item 'target\release\dokkan-server.exe' "src-tauri\binaries\dokkan-server-$triple.exe" -Force
+          Copy-Item 'target\release\dokkan-standalone.exe' "src-tauri\binaries\dokkan-standalone-$triple.exe" -Force
+
+      - name: Cache embedded PostgreSQL
+        id: pg-cache
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/resources/postgres
+          key: postgres-windows-${{ env.PG_VERSION }}
+
+      - name: Download and trim embedded PostgreSQL
+        if: steps.pg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force '.pg-download' | Out-Null
+          $zip = ".pg-download\postgresql-$env:PG_VERSION-windows-x64-binaries.zip"
+          Invoke-WebRequest "https://get.enterprisedb.com/postgresql/postgresql-$env:PG_VERSION-windows-x64-binaries.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath '.pg-download\extracted' -Force
+          New-Item -ItemType Directory -Force 'src-tauri\resources\postgres' | Out-Null
+          foreach ($dir in 'bin', 'lib', 'share') {
+            Copy-Item ".pg-download\extracted\pgsql\$dir" "src-tauri\resources\postgres\$dir" -Recurse -Force
+          }
+          $keep = 'postgres.exe', 'initdb.exe', 'pg_ctl.exe', 'pg_isready.exe', 'psql.exe', 'pg_dump.exe', 'pg_restore.exe'
+          Get-ChildItem 'src-tauri\resources\postgres\bin\*.exe' |
+            Where-Object { $keep -notcontains $_.Name } | Remove-Item -Force
+          Remove-Item 'src-tauri\resources\postgres\share\doc' -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item 'src-tauri\resources\postgres\share\man' -Recurse -Force -ErrorAction SilentlyContinue
 
       - name: Install frontend dependencies
         working-directory: web
@@ -41,6 +80,6 @@ jobs:
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: Dokkan-Windows-Installer
+          name: Dokkan-Standalone-Windows-Installer
           path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error

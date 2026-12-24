@@ -1,7 +1,12 @@
 // API client for dokkan-server. Money/quantities travel as decimal
 // strings; company and creator come from the JWT on the server side.
 
-const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://127.0.0.1:8080';
+// Inside the standalone desktop app the embedded server listens on
+// 18080; in browser development the dev server is on 8080.
+const IN_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+const API_URL =
+  (import.meta.env.VITE_API_URL as string | undefined) ??
+  (IN_TAURI ? 'http://127.0.0.1:18080' : 'http://127.0.0.1:8080');
 
 export interface Tokens {
   access_token: string;

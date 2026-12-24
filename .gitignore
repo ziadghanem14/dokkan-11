@@ -7,3 +7,6 @@ src-tauri/target
 src-tauri/gen
 backups/
 web/*.tsbuildinfo
+src-tauri/binaries/
+src-tauri/resources/
+.pg-download/

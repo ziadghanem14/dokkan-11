@@ -1,0 +1,11 @@
+[package]
+name = "dokkan-standalone"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Supervisor for the standalone desktop build: embedded PostgreSQL + dokkan-server"
+
+[dependencies]
+ctrlc = "3"
+getrandom = "0.3"
