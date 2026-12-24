@@ -48,6 +48,7 @@ import Shift from './pages/Shift';
 import Installments from './pages/Installments';
 import SalesHistory from './pages/SalesHistory';
 import logo from './assets/logo.png';
+import { BUILD } from './build';
 import ImportPage from './pages/Import';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
@@ -136,17 +137,32 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
+    let lastApiOk = 0;
+    const onApiOk = () => {
+      lastApiOk = Date.now();
+      setOnline(true);
+    };
     const ping = async () => {
       try {
         const controller = new AbortController();
         const timer = window.setTimeout(() => controller.abort(), 3000);
-        const response = await fetch(`${API_URL}/health`, { signal: controller.signal });
+        const response = await fetch(`${API_URL}/health`, {
+          signal: controller.signal,
+          cache: 'no-store',
+        });
         window.clearTimeout(timer);
         if (cancelled) return;
-        setOnline(response.ok);
-        if (response.ok) void runSync();
+        if (response.ok) {
+          lastApiOk = Date.now();
+          setOnline(true);
+          void runSync();
+        } else if (Date.now() - lastApiOk > 20000) {
+          setOnline(false);
+        }
       } catch {
-        if (!cancelled) setOnline(false);
+        // A blocked/failed ping does not override API calls that are
+        // succeeding right now.
+        if (!cancelled && Date.now() - lastApiOk > 20000) setOnline(false);
       }
     };
     const onOnline = () => void ping();
@@ -156,6 +172,7 @@ export default function App() {
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     window.addEventListener('dokkan:offline-cache', onCache);
+    window.addEventListener('dokkan:api-ok', onApiOk);
     window.addEventListener('dokkan:outbox-changed', onOutbox);
     void ping();
     const interval = window.setInterval(() => void ping(), 15000);
@@ -165,6 +182,7 @@ export default function App() {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('dokkan:offline-cache', onCache);
+      window.removeEventListener('dokkan:api-ok', onApiOk);
       window.removeEventListener('dokkan:outbox-changed', onOutbox);
     };
   }, [runSync]);
@@ -357,6 +375,9 @@ export default function App() {
               <LogOut className="h-5 w-5 shrink-0" />
               <span className="max-lg:hidden">تسجيل خروج</span>
             </button>
+            <p className="px-1.5 pt-2 text-[11px] font-semibold text-brand-100/50 max-lg:hidden">
+              نسخة <span dir="ltr">{BUILD}</span>
+            </p>
           </div>
         </aside>
 

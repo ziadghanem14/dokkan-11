@@ -126,6 +126,10 @@ async function apiOnline<T>(path: string, init: RequestInit, cacheable: boolean)
     throw new ApiError(response.status, message);
   }
   const data = (await response.json()) as T;
+  // Any real response proves the local server is reachable, whatever a
+  // separate health ping thinks (webview mixed-content rules can block
+  // the ping while normal API calls pass).
+  window.dispatchEvent(new CustomEvent('dokkan:api-ok'));
   if (cacheable) writeCache(path, data);
   return data;
 }
