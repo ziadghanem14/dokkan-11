@@ -16,8 +16,8 @@
     ]
   },
   "build": {
-    "beforeBuildCommand": "npm --prefix ../web run build",
-    "beforeDevCommand": "npm --prefix ../web run dev",
+    "beforeBuildCommand": "npm --prefix web run build",
+    "beforeDevCommand": "npm --prefix web run dev",
     "devUrl": "http://localhost:5173",
     "frontendDist": "../web/dist"
   },
