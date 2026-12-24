@@ -1,4 +1,4 @@
-import { CheckCircle2, Minus, Plus, Search, ShoppingCart, Trash2 } from 'lucide-react';
+import { CheckCircle2, History, Minus, Plus, Search, ShoppingCart, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
@@ -14,6 +14,7 @@ import { useSession } from '../context';
 import { Decimal, addDaysIso, money, previewTotals, qty, todayIso } from '../format';
 import { useLoad } from '../hooks';
 import { deviceId, queueSale } from '../offline';
+import RecentInvoices, { type RecentInvoiceDetail } from './RecentInvoices';
 
 interface CartLine {
   key: number;
@@ -63,6 +64,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
   const [category, setCategory] = useState('');
   const [priceList, setPriceList] = useState<'retail' | 'wholesale' | 'half_wholesale'>('retail');
   const [tendered, setTendered] = useState('');
+  const [showRecent, setShowRecent] = useState(false);
   const [businessDate, setBusinessDate] = useState(todayIso());
   const [dueDate, setDueDate] = useState(addDaysIso(todayIso(), 30));
   const [invoiceDiscountType, setInvoiceDiscountType] = useState<'none' | 'percent' | 'amount'>('none');
@@ -295,15 +297,68 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
   if (state.status === 'loading') return <Loading />;
   if (state.status === 'error') return <ErrorBox message={state.message} onRetry={reload} />;
 
+  const data = state.data;
   const positionOf = (itemId: string) =>
-    state.data.positions.find((p) => p.item_id === itemId);
+    data.positions.find((p) => p.item_id === itemId);
+
+  const canSeeHistory =
+    !session.me.permissions || session.me.permissions.includes('sales_history');
+
+  function repeatInvoice(detail: RecentInvoiceDetail) {
+    const lines: CartLine[] = [];
+    let skipped = 0;
+    for (const line of detail.lines) {
+      const item = data.details.find((d) => d.item.id === line.item_id);
+      const unit = item?.units.find((u) => u.name === line.unit_name);
+      if (!item || !unit) {
+        skipped += 1;
+        continue;
+      }
+      lines.push({
+        key: nextKey++,
+        detail: item,
+        unitName: line.unit_name,
+        quantity: line.quantity_in_unit,
+        unitPrice: line.unit_price,
+        discountType: 'none',
+        discountValue: '',
+      });
+    }
+    if (lines.length === 0) {
+      session.toast('أصناف الفاتورة دي مش موجودة دلوقتي، ما اتكررش حاجة', 'error');
+      return;
+    }
+    setCart(lines);
+    setShowRecent(false);
+    session.toast(
+      skipped > 0
+        ? `اتكررت الفاتورة في السلة، و${skipped} صنف اتخطى عشان مش موجود`
+        : 'اتكررت الفاتورة في السلة، راجع وسجل',
+    );
+  }
 
   return (
     <div>
       <PageHeader
         title={titles.page}
         subtitle={titles.subtitle}
+        actions={
+          canSeeHistory ? (
+            <button className="btn-outline" onClick={() => setShowRecent(true)}>
+              <History className="h-4 w-4" />
+              الفواتير اللي فاتت
+            </button>
+          ) : undefined
+        }
       />
+
+      {showRecent && (
+        <RecentInvoices
+          kind={kind}
+          onClose={() => setShowRecent(false)}
+          onRepeat={repeatInvoice}
+        />
+      )}
 
       <div className="grid items-start gap-4 xl:grid-cols-[1fr_430px]">
         {/* Products */}
