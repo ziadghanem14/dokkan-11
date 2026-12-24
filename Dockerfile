@@ -5,14 +5,15 @@ WORKDIR /build/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
-RUN npm run build
+RUN NODE_OPTIONS=--max-old-space-size=512 npm run build
 
 FROM rust:1-slim AS server
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
 COPY migrations/ migrations/
-RUN cargo build --release -p dokkan-server
+# One job keeps the build inside small free/student VMs (1-2 GiB RAM + swap).
+RUN CARGO_BUILD_JOBS=1 cargo build --release -p dokkan-server
 
 FROM debian:bookworm-slim
 # postgresql-client gives pg_dump/pg_restore for in-app backup.
