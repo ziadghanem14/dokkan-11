@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  API_URL,
   clearTokens,
   get,
   post,
@@ -89,7 +90,10 @@ export default function App() {
     window.setTimeout(() => setToastState(null), 4200);
   }, []);
 
-  const [online, setOnline] = useState(() => navigator.onLine);
+  // "Online" means our server answers, not that the PC has internet:
+  // the standalone server is local, so navigator.onLine lies in shops
+  // without internet while everything actually works.
+  const [online, setOnline] = useState(true);
   const [pendingCount, setPendingCount] = useState(() => pendingOperations().length);
   const [syncing, setSyncing] = useState(false);
 
@@ -116,19 +120,33 @@ export default function App() {
   }, [toast]);
 
   useEffect(() => {
-    const onOnline = () => {
-      setOnline(true);
-      void runSync();
+    let cancelled = false;
+    const ping = async () => {
+      try {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 3000);
+        const response = await fetch(`${API_URL}/health`, { signal: controller.signal });
+        window.clearTimeout(timer);
+        if (cancelled) return;
+        setOnline(response.ok);
+        if (response.ok) void runSync();
+      } catch {
+        if (!cancelled) setOnline(false);
+      }
     };
-    const onOffline = () => setOnline(false);
+    const onOnline = () => void ping();
+    const onOffline = () => void ping();
     const onCache = () => setOnline(false);
     const onOutbox = () => setPendingCount(pendingOperations().length);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     window.addEventListener('dokkan:offline-cache', onCache);
     window.addEventListener('dokkan:outbox-changed', onOutbox);
-    void runSync();
+    void ping();
+    const interval = window.setInterval(() => void ping(), 15000);
     return () => {
+      cancelled = true;
+      window.clearInterval(interval);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('dokkan:offline-cache', onCache);
