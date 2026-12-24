@@ -1,6 +1,7 @@
 import { Minus, Plus, Printer, Search, ShoppingCart, Trash2 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import {
+  ApiError,
   get,
   post,
   type ItemDetail,
@@ -12,6 +13,7 @@ import { Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '../component
 import { useSession } from '../context';
 import { Decimal, addDaysIso, money, previewTotals, qty, todayIso } from '../format';
 import { useLoad } from '../hooks';
+import { deviceId, queueSale } from '../offline';
 
 interface CartLine {
   key: number;
@@ -49,7 +51,7 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
   const [tableTax, setTableTax] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [posted, setPosted] = useState<{ invoice: PostedInvoice; lines: CartLine[] } | null>(null);
+  const [posted, setPosted] = useState<{ invoice: PostedInvoice; lines: CartLine[]; offline?: boolean } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const { state, reload } = useLoad(async () => {
@@ -155,43 +157,72 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
       setError('راجع الكميات والأسعار: كل سطر لازم كمية وسعر');
       return;
     }
-    setBusy(true);
-    try {
-      const invoice = await post<PostedInvoice>('/invoices', {
-        company_id: session.me.company_id,
-        branch_id: session.branchId,
-        warehouse_id: session.warehouseId,
-        party_id: partyId || null,
-        invoice_type: kind,
-        device_id: 'desktop-1',
-        business_date: businessDate,
-        due_date: settlement === 'credit' ? dueDate : null,
-        settlement,
-        invoice_discount: { type: invoiceDiscountType, value: invoiceDiscountValue || '0' },
-        table_tax_percent: tableTax || '0',
-        lines: cart.map((line) => ({
-          item_id: line.detail.item.id,
-          description: null,
-          unit_name: line.unitName,
-          quantity_in_unit: line.quantity,
-          unit_price: line.unitPrice,
-          discount: { type: line.discountType, value: line.discountValue || '0' },
-          tax_rate_percent: null,
-          price_includes_tax: null,
-        })),
-      });
-      setPosted({ invoice, lines: cart });
-      if (invoice.credit_warning) {
-        session.toast('تنبيه: العميل تجاوز حد الائتمان', 'error');
-      }
+    const payload = {
+      company_id: session.me.company_id,
+      branch_id: session.branchId,
+      warehouse_id: session.warehouseId,
+      party_id: partyId || null,
+      invoice_type: kind,
+      device_id: deviceId(),
+      business_date: businessDate,
+      due_date: settlement === 'credit' ? dueDate : null,
+      settlement,
+      invoice_discount: { type: invoiceDiscountType, value: invoiceDiscountValue || '0' },
+      table_tax_percent: tableTax || '0',
+      lines: cart.map((line) => ({
+        item_id: line.detail.item.id,
+        description: null,
+        unit_name: line.unitName,
+        quantity_in_unit: line.quantity,
+        unit_price: line.unitPrice,
+        discount: { type: line.discountType, value: line.discountValue || '0' },
+        tax_rate_percent: null,
+        price_includes_tax: null,
+      })),
+    };
+    const finish = (invoice: PostedInvoice, offline: boolean) => {
+      setPosted({ invoice, lines: cart, offline });
       setCart([]);
       setInvoiceDiscountType('none');
       setInvoiceDiscountValue('');
       setTableTax('');
-      void reload();
       searchRef.current?.focus();
+    };
+    setBusy(true);
+    try {
+      const invoice = await post<PostedInvoice>('/invoices', payload);
+      finish(invoice, false);
+      if (invoice.credit_warning) {
+        session.toast('تنبيه: العميل تجاوز حد الائتمان', 'error');
+      }
+      void reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'مشكلة في تسجيل الفاتورة');
+      if (isSale && err instanceof ApiError && err.status === 0) {
+        // Offline sale: queue it, print a local receipt, sync later.
+        const queued = queueSale(payload);
+        finish(
+          {
+            invoice_id: queued.client_uuid,
+            document_number: queued.local_number,
+            sequence: 0,
+            gross: totals.gross.toString(),
+            discount: totals.discount.toString(),
+            invoice_discount: totals.invoiceDiscount.toString(),
+            net: totals.net.toString(),
+            tax: totals.tax.toString(),
+            table_tax: totals.tableTax.toString(),
+            total: totals.total.toString(),
+            cogs_total: '0',
+            credit_warning: false,
+          },
+          true,
+        );
+        session.toast('اتسجلت أوفلاين وهتتزامن أول ما النت يرجع');
+      } else if (err instanceof ApiError && err.status === 0) {
+        setError('مفيش اتصال بالسيرفر: فواتير الشراء محتاجة نت، البيع بس اللي بيشتغل أوفلاين');
+      } else {
+        setError(err instanceof Error ? err.message : 'مشكلة في تسجيل الفاتورة');
+      }
     } finally {
       setBusy(false);
     }
@@ -514,6 +545,11 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
               {isSale ? 'فاتورة بيع' : 'فاتورة شراء'} — {posted.invoice.document_number}
             </p>
             <p className="text-center text-stone-500">{businessDate}</p>
+            {posted.offline && (
+              <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-center text-xs font-semibold text-amber-800">
+                فاتورة أوفلاين — هتتزامن برقم رسمي لما النت يرجع
+              </p>
+            )}
             {partyName && <p className="mt-1 text-center">{isSale ? 'العميل' : 'المورد'}: {partyName}</p>}
             <table className="mt-3 w-full">
               <tbody>

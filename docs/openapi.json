@@ -1296,6 +1296,58 @@
           }
         }
       }
+    },
+    "/sync/push": {
+      "post": {
+        "summary": "Push offline outbox operations; idempotent by client_uuid, per-operation results",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden role"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sync/snapshot": {
+      "get": {
+        "summary": "Master-data snapshot for the offline cache",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden role"
+          }
+        }
+      }
     }
   },
   "components": {

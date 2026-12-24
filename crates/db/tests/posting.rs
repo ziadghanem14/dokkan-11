@@ -182,6 +182,7 @@ fn invoice(
         }],
         created_by: None,
         allow_negative_stock: false,
+        client_uuid: None,
     }
 }
 
@@ -835,6 +836,84 @@ async fn import_and_opening_balances_migrate_cleanly() {
     let credits: Decimal = trial.iter().map(|(_, _, credit)| *credit).sum();
     assert_eq!(debits, credits);
     assert!(trial.iter().any(|(code, _, _)| code == "301"));
+
+    test.cleanup().await;
+}
+
+#[tokio::test]
+async fn offline_sync_is_idempotent_and_warns_on_negative_stock() {
+    use dokkan_db::import::OpeningStockRow;
+    use dokkan_db::sync::SyncOperation;
+    let Some(test) = setup().await else {
+        eprintln!("TEST_DATABASE_URL not set, skipping");
+        return;
+    };
+    let db = &test.db;
+    let fx = fixture(db).await;
+    // Only 3 pieces on hand; the offline sale below sells 5.
+    db.import_opening_stock(
+        fx.company_id,
+        fx.warehouse_id,
+        date("2026-12-24"),
+        None,
+        vec![OpeningStockRow {
+            sku: "ITEM-1".into(),
+            quantity: d("3"),
+            unit_cost: d("100"),
+        }],
+    )
+    .await
+    .unwrap();
+
+    let client_uuid = Uuid::now_v7();
+    let operation = |uuid: Uuid| SyncOperation {
+        client_uuid: uuid,
+        operation_type: "sale_invoice".into(),
+        payload: invoice(&fx, InvoiceKind::Sale, None, "cash", "قطعة", "5", "300"),
+    };
+    let results = db
+        .sync_push(fx.company_id, Uuid::now_v7(), vec![operation(client_uuid)])
+        .await;
+    assert_eq!(results[0].status, "posted");
+    assert_eq!(
+        results[0].negative_stock_items,
+        vec!["صنف اختبار".to_string()]
+    );
+    let document_number = results[0].document_number.clone().unwrap();
+
+    // Re-pushing the same outbox (connection dropped mid-sync) must not
+    // post twice: same document, stock moved once.
+    let results = db
+        .sync_push(fx.company_id, Uuid::now_v7(), vec![operation(client_uuid)])
+        .await;
+    assert_eq!(results[0].status, "duplicate");
+    assert_eq!(
+        results[0].document_number.as_deref(),
+        Some(document_number.as_str())
+    );
+    let positions = db
+        .stock_positions(fx.company_id, Some(fx.warehouse_id))
+        .await
+        .unwrap();
+    assert_eq!(positions[0].quantity, d("-2"));
+
+    // Purchases are not syncable offline; the operation errors and the
+    // client keeps it in the outbox instead of losing it silently.
+    let mut purchase = operation(Uuid::now_v7());
+    purchase.payload.invoice_type = InvoiceKind::Purchase;
+    purchase.payload.party_id = Some(fx.supplier_id);
+    purchase.payload.settlement = "credit".into();
+    let results = db
+        .sync_push(fx.company_id, Uuid::now_v7(), vec![purchase])
+        .await;
+    assert_eq!(results[0].status, "error");
+
+    // Snapshot carries everything the offline cache needs.
+    let snapshot = db.sync_snapshot(fx.company_id).await.unwrap();
+    assert_eq!(snapshot.items.len(), 1);
+    assert_eq!(snapshot.items[0].units.len(), 2);
+    assert_eq!(snapshot.parties.len(), 2);
+    assert_eq!(snapshot.positions.len(), 1);
 
     test.cleanup().await;
 }

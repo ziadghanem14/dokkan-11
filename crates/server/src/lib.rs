@@ -842,6 +842,32 @@ async fn import_opening_balances(
     ))
 }
 
+#[derive(Deserialize)]
+struct SyncPush {
+    operations: Vec<dokkan_db::sync::SyncOperation>,
+}
+
+async fn sync_push(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<SyncPush>,
+) -> ApiResult<Vec<dokkan_db::sync::SyncOperationResult>> {
+    user.require_posting()?;
+    Ok(Json(
+        state
+            .db
+            .sync_push(user.company_id, user.user_id, body.operations)
+            .await,
+    ))
+}
+
+async fn sync_snapshot(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<dokkan_db::sync::SyncSnapshot> {
+    Ok(Json(state.db.sync_snapshot(user.company_id).await?))
+}
+
 async fn health() -> ApiResult<serde_json::Value> {
     Ok(Json(
         serde_json::json!({ "status": "ok", "service": "dokkan" }),
@@ -889,6 +915,8 @@ pub fn router(state: AppState) -> Router {
         .route("/import/parties", post(import_parties))
         .route("/import/opening-stock", post(import_opening_stock))
         .route("/import/opening-balances", post(import_opening_balances))
+        .route("/sync/push", post(sync_push))
+        .route("/sync/snapshot", get(sync_snapshot))
         // Permissive CORS is for local development; tighten to the real
         // frontend origin before any public deployment.
         .layer(CorsLayer::permissive())

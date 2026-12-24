@@ -103,6 +103,10 @@ pub struct PostInvoice {
     /// Company setting later; default false = reject overselling.
     #[serde(default)]
     pub allow_negative_stock: bool,
+    /// Offline idempotency key: re-posting the same client_uuid returns
+    /// the already-posted invoice instead of posting twice.
+    #[serde(default)]
+    pub client_uuid: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -119,6 +123,8 @@ pub struct PostedInvoice {
     pub total: Decimal,
     pub cogs_total: Decimal,
     pub credit_warning: bool,
+    /// True when this client_uuid was already posted (sync retry).
+    pub duplicate: bool,
 }
 
 pub(crate) async fn check_period_lock(
@@ -272,7 +278,60 @@ struct PreparedLine {
 }
 
 impl Db {
+    pub async fn invoice_by_client_uuid(
+        &self,
+        company_id: Uuid,
+        client_uuid: Uuid,
+    ) -> DbResult<Option<PostedInvoice>> {
+        #[derive(sqlx::FromRow)]
+        struct ExistingInvoice {
+            id: Uuid,
+            document_number: String,
+            sequence: i64,
+            gross: Decimal,
+            discount: Decimal,
+            invoice_discount: Decimal,
+            net: Decimal,
+            tax: Decimal,
+            table_tax: Decimal,
+            total: Decimal,
+            cogs_total: Decimal,
+        }
+        let row: Option<ExistingInvoice> = sqlx::query_as(
+            "SELECT id, document_number, sequence, gross, discount, invoice_discount,
+                    net, tax, table_tax, total, cogs_total
+               FROM invoices WHERE company_id = $1 AND client_uuid = $2",
+        )
+        .bind(company_id)
+        .bind(client_uuid)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|existing| PostedInvoice {
+            invoice_id: existing.id,
+            document_number: existing.document_number,
+            sequence: existing.sequence,
+            gross: existing.gross,
+            discount: existing.discount,
+            invoice_discount: existing.invoice_discount,
+            net: existing.net,
+            tax: existing.tax,
+            table_tax: existing.table_tax,
+            total: existing.total,
+            cogs_total: existing.cogs_total,
+            credit_warning: false,
+            duplicate: true,
+        }))
+    }
+
     pub async fn post_invoice(&self, input: &PostInvoice) -> DbResult<PostedInvoice> {
+        if let Some(client_uuid) = input.client_uuid {
+            if let Some(existing) = self
+                .invoice_by_client_uuid(input.company_id, client_uuid)
+                .await?
+            {
+                return Ok(existing);
+            }
+        }
         if input.lines.is_empty() {
             return Err(DbError::Validation("invoice has no lines".into()));
         }
@@ -560,8 +619,8 @@ impl Db {
             "INSERT INTO invoices (id, company_id, branch_id, warehouse_id, party_id, invoice_type,
                 device_id, sequence, document_number, business_date, due_date, settlement,
                 gross, discount, invoice_discount, net, tax, table_tax, total, cogs_total,
-                remaining_amount, created_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)",
+                remaining_amount, created_by, client_uuid)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)",
         )
         .bind(invoice_id)
         .bind(input.company_id)
@@ -585,6 +644,7 @@ impl Db {
         .bind(cogs_total)
         .bind(remaining)
         .bind(input.created_by)
+        .bind(input.client_uuid)
         .execute(&mut *tx)
         .await
         .map_err(DbError::map_conflict)?;
@@ -714,6 +774,7 @@ impl Db {
             total: totals.total,
             cogs_total,
             credit_warning,
+            duplicate: false,
         })
     }
 

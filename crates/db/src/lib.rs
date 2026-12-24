@@ -8,6 +8,7 @@ pub mod models;
 pub mod payments;
 pub mod posting;
 pub mod reports;
+pub mod sync;
 pub mod users;
 
 use sqlx::postgres::PgPoolOptions;

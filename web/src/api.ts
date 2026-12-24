@@ -39,7 +39,35 @@ async function rawRequest(path: string, init: RequestInit, token?: string): Prom
   const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
   if (init.body) headers['content-type'] = 'application/json';
   if (token) headers.authorization = `Bearer ${token}`;
-  return fetch(`${API_URL}${path}`, { ...init, headers });
+  try {
+    return await fetch(`${API_URL}${path}`, { ...init, headers });
+  } catch {
+    // status 0 = network unreachable (offline). Callers decide: reads
+    // fall back to cache, POS sales go to the outbox.
+    throw new ApiError(0, 'مفيش اتصال بالسيرفر');
+  }
+}
+
+// Master data the POS needs while offline. Reports/invoices/payments
+// are never cached: stale money numbers are worse than an error.
+const CACHEABLE = ['/me', '/branches', '/warehouses', '/parties', '/items', '/stock/positions'];
+const cacheKey = (path: string) => `dokkan.cache.${path}`;
+
+function readCache<T>(path: string): T | null {
+  try {
+    const raw = localStorage.getItem(cacheKey(path));
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCache(path: string, data: unknown) {
+  try {
+    localStorage.setItem(cacheKey(path), JSON.stringify(data));
+  } catch {
+    // storage full: offline cache is best-effort, never block the sale
+  }
 }
 
 async function refreshTokens(): Promise<Tokens | null> {
@@ -56,6 +84,23 @@ async function refreshTokens(): Promise<Tokens | null> {
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const isGet = !init.method || init.method === 'GET';
+  const cacheable = isGet && CACHEABLE.some((prefix) => path === prefix || path.startsWith(`${prefix}?`) || path.startsWith(`${prefix}/`));
+  try {
+    return await apiOnline<T>(path, init, cacheable);
+  } catch (error) {
+    if (cacheable && error instanceof ApiError && error.status === 0) {
+      const cached = readCache<T>(path);
+      if (cached !== null) {
+        window.dispatchEvent(new CustomEvent('dokkan:offline-cache'));
+        return cached;
+      }
+    }
+    throw error;
+  }
+}
+
+async function apiOnline<T>(path: string, init: RequestInit, cacheable: boolean): Promise<T> {
   let tokens = storedTokens();
   let response = await rawRequest(path, init, tokens?.access_token);
   if (response.status === 401 && tokens) {
@@ -75,7 +120,9 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     if (response.status === 401) clearTokens();
     throw new ApiError(response.status, message);
   }
-  return (await response.json()) as T;
+  const data = (await response.json()) as T;
+  if (cacheable) writeCache(path, data);
+  return data;
 }
 
 export const get = <T,>(path: string) => api<T>(path);
@@ -164,6 +211,7 @@ export interface PostedInvoice {
   total: string;
   cogs_total: string;
   credit_warning: boolean;
+  duplicate?: boolean;
 }
 
 export interface Invoice {

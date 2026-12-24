@@ -5,7 +5,9 @@ import {
   LayoutDashboard,
   LogOut,
   Package,
+  CloudOff,
   ReceiptText,
+  RefreshCw,
   Upload,
   Settings as SettingsIcon,
   ShoppingCart,
@@ -37,6 +39,7 @@ import ImportPage from './pages/Import';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
 import Stock from './pages/Stock';
+import { pendingOperations, syncOutbox } from './offline';
 
 const NAV: Array<{ page: Page; label: string; icon: typeof LayoutDashboard }> = [
   { page: 'dashboard', label: 'لوحة المتابعة', icon: LayoutDashboard },
@@ -81,6 +84,53 @@ export default function App() {
     setToastState({ message, kind });
     window.setTimeout(() => setToastState(null), 4200);
   }, []);
+
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [pendingCount, setPendingCount] = useState(() => pendingOperations().length);
+  const [syncing, setSyncing] = useState(false);
+
+  const runSync = useCallback(async () => {
+    if (pendingOperations().length === 0) return;
+    setSyncing(true);
+    try {
+      const summary = await syncOutbox();
+      if (summary) {
+        setOnline(true);
+        const done = summary.posted + summary.duplicates;
+        if (done > 0) toast(`اتزامن ${done} فاتورة أوفلاين`);
+        if (summary.failed > 0) {
+          toast(`${summary.failed} فاتورة لسه ما اتزامنتش، راجعها وحاول تاني`, 'error');
+        }
+        for (const warning of summary.warnings) toast(warning, 'error');
+      }
+    } catch {
+      setOnline(false);
+    } finally {
+      setSyncing(false);
+      setPendingCount(pendingOperations().length);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      setOnline(true);
+      void runSync();
+    };
+    const onOffline = () => setOnline(false);
+    const onCache = () => setOnline(false);
+    const onOutbox = () => setPendingCount(pendingOperations().length);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('dokkan:offline-cache', onCache);
+    window.addEventListener('dokkan:outbox-changed', onOutbox);
+    void runSync();
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('dokkan:offline-cache', onCache);
+      window.removeEventListener('dokkan:outbox-changed', onOutbox);
+    };
+  }, [runSync]);
 
   const loadOrg = useCallback(async () => {
     setOrgError(null);
@@ -256,6 +306,25 @@ export default function App() {
                   </option>
                 ))}
             </select>
+            <span className="ms-auto flex items-center gap-2">
+              {!online && (
+                <span className="flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1.5 text-[13px] font-bold text-amber-800">
+                  <CloudOff className="h-4 w-4" />
+                  أوفلاين — البيع شغال
+                </span>
+              )}
+              {pendingCount > 0 && (
+                <button
+                  className="btn-outline !py-1.5 text-[13px]"
+                  disabled={syncing}
+                  onClick={() => void runSync()}
+                  title="مزامنة فواتير الأوفلاين دلوقتي"
+                >
+                  <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+                  {syncing ? 'بيزامن…' : `${pendingCount} فاتورة مستنية مزامنة`}
+                </button>
+              )}
+            </span>
           </header>
 
           <main className="mx-auto max-w-[1440px] p-5">

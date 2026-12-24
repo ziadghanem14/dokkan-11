@@ -139,6 +139,7 @@ pub struct Invoice {
     pub status: String,
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
+    pub client_uuid: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
