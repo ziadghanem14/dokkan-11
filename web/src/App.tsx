@@ -201,6 +201,46 @@ export default function App() {
     if (authenticated) void loadOrg();
   }, [authenticated, loadOrg]);
 
+  // Permissions are enforced live on the server; refresh /me regularly
+  // so the nav reflects an owner's change without re-login or reload.
+  // Without this, a granted permission looks like it never saved.
+  useEffect(() => {
+    if (!authenticated) return;
+    let cancelled = false;
+    const refreshMe = async () => {
+      try {
+        const me = await get<Me>('/me');
+        if (cancelled) return;
+        setOrg((current) => {
+          if (!current) return current;
+          const before = JSON.stringify(current.me.permissions ?? []);
+          const after = JSON.stringify(me.permissions ?? []);
+          if (before === after && current.me.role === me.role) return current;
+          return { ...current, me };
+        });
+      } catch {
+        // offline or session ended: health ping / next load handles it
+      }
+    };
+    const interval = window.setInterval(() => void refreshMe(), 10000);
+    window.addEventListener('focus', refreshMe);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener('focus', refreshMe);
+    };
+  }, [authenticated]);
+
+  // If the owner revokes the permission for the page being viewed,
+  // fall back to the dashboard instead of leaving a dead screen open.
+  useEffect(() => {
+    if (!org?.me.permissions) return;
+    const item = NAV.find((entry) => entry.page === page);
+    if (item?.permission && !org.me.permissions.includes(item.permission)) {
+      setPage('dashboard');
+    }
+  }, [org, page]);
+
   useEffect(() => {
     if (branchId) localStorage.setItem('dokkan.branch_id', branchId);
   }, [branchId]);
