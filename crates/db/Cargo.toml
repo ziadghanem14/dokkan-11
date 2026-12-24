@@ -1,0 +1,21 @@
+[package]
+name = "dokkan-db"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Dokkan persistence and posting services (PostgreSQL via sqlx)."
+
+[dependencies]
+dokkan-core = { path = "../core" }
+rust_decimal.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true }

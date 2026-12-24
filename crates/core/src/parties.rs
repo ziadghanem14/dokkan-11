@@ -7,7 +7,8 @@ use rust_decimal::Decimal;
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PartyId(pub u64);
+// u128 so a UUID fits directly (UUID v7 in the database layer).
+pub struct PartyId(pub u128);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PartyKind {
@@ -228,7 +229,7 @@ mod tests {
         Decimal::from_str(s).unwrap()
     }
 
-    fn movement(party: u64, day: i64, amount: &str) -> PartyMovement {
+    fn movement(party: u128, day: i64, amount: &str) -> PartyMovement {
         PartyMovement {
             party_id: PartyId(party),
             day,

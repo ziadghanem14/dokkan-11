@@ -1,0 +1,94 @@
+//! Dokkan persistence layer. All business calculations come from
+//! `dokkan-core`; this crate loads state, calls the core, and saves
+//! results inside PostgreSQL transactions.
+
+pub mod master;
+pub mod models;
+pub mod payments;
+pub mod posting;
+pub mod reports;
+pub mod users;
+
+use sqlx::postgres::PgPoolOptions;
+use sqlx::PgPool;
+use std::time::Duration;
+
+#[derive(Debug, thiserror::Error)]
+pub enum DbError {
+    #[error("database error: {0}")]
+    Sqlx(#[from] sqlx::Error),
+    #[error("{0} not found")]
+    NotFound(&'static str),
+    #[error("validation: {0}")]
+    Validation(String),
+    #[error("conflict: {0}")]
+    Conflict(String),
+    #[error("invoice calculation: {0}")]
+    Invoice(#[from] dokkan_core::invoice::InvoiceError),
+    #[error("stock: {0}")]
+    Stock(#[from] dokkan_core::stock::StockError),
+    #[error("accounting: {0}")]
+    Accounting(#[from] dokkan_core::accounting::AccountingError),
+    #[error("units: {0}")]
+    Units(#[from] dokkan_core::units::UnitError),
+    #[error("period locked through {locked_through}, cannot post on {business_date}")]
+    PeriodLocked {
+        locked_through: chrono::NaiveDate,
+        business_date: chrono::NaiveDate,
+    },
+    #[error("credit limit exceeded: limit {limit}, balance would become {balance_after}")]
+    CreditLimitExceeded {
+        limit: rust_decimal::Decimal,
+        balance_after: rust_decimal::Decimal,
+    },
+}
+
+impl DbError {
+    pub(crate) fn map_conflict(err: sqlx::Error) -> Self {
+        if let sqlx::Error::Database(db) = &err {
+            if db.code().as_deref() == Some("23505") {
+                return DbError::Conflict(db.message().to_string());
+            }
+        }
+        DbError::Sqlx(err)
+    }
+}
+
+pub type DbResult<T> = Result<T, DbError>;
+
+#[derive(Debug, Clone)]
+pub struct Db {
+    pool: PgPool,
+}
+
+impl Db {
+    pub async fn connect(database_url: &str) -> DbResult<Self> {
+        let pool = PgPoolOptions::new()
+            .max_connections(10)
+            .acquire_timeout(Duration::from_secs(10))
+            .connect(database_url)
+            .await?;
+        Ok(Self { pool })
+    }
+
+    pub fn from_pool(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
+    pub async fn migrate(&self) -> DbResult<()> {
+        sqlx::migrate!("../../migrations")
+            .run(&self.pool)
+            .await
+            .map_err(|e| DbError::Validation(format!("migration failed: {e}")))?;
+        Ok(())
+    }
+}
+
+pub(crate) fn day_number(date: chrono::NaiveDate) -> i64 {
+    date.signed_duration_since(chrono::NaiveDate::from_ymd_opt(1970, 1, 1).expect("epoch"))
+        .num_days()
+}

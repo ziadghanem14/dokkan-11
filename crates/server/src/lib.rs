@@ -1,0 +1,723 @@
+//! Dokkan HTTP API (Axum).
+//!
+//! Auth: argon2id password hashes, 15-minute JWT access tokens, rotating
+//! refresh tokens stored hashed. Company and role come from the token —
+//! request bodies can never nominate another company.
+//!
+//! Roles: owner/admin manage master data and users; cashier posts
+//! invoices/payments; accountant reads and locks periods.
+
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::Argon2;
+use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use chrono::{NaiveDate, Utc};
+use dokkan_db::models::{NewItem, NewParty};
+use dokkan_db::payments::PostPayment;
+use dokkan_db::posting::PostInvoice;
+use dokkan_db::{Db, DbError};
+use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
+use rand::RngCore;
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tower_http::cors::CorsLayer;
+use tower_http::trace::TraceLayer;
+use uuid::Uuid;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub db: Db,
+    pub jwt_secret: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Claims {
+    sub: String,
+    company_id: String,
+    role: String,
+    exp: i64,
+    iat: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct AuthUser {
+    pub user_id: Uuid,
+    pub company_id: Uuid,
+    pub role: String,
+}
+
+impl AuthUser {
+    fn require(&self, roles: &[&str]) -> Result<(), ApiError> {
+        if roles.contains(&self.role.as_str()) {
+            Ok(())
+        } else {
+            Err(ApiError::forbidden(format!(
+                "role {} cannot perform this action",
+                self.role
+            )))
+        }
+    }
+    fn require_master_data(&self) -> Result<(), ApiError> {
+        self.require(&["owner", "admin"])
+    }
+    fn require_posting(&self) -> Result<(), ApiError> {
+        self.require(&["owner", "admin", "cashier"])
+    }
+}
+
+impl FromRequestParts<AppState> for AuthUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let header = parts
+            .headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| ApiError::unauthorized("missing Authorization header"))?;
+        let token = header
+            .strip_prefix("Bearer ")
+            .ok_or_else(|| ApiError::unauthorized("expected Bearer token"))?;
+        let data = decode::<Claims>(
+            token,
+            &DecodingKey::from_secret(state.jwt_secret.as_bytes()),
+            &Validation::default(),
+        )
+        .map_err(|_| ApiError::unauthorized("invalid or expired token"))?;
+        Ok(AuthUser {
+            user_id: Uuid::parse_str(&data.claims.sub)
+                .map_err(|_| ApiError::unauthorized("invalid token subject"))?,
+            company_id: Uuid::parse_str(&data.claims.company_id)
+                .map_err(|_| ApiError::unauthorized("invalid token company"))?,
+            role: data.claims.role,
+        })
+    }
+}
+
+pub struct ApiError {
+    status: StatusCode,
+    message: String,
+}
+
+impl ApiError {
+    fn new(status: StatusCode, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+        }
+    }
+    fn unauthorized(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNAUTHORIZED, message)
+    }
+    fn forbidden(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::FORBIDDEN, message)
+    }
+    fn bad_request(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, message)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (
+            self.status,
+            Json(serde_json::json!({ "error": self.message })),
+        )
+            .into_response()
+    }
+}
+
+impl From<DbError> for ApiError {
+    fn from(err: DbError) -> Self {
+        let status = match &err {
+            DbError::NotFound(_) => StatusCode::NOT_FOUND,
+            DbError::Validation(_) | DbError::Units(_) => StatusCode::BAD_REQUEST,
+            DbError::Conflict(_) => StatusCode::CONFLICT,
+            DbError::CreditLimitExceeded { .. }
+            | DbError::PeriodLocked { .. }
+            | DbError::Stock(_)
+            | DbError::Invoice(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            DbError::Accounting(_) | DbError::Sqlx(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        if status == StatusCode::INTERNAL_SERVER_ERROR {
+            tracing::error!("internal error: {err}");
+            ApiError::new(status, "internal server error")
+        } else {
+            ApiError::new(status, err.to_string())
+        }
+    }
+}
+
+type ApiResult<T> = Result<Json<T>, ApiError>;
+
+fn hash_password(password: &str) -> Result<String, ApiError> {
+    if password.chars().count() < 8 {
+        return Err(ApiError::bad_request(
+            "password must be at least 8 characters",
+        ));
+    }
+    let salt = SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+fn verify_password(password: &str, hash: &str) -> bool {
+    PasswordHash::new(hash)
+        .map(|parsed| {
+            Argon2::default()
+                .verify_password(password.as_bytes(), &parsed)
+                .is_ok()
+        })
+        .unwrap_or(false)
+}
+
+fn sha256_hex(value: &str) -> String {
+    hex::encode(Sha256::digest(value.as_bytes()))
+}
+
+#[derive(Serialize)]
+struct TokenResponse {
+    access_token: String,
+    refresh_token: String,
+    token_type: &'static str,
+    expires_in_seconds: i64,
+}
+
+async fn issue_tokens(
+    state: &AppState,
+    user_id: Uuid,
+    company_id: Uuid,
+    role: &str,
+) -> Result<TokenResponse, ApiError> {
+    let now = Utc::now().timestamp();
+    let claims = Claims {
+        sub: user_id.to_string(),
+        company_id: company_id.to_string(),
+        role: role.to_string(),
+        iat: now,
+        exp: now + 15 * 60,
+    };
+    let access_token = encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(state.jwt_secret.as_bytes()),
+    )
+    .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let mut raw = [0u8; 32];
+    rand::rng().fill_bytes(&mut raw);
+    let refresh_token = hex::encode(raw);
+    state
+        .db
+        .store_refresh_token(
+            user_id,
+            &sha256_hex(&refresh_token),
+            Utc::now() + chrono::Duration::days(30),
+        )
+        .await?;
+    Ok(TokenResponse {
+        access_token,
+        refresh_token,
+        token_type: "Bearer",
+        expires_in_seconds: 15 * 60,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Auth endpoints
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct RegisterCompany {
+    company_name: String,
+    branch_name: Option<String>,
+    warehouse_name: Option<String>,
+    email: String,
+    password: String,
+}
+
+async fn register_company(
+    State(state): State<AppState>,
+    Json(body): Json<RegisterCompany>,
+) -> ApiResult<serde_json::Value> {
+    let password_hash = hash_password(&body.password)?;
+    let bootstrap = state
+        .db
+        .bootstrap_company(
+            &body.company_name,
+            body.branch_name.as_deref().unwrap_or("الرئيسي"),
+            body.warehouse_name.as_deref().unwrap_or("المخزن الرئيسي"),
+            &body.email,
+            &password_hash,
+        )
+        .await?;
+    let tokens = issue_tokens(&state, bootstrap.owner_id, bootstrap.company_id, "owner").await?;
+    Ok(Json(serde_json::json!({
+        "company_id": bootstrap.company_id,
+        "branch_id": bootstrap.branch_id,
+        "warehouse_id": bootstrap.warehouse_id,
+        "owner_id": bootstrap.owner_id,
+        "access_token": tokens.access_token,
+        "refresh_token": tokens.refresh_token,
+        "token_type": tokens.token_type,
+        "expires_in_seconds": tokens.expires_in_seconds,
+    })))
+}
+
+#[derive(Deserialize)]
+struct Login {
+    email: String,
+    password: String,
+}
+
+async fn login(State(state): State<AppState>, Json(body): Json<Login>) -> ApiResult<TokenResponse> {
+    let user = state.db.get_user_by_email(&body.email).await?;
+    // Same error for unknown email and wrong password.
+    let Some(user) = user.filter(|u| u.is_active) else {
+        return Err(ApiError::unauthorized("invalid email or password"));
+    };
+    if !verify_password(&body.password, &user.password_hash) {
+        return Err(ApiError::unauthorized("invalid email or password"));
+    }
+    Ok(Json(
+        issue_tokens(&state, user.id, user.company_id, &user.role).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct Refresh {
+    refresh_token: String,
+}
+
+async fn refresh(
+    State(state): State<AppState>,
+    Json(body): Json<Refresh>,
+) -> ApiResult<TokenResponse> {
+    let hash = sha256_hex(&body.refresh_token);
+    let user = state
+        .db
+        .user_for_refresh_token(&hash)
+        .await?
+        .ok_or_else(|| ApiError::unauthorized("invalid refresh token"))?;
+    // Rotate: old token dies, new pair issued.
+    state.db.revoke_refresh_token(&hash).await?;
+    Ok(Json(
+        issue_tokens(&state, user.id, user.company_id, &user.role).await?,
+    ))
+}
+
+async fn logout(
+    State(state): State<AppState>,
+    Json(body): Json<Refresh>,
+) -> ApiResult<serde_json::Value> {
+    state
+        .db
+        .revoke_refresh_token(&sha256_hex(&body.refresh_token))
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn me(user: AuthUser) -> ApiResult<serde_json::Value> {
+    Ok(Json(serde_json::json!({
+        "user_id": user.user_id,
+        "company_id": user.company_id,
+        "role": user.role,
+    })))
+}
+
+#[derive(Deserialize)]
+struct CreateUser {
+    email: String,
+    password: String,
+    role: String,
+}
+
+async fn create_user(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<CreateUser>,
+) -> ApiResult<serde_json::Value> {
+    user.require(&["owner"])?;
+    let password_hash = hash_password(&body.password)?;
+    let created = state
+        .db
+        .create_user(user.company_id, &body.email, &password_hash, &body.role)
+        .await?;
+    Ok(Json(serde_json::json!({
+        "id": created.id,
+        "email": created.email,
+        "role": created.role,
+    })))
+}
+
+// ---------------------------------------------------------------------------
+// Master data
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+}
+
+async fn create_branch(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<Named>,
+) -> ApiResult<dokkan_db::models::Branch> {
+    user.require_master_data()?;
+    Ok(Json(
+        state.db.create_branch(user.company_id, &body.name).await?,
+    ))
+}
+
+async fn list_branches(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Vec<dokkan_db::models::Branch>> {
+    Ok(Json(state.db.list_branches(user.company_id).await?))
+}
+
+#[derive(Deserialize)]
+struct NewWarehouse {
+    branch_id: Uuid,
+    name: String,
+}
+
+async fn create_warehouse(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<NewWarehouse>,
+) -> ApiResult<dokkan_db::models::Warehouse> {
+    user.require_master_data()?;
+    Ok(Json(
+        state
+            .db
+            .create_warehouse(user.company_id, body.branch_id, &body.name)
+            .await?,
+    ))
+}
+
+async fn list_warehouses(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Vec<dokkan_db::models::Warehouse>> {
+    Ok(Json(state.db.list_warehouses(user.company_id).await?))
+}
+
+async fn create_party(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<NewParty>,
+) -> ApiResult<dokkan_db::models::Party> {
+    user.require_master_data()?;
+    Ok(Json(state.db.create_party(user.company_id, &body).await?))
+}
+
+#[derive(Deserialize)]
+struct PartyQuery {
+    kind: Option<String>,
+}
+
+async fn list_parties(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<PartyQuery>,
+) -> ApiResult<Vec<dokkan_db::models::Party>> {
+    Ok(Json(
+        state
+            .db
+            .list_parties(user.company_id, query.kind.as_deref())
+            .await?,
+    ))
+}
+
+async fn get_party(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(party_id): Path<Uuid>,
+) -> ApiResult<dokkan_db::models::Party> {
+    Ok(Json(state.db.get_party(user.company_id, party_id).await?))
+}
+
+async fn create_item(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<NewItem>,
+) -> ApiResult<dokkan_db::models::ItemDetail> {
+    user.require_master_data()?;
+    Ok(Json(state.db.create_item(user.company_id, &body).await?))
+}
+
+async fn list_items(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Vec<dokkan_db::models::Item>> {
+    Ok(Json(state.db.list_items(user.company_id).await?))
+}
+
+async fn get_item(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(item_id): Path<Uuid>,
+) -> ApiResult<dokkan_db::models::ItemDetail> {
+    Ok(Json(state.db.get_item(user.company_id, item_id).await?))
+}
+
+#[derive(Deserialize)]
+struct SetPrice {
+    list_type: String,
+    price: Decimal,
+}
+
+async fn set_item_price(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(item_id): Path<Uuid>,
+    Json(body): Json<SetPrice>,
+) -> ApiResult<serde_json::Value> {
+    user.require_master_data()?;
+    state
+        .db
+        .set_item_price(user.company_id, item_id, &body.list_type, body.price)
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct SetCustomerPrice {
+    party_id: Uuid,
+    price: Decimal,
+}
+
+async fn set_customer_price(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(item_id): Path<Uuid>,
+    Json(body): Json<SetCustomerPrice>,
+) -> ApiResult<serde_json::Value> {
+    user.require_master_data()?;
+    state
+        .db
+        .set_customer_price(user.company_id, item_id, body.party_id, body.price)
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+// ---------------------------------------------------------------------------
+// Posting and reports
+// ---------------------------------------------------------------------------
+
+async fn post_invoice(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(mut body): Json<PostInvoice>,
+) -> ApiResult<dokkan_db::posting::PostedInvoice> {
+    user.require_posting()?;
+    // Company and creator always come from the token, never the body.
+    body.company_id = user.company_id;
+    body.created_by = Some(user.user_id);
+    Ok(Json(state.db.post_invoice(&body).await?))
+}
+
+async fn get_invoice(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(invoice_id): Path<Uuid>,
+) -> ApiResult<dokkan_db::models::InvoiceDetail> {
+    Ok(Json(
+        state.db.get_invoice(user.company_id, invoice_id).await?,
+    ))
+}
+
+async fn post_payment(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(mut body): Json<PostPayment>,
+) -> ApiResult<dokkan_db::payments::PostedPayment> {
+    user.require_posting()?;
+    body.company_id = user.company_id;
+    body.created_by = Some(user.user_id);
+    Ok(Json(state.db.post_payment(&body).await?))
+}
+
+#[derive(Deserialize)]
+struct PaymentQuery {
+    party_id: Option<Uuid>,
+}
+
+async fn list_payments(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<PaymentQuery>,
+) -> ApiResult<Vec<dokkan_db::models::Payment>> {
+    Ok(Json(
+        state
+            .db
+            .list_payments(user.company_id, query.party_id)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct StockQuery {
+    warehouse_id: Option<Uuid>,
+}
+
+async fn stock_positions(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<StockQuery>,
+) -> ApiResult<Vec<dokkan_db::models::StockPositionRow>> {
+    Ok(Json(
+        state
+            .db
+            .stock_positions(user.company_id, query.warehouse_id)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct StatementQuery {
+    from: NaiveDate,
+    to: NaiveDate,
+}
+
+async fn party_statement(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(party_id): Path<Uuid>,
+    Query(query): Query<StatementQuery>,
+) -> ApiResult<dokkan_db::reports::StatementReport> {
+    Ok(Json(
+        state
+            .db
+            .party_statement(user.company_id, party_id, query.from, query.to)
+            .await?,
+    ))
+}
+
+async fn party_balance(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(party_id): Path<Uuid>,
+) -> ApiResult<serde_json::Value> {
+    let balance = state.db.party_balance(user.company_id, party_id).await?;
+    Ok(Json(serde_json::json!({
+        "party_id": party_id,
+        "balance": balance.to_string(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct AgingQuery {
+    party_id: Option<Uuid>,
+    as_of: NaiveDate,
+}
+
+async fn aging(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<AgingQuery>,
+) -> ApiResult<dokkan_db::reports::AgingReport> {
+    Ok(Json(
+        state
+            .db
+            .aging(user.company_id, query.party_id, query.as_of)
+            .await?,
+    ))
+}
+
+async fn trial_balance(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<serde_json::Value> {
+    let rows = state.db.trial_balance(user.company_id).await?;
+    let accounts: Vec<_> = rows
+        .into_iter()
+        .map(|(code, debit, credit)| {
+            serde_json::json!({
+                "account_code": code,
+                "debit": debit.to_string(),
+                "credit": credit.to_string(),
+                "balance": (debit - credit).to_string(),
+            })
+        })
+        .collect();
+    Ok(Json(serde_json::json!({ "accounts": accounts })))
+}
+
+#[derive(Deserialize)]
+struct LockPeriod {
+    locked_through: NaiveDate,
+}
+
+async fn lock_period(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<LockPeriod>,
+) -> ApiResult<serde_json::Value> {
+    user.require(&["owner", "admin", "accountant"])?;
+    state
+        .db
+        .lock_period(user.company_id, body.locked_through)
+        .await?;
+    Ok(Json(serde_json::json!({
+        "locked_through": body.locked_through,
+    })))
+}
+
+async fn health() -> ApiResult<serde_json::Value> {
+    Ok(Json(
+        serde_json::json!({ "status": "ok", "service": "dokkan" }),
+    ))
+}
+
+async fn openapi() -> impl IntoResponse {
+    (
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        include_str!("../../../docs/openapi.json"),
+    )
+}
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/health", get(health))
+        .route("/openapi.json", get(openapi))
+        .route("/auth/register-company", post(register_company))
+        .route("/auth/login", post(login))
+        .route("/auth/refresh", post(refresh))
+        .route("/auth/logout", post(logout))
+        .route("/me", get(me))
+        .route("/users", post(create_user))
+        .route("/branches", get(list_branches).post(create_branch))
+        .route("/warehouses", get(list_warehouses).post(create_warehouse))
+        .route("/parties", get(list_parties).post(create_party))
+        .route("/parties/{party_id}", get(get_party))
+        .route("/parties/{party_id}/statement", get(party_statement))
+        .route("/parties/{party_id}/balance", get(party_balance))
+        .route("/items", get(list_items).post(create_item))
+        .route("/items/{item_id}", get(get_item))
+        .route("/items/{item_id}/prices", post(set_item_price))
+        .route("/items/{item_id}/customer-prices", post(set_customer_price))
+        .route("/invoices", post(post_invoice))
+        .route("/invoices/{invoice_id}", get(get_invoice))
+        .route("/payments", get(list_payments).post(post_payment))
+        .route("/stock/positions", get(stock_positions))
+        .route("/aging", get(aging))
+        .route("/trial-balance", get(trial_balance))
+        .route("/period-lock", post(lock_period))
+        // Permissive CORS is for local development; tighten to the real
+        // frontend origin before any public deployment.
+        .layer(CorsLayer::permissive())
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}

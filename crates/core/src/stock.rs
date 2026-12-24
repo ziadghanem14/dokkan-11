@@ -15,7 +15,8 @@ use std::collections::HashMap;
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ItemId(pub u64);
+// u128 so a UUID fits directly (UUID v7 in the database layer).
+pub struct ItemId(pub u128);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NegativeStockPolicy {
@@ -161,6 +162,25 @@ impl StockLedger {
             .unwrap_or_else(StockPosition::empty)
     }
 
+    pub fn positions(&self) -> &HashMap<ItemId, StockPosition> {
+        &self.positions
+    }
+
+    /// Start from persisted positions instead of replaying all history.
+    /// The persistence layer loads current positions, seeds the ledger,
+    /// applies new movements through the same code path as replay, and
+    /// saves the resulting positions — average-cost logic lives only here.
+    pub fn seeded(
+        policy: NegativeStockPolicy,
+        positions: impl IntoIterator<Item = (ItemId, StockPosition)>,
+    ) -> Self {
+        Self {
+            policy,
+            positions: positions.into_iter().collect(),
+            movements: Vec::new(),
+        }
+    }
+
     pub fn movements(&self) -> &[StockMovement] {
         &self.movements
     }
@@ -250,7 +270,7 @@ impl StockLedger {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct WarehouseId(pub u64);
+pub struct WarehouseId(pub u128);
 
 /// Stock across warehouses: one ledger per warehouse, so each warehouse
 /// keeps its own moving average. A transfer issues from the source at its

@@ -1,0 +1,307 @@
+use crate::models::*;
+use crate::{Db, DbError, DbResult};
+use dokkan_core::units::{ItemUnits, Unit};
+use rust_decimal::Decimal;
+use uuid::Uuid;
+
+impl Db {
+    pub async fn create_company(&self, name: &str) -> DbResult<Company> {
+        let company = sqlx::query_as::<_, Company>(
+            "INSERT INTO companies (id, name) VALUES ($1, $2) RETURNING *",
+        )
+        .bind(Uuid::now_v7())
+        .bind(name)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(DbError::map_conflict)?;
+        Ok(company)
+    }
+
+    pub async fn create_branch(&self, company_id: Uuid, name: &str) -> DbResult<Branch> {
+        let branch = sqlx::query_as::<_, Branch>(
+            "INSERT INTO branches (id, company_id, name) VALUES ($1, $2, $3) RETURNING *",
+        )
+        .bind(Uuid::now_v7())
+        .bind(company_id)
+        .bind(name)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(DbError::map_conflict)?;
+        Ok(branch)
+    }
+
+    pub async fn list_branches(&self, company_id: Uuid) -> DbResult<Vec<Branch>> {
+        Ok(sqlx::query_as::<_, Branch>(
+            "SELECT * FROM branches WHERE company_id = $1 ORDER BY created_at",
+        )
+        .bind(company_id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn create_warehouse(
+        &self,
+        company_id: Uuid,
+        branch_id: Uuid,
+        name: &str,
+    ) -> DbResult<Warehouse> {
+        let warehouse = sqlx::query_as::<_, Warehouse>(
+            "INSERT INTO warehouses (id, company_id, branch_id, name)
+             VALUES ($1, $2, $3, $4) RETURNING *",
+        )
+        .bind(Uuid::now_v7())
+        .bind(company_id)
+        .bind(branch_id)
+        .bind(name)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(DbError::map_conflict)?;
+        Ok(warehouse)
+    }
+
+    pub async fn list_warehouses(&self, company_id: Uuid) -> DbResult<Vec<Warehouse>> {
+        Ok(sqlx::query_as::<_, Warehouse>(
+            "SELECT * FROM warehouses WHERE company_id = $1 ORDER BY created_at",
+        )
+        .bind(company_id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn create_party(&self, company_id: Uuid, new: &NewParty) -> DbResult<Party> {
+        if new.kind != "customer" && new.kind != "supplier" {
+            return Err(DbError::Validation(format!(
+                "party kind must be customer or supplier, got {}",
+                new.kind
+            )));
+        }
+        let credit_policy = new.credit_policy.as_deref().unwrap_or("warn");
+        if credit_policy != "warn" && credit_policy != "block" {
+            return Err(DbError::Validation(format!(
+                "credit_policy must be warn or block, got {credit_policy}"
+            )));
+        }
+        dokkan_core::parties::validate_credit_limit(new.credit_limit)
+            .map_err(|e| DbError::Validation(e.to_string()))?;
+        let party = sqlx::query_as::<_, Party>(
+            "INSERT INTO parties (id, company_id, kind, name, phone, tax_id, credit_limit, credit_policy)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *",
+        )
+        .bind(Uuid::now_v7())
+        .bind(company_id)
+        .bind(&new.kind)
+        .bind(&new.name)
+        .bind(&new.phone)
+        .bind(&new.tax_id)
+        .bind(new.credit_limit)
+        .bind(credit_policy)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(DbError::map_conflict)?;
+        Ok(party)
+    }
+
+    pub async fn get_party(&self, company_id: Uuid, party_id: Uuid) -> DbResult<Party> {
+        sqlx::query_as::<_, Party>("SELECT * FROM parties WHERE company_id = $1 AND id = $2")
+            .bind(company_id)
+            .bind(party_id)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or(DbError::NotFound("party"))
+    }
+
+    pub async fn list_parties(&self, company_id: Uuid, kind: Option<&str>) -> DbResult<Vec<Party>> {
+        Ok(sqlx::query_as::<_, Party>(
+            "SELECT * FROM parties
+              WHERE company_id = $1 AND ($2::text IS NULL OR kind = $2)
+              ORDER BY name",
+        )
+        .bind(company_id)
+        .bind(kind)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Create an item with its units in one transaction. Unit rules
+    /// (exactly one base, unique barcodes, positive factors) are validated
+    /// by dokkan-core before anything is written.
+    pub async fn create_item(&self, company_id: Uuid, new: &NewItem) -> DbResult<ItemDetail> {
+        let base_unit_name = new
+            .base_unit_name
+            .clone()
+            .unwrap_or_else(|| "قطعة".to_string());
+        let units_input: Vec<NewItemUnit> = if new.units.is_empty() {
+            vec![NewItemUnit {
+                name: base_unit_name.clone(),
+                factor_to_base: Decimal::ONE,
+                barcode: None,
+                selling_price: None,
+                is_base: true,
+            }]
+        } else {
+            new.units.clone()
+        };
+        // Core validation: base unit must be the factor-1 unit named as base.
+        let core_units: Vec<Unit> = units_input
+            .iter()
+            .map(|u| {
+                let mut unit = Unit::new(u.name.clone(), u.factor_to_base);
+                if let Some(barcode) = &u.barcode {
+                    unit = unit.with_barcode(barcode.clone());
+                }
+                if let Some(price) = u.selling_price {
+                    unit = unit.with_price(price);
+                }
+                unit
+            })
+            .collect();
+        let validated = ItemUnits::new(core_units)?;
+        if validated.base_unit().name != base_unit_name {
+            return Err(DbError::Validation(format!(
+                "base unit is {} but base_unit_name is {base_unit_name}",
+                validated.base_unit().name
+            )));
+        }
+        for unit in &units_input {
+            if unit.is_base != (unit.factor_to_base == Decimal::ONE) {
+                return Err(DbError::Validation(format!(
+                    "unit {} is_base flag does not match its factor",
+                    unit.name
+                )));
+            }
+        }
+
+        let mut tx = self.pool.begin().await?;
+        let item = sqlx::query_as::<_, Item>(
+            "INSERT INTO items (id, company_id, sku, name, base_unit_name, tax_rate_percent, price_includes_tax, track_stock)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *",
+        )
+        .bind(Uuid::now_v7())
+        .bind(company_id)
+        .bind(&new.sku)
+        .bind(&new.name)
+        .bind(&base_unit_name)
+        .bind(new.tax_rate_percent.unwrap_or_else(|| Decimal::from(14)))
+        .bind(new.price_includes_tax.unwrap_or(false))
+        .bind(new.track_stock.unwrap_or(true))
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(DbError::map_conflict)?;
+
+        let mut units = Vec::new();
+        for unit in &units_input {
+            let row = sqlx::query_as::<_, ItemUnit>(
+                "INSERT INTO item_units (id, company_id, item_id, name, factor_to_base, barcode, selling_price, is_base)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *",
+            )
+            .bind(Uuid::now_v7())
+            .bind(company_id)
+            .bind(item.id)
+            .bind(&unit.name)
+            .bind(unit.factor_to_base)
+            .bind(&unit.barcode)
+            .bind(unit.selling_price)
+            .bind(unit.is_base)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(DbError::map_conflict)?;
+            units.push(row);
+        }
+        tx.commit().await?;
+        Ok(ItemDetail { item, units })
+    }
+
+    pub async fn get_item(&self, company_id: Uuid, item_id: Uuid) -> DbResult<ItemDetail> {
+        let item =
+            sqlx::query_as::<_, Item>("SELECT * FROM items WHERE company_id = $1 AND id = $2")
+                .bind(company_id)
+                .bind(item_id)
+                .fetch_optional(&self.pool)
+                .await?
+                .ok_or(DbError::NotFound("item"))?;
+        let units = sqlx::query_as::<_, ItemUnit>(
+            "SELECT * FROM item_units WHERE company_id = $1 AND item_id = $2 ORDER BY factor_to_base",
+        )
+        .bind(company_id)
+        .bind(item_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(ItemDetail { item, units })
+    }
+
+    pub async fn list_items(&self, company_id: Uuid) -> DbResult<Vec<Item>> {
+        Ok(
+            sqlx::query_as::<_, Item>("SELECT * FROM items WHERE company_id = $1 ORDER BY name")
+                .bind(company_id)
+                .fetch_all(&self.pool)
+                .await?,
+        )
+    }
+
+    pub async fn set_item_price(
+        &self,
+        company_id: Uuid,
+        item_id: Uuid,
+        list_type: &str,
+        price: Decimal,
+    ) -> DbResult<()> {
+        if price < Decimal::ZERO {
+            return Err(DbError::Validation("price cannot be negative".into()));
+        }
+        sqlx::query(
+            "INSERT INTO item_prices (company_id, item_id, list_type, price)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (company_id, item_id, list_type) DO UPDATE SET price = EXCLUDED.price",
+        )
+        .bind(company_id)
+        .bind(item_id)
+        .bind(list_type)
+        .bind(price)
+        .execute(&self.pool)
+        .await
+        .map_err(DbError::map_conflict)?;
+        Ok(())
+    }
+
+    pub async fn set_customer_price(
+        &self,
+        company_id: Uuid,
+        item_id: Uuid,
+        party_id: Uuid,
+        price: Decimal,
+    ) -> DbResult<()> {
+        if price < Decimal::ZERO {
+            return Err(DbError::Validation("price cannot be negative".into()));
+        }
+        sqlx::query(
+            "INSERT INTO customer_prices (company_id, item_id, party_id, price)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (company_id, item_id, party_id) DO UPDATE SET price = EXCLUDED.price",
+        )
+        .bind(company_id)
+        .bind(item_id)
+        .bind(party_id)
+        .bind(price)
+        .execute(&self.pool)
+        .await
+        .map_err(DbError::map_conflict)?;
+        Ok(())
+    }
+
+    pub async fn stock_positions(
+        &self,
+        company_id: Uuid,
+        warehouse_id: Option<Uuid>,
+    ) -> DbResult<Vec<StockPositionRow>> {
+        Ok(sqlx::query_as::<_, StockPositionRow>(
+            "SELECT warehouse_id, item_id, quantity, average_cost, updated_at
+               FROM stock_positions
+              WHERE company_id = $1 AND ($2::uuid IS NULL OR warehouse_id = $2)
+              ORDER BY warehouse_id, item_id",
+        )
+        .bind(company_id)
+        .bind(warehouse_id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+}

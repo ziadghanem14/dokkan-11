@@ -1,0 +1,751 @@
+//! Atomic invoice posting: document + lines + stock movements/positions +
+//! journal entry + document number, all in one PostgreSQL transaction.
+//! Every calculation (invoice totals, moving average, COGS, journal shape)
+//! comes from dokkan-core; this module only loads state and saves results.
+
+use crate::models::{Invoice, InvoiceDetail, InvoiceLineRow, Item, ItemUnit, Party};
+use crate::{Db, DbError, DbResult};
+use chrono::NaiveDate;
+use dokkan_core::accounting::{
+    purchase_invoice_entry, sales_invoice_entry, Account, JournalEntry, Settlement,
+};
+use dokkan_core::invoice::{
+    adjusted_line_totals, invoice_totals_adjusted, Discount, InvoiceAdjustments, InvoiceLine,
+};
+use dokkan_core::money::round_cost;
+use dokkan_core::parties::{check_credit, CreditCheck, CreditPolicy};
+use dokkan_core::stock::{ItemId, NegativeStockPolicy, StockLedger, StockMovement, StockPosition};
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use sqlx::{Postgres, Transaction};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InvoiceKind {
+    Sale,
+    Purchase,
+}
+
+impl InvoiceKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            InvoiceKind::Sale => "sale",
+            InvoiceKind::Purchase => "purchase",
+        }
+    }
+    fn prefix(&self) -> &'static str {
+        match self {
+            InvoiceKind::Sale => "INV",
+            InvoiceKind::Purchase => "PINV",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscountInput {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub value: Decimal,
+}
+
+impl DiscountInput {
+    pub fn none() -> Self {
+        Self {
+            kind: "none".into(),
+            value: Decimal::ZERO,
+        }
+    }
+    fn to_core(&self) -> DbResult<Discount> {
+        match self.kind.as_str() {
+            "none" => Ok(Discount::None),
+            "percent" => Ok(Discount::Percent(self.value)),
+            "amount" => Ok(Discount::Amount(self.value)),
+            other => Err(DbError::Validation(format!(
+                "discount type must be none/percent/amount, got {other}"
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PostInvoiceLine {
+    pub item_id: Option<Uuid>,
+    pub description: Option<String>,
+    pub unit_name: String,
+    pub quantity_in_unit: Decimal,
+    pub unit_price: Decimal,
+    #[serde(default = "DiscountInput::none")]
+    pub discount: DiscountInput,
+    /// Overrides the item's tax rate when set.
+    pub tax_rate_percent: Option<Decimal>,
+    pub price_includes_tax: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PostInvoice {
+    pub company_id: Uuid,
+    pub branch_id: Uuid,
+    pub warehouse_id: Uuid,
+    pub party_id: Option<Uuid>,
+    pub invoice_type: InvoiceKind,
+    pub device_id: String,
+    pub business_date: NaiveDate,
+    pub due_date: Option<NaiveDate>,
+    /// "cash" or "credit"
+    pub settlement: String,
+    #[serde(default = "DiscountInput::none")]
+    pub invoice_discount: DiscountInput,
+    #[serde(default)]
+    pub table_tax_percent: Decimal,
+    pub lines: Vec<PostInvoiceLine>,
+    pub created_by: Option<Uuid>,
+    /// Company setting later; default false = reject overselling.
+    #[serde(default)]
+    pub allow_negative_stock: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PostedInvoice {
+    pub invoice_id: Uuid,
+    pub document_number: String,
+    pub sequence: i64,
+    pub gross: Decimal,
+    pub discount: Decimal,
+    pub invoice_discount: Decimal,
+    pub net: Decimal,
+    pub tax: Decimal,
+    pub table_tax: Decimal,
+    pub total: Decimal,
+    pub cogs_total: Decimal,
+    pub credit_warning: bool,
+}
+
+pub(crate) async fn check_period_lock(
+    tx: &mut Transaction<'_, Postgres>,
+    company_id: Uuid,
+    business_date: NaiveDate,
+) -> DbResult<()> {
+    let locked: Option<NaiveDate> =
+        sqlx::query_scalar("SELECT locked_through_date FROM period_locks WHERE company_id = $1")
+            .bind(company_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if let Some(locked_through) = locked {
+        if business_date <= locked_through {
+            return Err(DbError::PeriodLocked {
+                locked_through,
+                business_date,
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn next_document_number(
+    tx: &mut Transaction<'_, Postgres>,
+    company_id: Uuid,
+    branch_id: Uuid,
+    device_id: &str,
+    document_type: &str,
+    prefix: &str,
+) -> DbResult<(i64, String)> {
+    let sequence: i64 = sqlx::query_scalar(
+        "INSERT INTO document_series (company_id, branch_id, device_id, document_type, last_sequence)
+         VALUES ($1, $2, $3, $4, 1)
+         ON CONFLICT (company_id, branch_id, device_id, document_type)
+         DO UPDATE SET last_sequence = document_series.last_sequence + 1
+         RETURNING last_sequence",
+    )
+    .bind(company_id)
+    .bind(branch_id)
+    .bind(device_id)
+    .bind(document_type)
+    .fetch_one(&mut **tx)
+    .await?;
+    // Branch/device in the display number are shortened UUIDs; the full
+    // identity is in the row. Series uniqueness is what matters.
+    let display = format!(
+        "{}-{}-{}-{:06}",
+        prefix,
+        &branch_id.simple().to_string()[..8],
+        device_id,
+        sequence
+    );
+    Ok((sequence, display))
+}
+
+pub(crate) struct JournalInsert<'a> {
+    pub company_id: Uuid,
+    pub business_date: NaiveDate,
+    pub memo: &'a str,
+    pub document_type: &'a str,
+    pub document_id: Uuid,
+    pub created_by: Option<Uuid>,
+    pub entry: &'a JournalEntry,
+    pub party_id: Option<Uuid>,
+}
+
+pub(crate) async fn insert_journal(
+    tx: &mut Transaction<'_, Postgres>,
+    insert: JournalInsert<'_>,
+) -> DbResult<Uuid> {
+    let JournalInsert {
+        company_id,
+        business_date,
+        memo,
+        document_type,
+        document_id,
+        created_by,
+        entry,
+        party_id,
+    } = insert;
+    let entry_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO journal_entries (id, company_id, business_date, memo, document_type, document_id, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(entry_id)
+    .bind(company_id)
+    .bind(business_date)
+    .bind(memo)
+    .bind(document_type)
+    .bind(document_id)
+    .bind(created_by)
+    .execute(&mut **tx)
+    .await?;
+    for line in entry.lines() {
+        // Party subledger: receivables/payables lines carry the party so
+        // statements and balances derive from the journal itself.
+        let line_party = match line.account {
+            Account::Receivables | Account::Payables => party_id,
+            _ => None,
+        };
+        sqlx::query(
+            "INSERT INTO journal_lines (id, company_id, entry_id, account_code, party_id, debit, credit)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(company_id)
+        .bind(entry_id)
+        .bind(line.account.code())
+        .bind(line_party)
+        .bind(line.debit)
+        .bind(line.credit)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(entry_id)
+}
+
+pub(crate) async fn audit(
+    tx: &mut Transaction<'_, Postgres>,
+    company_id: Uuid,
+    user_id: Option<Uuid>,
+    action: &str,
+    entity_type: &str,
+    entity_id: Uuid,
+    details: serde_json::Value,
+) -> DbResult<()> {
+    sqlx::query(
+        "INSERT INTO audit_log (id, company_id, user_id, action, entity_type, entity_id, details)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(company_id)
+    .bind(user_id)
+    .bind(action)
+    .bind(entity_type)
+    .bind(entity_id)
+    .bind(details)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+struct PreparedLine {
+    input: PostInvoiceLine,
+    item: Option<Item>,
+    factor_to_base: Decimal,
+    quantity_base: Decimal,
+    core_line: InvoiceLine,
+}
+
+impl Db {
+    pub async fn post_invoice(&self, input: &PostInvoice) -> DbResult<PostedInvoice> {
+        if input.lines.is_empty() {
+            return Err(DbError::Validation("invoice has no lines".into()));
+        }
+        let settlement = match input.settlement.as_str() {
+            "cash" => Settlement::Cash,
+            "credit" => Settlement::Credit,
+            other => {
+                return Err(DbError::Validation(format!(
+                    "settlement must be cash or credit, got {other}"
+                )))
+            }
+        };
+        if settlement == Settlement::Credit && input.party_id.is_none() {
+            return Err(DbError::Validation("credit invoice needs a party".into()));
+        }
+
+        let mut tx = self.pool.begin().await?;
+        check_period_lock(&mut tx, input.company_id, input.business_date).await?;
+
+        // Party validation: sale -> customer, purchase -> supplier.
+        let party: Option<Party> = match input.party_id {
+            Some(party_id) => {
+                let party = sqlx::query_as::<_, Party>(
+                    "SELECT * FROM parties WHERE company_id = $1 AND id = $2",
+                )
+                .bind(input.company_id)
+                .bind(party_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(DbError::NotFound("party"))?;
+                let expected = match input.invoice_type {
+                    InvoiceKind::Sale => "customer",
+                    InvoiceKind::Purchase => "supplier",
+                };
+                if party.kind != expected {
+                    return Err(DbError::Validation(format!(
+                        "{} invoice party must be a {expected}, got {}",
+                        input.invoice_type.as_str(),
+                        party.kind
+                    )));
+                }
+                Some(party)
+            }
+            None => None,
+        };
+
+        // Prepare lines: resolve item, unit factor, tax settings.
+        let mut prepared: Vec<PreparedLine> = Vec::with_capacity(input.lines.len());
+        for line in &input.lines {
+            let (item, factor_to_base, description) = match line.item_id {
+                Some(item_id) => {
+                    let item = sqlx::query_as::<_, Item>(
+                        "SELECT * FROM items WHERE company_id = $1 AND id = $2",
+                    )
+                    .bind(input.company_id)
+                    .bind(item_id)
+                    .fetch_optional(&mut *tx)
+                    .await?
+                    .ok_or(DbError::NotFound("item"))?;
+                    let unit = sqlx::query_as::<_, ItemUnit>(
+                        "SELECT * FROM item_units
+                          WHERE company_id = $1 AND item_id = $2 AND name = $3",
+                    )
+                    .bind(input.company_id)
+                    .bind(item_id)
+                    .bind(&line.unit_name)
+                    .fetch_optional(&mut *tx)
+                    .await?
+                    .ok_or_else(|| {
+                        DbError::Validation(format!(
+                            "item {} has no unit named {}",
+                            item.sku, line.unit_name
+                        ))
+                    })?;
+                    let description = line
+                        .description
+                        .clone()
+                        .unwrap_or_else(|| item.name.clone());
+                    (Some(item), unit.factor_to_base, description)
+                }
+                None => (
+                    None,
+                    Decimal::ONE,
+                    line.description.clone().unwrap_or_default(),
+                ),
+            };
+            let tax_rate_percent = line
+                .tax_rate_percent
+                .or_else(|| item.as_ref().map(|i| i.tax_rate_percent))
+                .unwrap_or_else(|| Decimal::from(14));
+            let price_includes_tax = line
+                .price_includes_tax
+                .or_else(|| item.as_ref().map(|i| i.price_includes_tax))
+                .unwrap_or(false);
+            let core_line = InvoiceLine {
+                item_id: line.item_id.map(|id| ItemId(id.as_u128())),
+                description,
+                quantity: line.quantity_in_unit,
+                unit_price: line.unit_price,
+                discount: line.discount.to_core()?,
+                tax_rate_percent,
+                price_includes_tax,
+            };
+            prepared.push(PreparedLine {
+                quantity_base: line.quantity_in_unit * factor_to_base,
+                factor_to_base,
+                item,
+                core_line,
+                input: line.clone(),
+            });
+        }
+
+        let core_lines: Vec<InvoiceLine> = prepared.iter().map(|p| p.core_line.clone()).collect();
+        let adjustments = InvoiceAdjustments {
+            invoice_discount: input.invoice_discount.to_core()?,
+            table_tax_percent: input.table_tax_percent,
+        };
+        let totals = invoice_totals_adjusted(&core_lines, &adjustments)?;
+        let (adjusted_lines, _) = adjusted_line_totals(&core_lines, &adjustments)?;
+
+        // Credit limit check for credit sales, balance from the journal.
+        let mut credit_warning = false;
+        if input.invoice_type == InvoiceKind::Sale && settlement == Settlement::Credit {
+            if let Some(party) = &party {
+                let balance: Decimal = sqlx::query_scalar(
+                    "SELECT COALESCE(SUM(debit - credit), 0) FROM journal_lines
+                      WHERE company_id = $1 AND party_id = $2 AND account_code = '102'",
+                )
+                .bind(input.company_id)
+                .bind(party.id)
+                .fetch_one(&mut *tx)
+                .await?;
+                let policy = if party.credit_policy == "block" {
+                    CreditPolicy::Block
+                } else {
+                    CreditPolicy::Warn
+                };
+                match check_credit(balance, party.credit_limit, totals.total, policy) {
+                    CreditCheck::WithinLimit => {}
+                    CreditCheck::ExceedsLimit {
+                        limit,
+                        balance_after,
+                        ..
+                    } => {
+                        if policy == CreditPolicy::Block {
+                            return Err(DbError::CreditLimitExceeded {
+                                limit,
+                                balance_after,
+                            });
+                        }
+                        credit_warning = true;
+                    }
+                }
+            }
+        }
+
+        // Stock: lock positions for tracked items in deterministic order,
+        // seed the core ledger, apply movements through core logic.
+        let tracked_item_ids: Vec<Uuid> = {
+            let mut ids: Vec<Uuid> = prepared
+                .iter()
+                .filter(|p| p.item.as_ref().is_some_and(|i| i.track_stock))
+                .filter_map(|p| p.input.item_id)
+                .collect();
+            ids.sort();
+            ids.dedup();
+            ids
+        };
+        for item_id in &tracked_item_ids {
+            sqlx::query(
+                "INSERT INTO stock_positions (company_id, warehouse_id, item_id)
+                 VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+            )
+            .bind(input.company_id)
+            .bind(input.warehouse_id)
+            .bind(item_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let mut seed: Vec<(ItemId, StockPosition)> = Vec::new();
+        for item_id in &tracked_item_ids {
+            let (quantity, average_cost): (Decimal, Decimal) = sqlx::query_as(
+                "SELECT quantity, average_cost FROM stock_positions
+                  WHERE company_id = $1 AND warehouse_id = $2 AND item_id = $3
+                  FOR UPDATE",
+            )
+            .bind(input.company_id)
+            .bind(input.warehouse_id)
+            .bind(item_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            seed.push((
+                ItemId(item_id.as_u128()),
+                StockPosition {
+                    quantity,
+                    average_cost,
+                },
+            ));
+        }
+        let policy = if input.allow_negative_stock {
+            NegativeStockPolicy::Allow
+        } else {
+            NegativeStockPolicy::Reject
+        };
+        let mut ledger = StockLedger::seeded(policy, seed);
+
+        struct MovementRecord {
+            item_id: Uuid,
+            kind: &'static str,
+            quantity: Decimal,
+            unit_cost: Decimal,
+            total_cost: Decimal,
+        }
+        let mut movements: Vec<MovementRecord> = Vec::new();
+        let mut line_unit_costs: Vec<Option<Decimal>> = Vec::with_capacity(prepared.len());
+        let mut cogs_total = Decimal::ZERO;
+
+        for (index, line) in prepared.iter().enumerate() {
+            let tracked = line.item.as_ref().is_some_and(|i| i.track_stock);
+            if !tracked {
+                line_unit_costs.push(None);
+                continue;
+            }
+            let item_id = line.input.item_id.expect("tracked line has item");
+            let core_item = ItemId(item_id.as_u128());
+            match input.invoice_type {
+                InvoiceKind::Sale => {
+                    let outcome =
+                        ledger.apply(StockMovement::outbound(core_item, line.quantity_base))?;
+                    cogs_total += outcome.total_cost;
+                    line_unit_costs.push(Some(outcome.unit_cost_applied));
+                    movements.push(MovementRecord {
+                        item_id,
+                        kind: "outbound",
+                        quantity: line.quantity_base,
+                        unit_cost: outcome.unit_cost_applied,
+                        total_cost: outcome.total_cost,
+                    });
+                }
+                InvoiceKind::Purchase => {
+                    // Cost into stock: adjusted line net plus its share of
+                    // table tax (capitalized), per base unit.
+                    let line_net = adjusted_lines[index].net;
+                    let table_share = if totals.net > Decimal::ZERO {
+                        totals.table_tax * line_net / totals.net
+                    } else {
+                        Decimal::ZERO
+                    };
+                    let unit_cost = round_cost((line_net + table_share) / line.quantity_base);
+                    let outcome = ledger.apply(StockMovement::inbound(
+                        core_item,
+                        line.quantity_base,
+                        unit_cost,
+                    ))?;
+                    line_unit_costs.push(Some(unit_cost));
+                    movements.push(MovementRecord {
+                        item_id,
+                        kind: "inbound",
+                        quantity: line.quantity_base,
+                        unit_cost,
+                        total_cost: outcome.total_cost,
+                    });
+                }
+            }
+        }
+
+        // Document number inside the same transaction.
+        let (sequence, document_number) = next_document_number(
+            &mut tx,
+            input.company_id,
+            input.branch_id,
+            &input.device_id,
+            input.invoice_type.as_str(),
+            input.invoice_type.prefix(),
+        )
+        .await?;
+
+        let invoice_id = Uuid::now_v7();
+        let remaining = if settlement == Settlement::Credit {
+            totals.total
+        } else {
+            Decimal::ZERO
+        };
+        sqlx::query(
+            "INSERT INTO invoices (id, company_id, branch_id, warehouse_id, party_id, invoice_type,
+                device_id, sequence, document_number, business_date, due_date, settlement,
+                gross, discount, invoice_discount, net, tax, table_tax, total, cogs_total,
+                remaining_amount, created_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)",
+        )
+        .bind(invoice_id)
+        .bind(input.company_id)
+        .bind(input.branch_id)
+        .bind(input.warehouse_id)
+        .bind(input.party_id)
+        .bind(input.invoice_type.as_str())
+        .bind(&input.device_id)
+        .bind(sequence)
+        .bind(&document_number)
+        .bind(input.business_date)
+        .bind(input.due_date)
+        .bind(&input.settlement)
+        .bind(totals.gross)
+        .bind(totals.discount)
+        .bind(totals.invoice_discount)
+        .bind(totals.net)
+        .bind(totals.tax)
+        .bind(totals.table_tax)
+        .bind(totals.total)
+        .bind(cogs_total)
+        .bind(remaining)
+        .bind(input.created_by)
+        .execute(&mut *tx)
+        .await
+        .map_err(DbError::map_conflict)?;
+
+        for (index, line) in prepared.iter().enumerate() {
+            let adjusted = adjusted_lines[index];
+            let (discount_type, discount_value) = match line.core_line.discount {
+                Discount::None => ("none", Decimal::ZERO),
+                Discount::Percent(v) => ("percent", v),
+                Discount::Amount(v) => ("amount", v),
+            };
+            sqlx::query(
+                "INSERT INTO invoice_lines (id, company_id, invoice_id, line_no, item_id, description,
+                    unit_name, quantity_in_unit, quantity_base, unit_price, discount_type, discount_value,
+                    tax_rate_percent, price_includes_tax, gross, discount, net, tax, total, unit_cost_applied)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(input.company_id)
+            .bind(invoice_id)
+            .bind((index + 1) as i32)
+            .bind(line.input.item_id)
+            .bind(&line.core_line.description)
+            .bind(&line.input.unit_name)
+            .bind(line.input.quantity_in_unit)
+            .bind(line.quantity_base)
+            .bind(line.input.unit_price)
+            .bind(discount_type)
+            .bind(discount_value)
+            .bind(line.core_line.tax_rate_percent)
+            .bind(line.core_line.price_includes_tax)
+            .bind(adjusted.gross)
+            .bind(adjusted.discount)
+            .bind(adjusted.net)
+            .bind(adjusted.tax)
+            .bind(adjusted.total)
+            .bind(line_unit_costs[index])
+            .execute(&mut *tx)
+            .await?;
+            let _ = line.factor_to_base;
+        }
+
+        for movement in &movements {
+            sqlx::query(
+                "INSERT INTO stock_movements (id, company_id, warehouse_id, item_id, kind, quantity,
+                    unit_cost, total_cost, document_type, document_id, business_date, created_by)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(input.company_id)
+            .bind(input.warehouse_id)
+            .bind(movement.item_id)
+            .bind(movement.kind)
+            .bind(movement.quantity)
+            .bind(movement.unit_cost)
+            .bind(movement.total_cost)
+            .bind(input.invoice_type.as_str())
+            .bind(invoice_id)
+            .bind(input.business_date)
+            .bind(input.created_by)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        for item_id in &tracked_item_ids {
+            let position = ledger.position(ItemId(item_id.as_u128()));
+            sqlx::query(
+                "UPDATE stock_positions
+                    SET quantity = $4, average_cost = $5, updated_at = now()
+                  WHERE company_id = $1 AND warehouse_id = $2 AND item_id = $3",
+            )
+            .bind(input.company_id)
+            .bind(input.warehouse_id)
+            .bind(item_id)
+            .bind(position.quantity)
+            .bind(position.average_cost)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        let entry = match input.invoice_type {
+            InvoiceKind::Sale => sales_invoice_entry(&totals, settlement, cogs_total)?,
+            InvoiceKind::Purchase => purchase_invoice_entry(&totals, settlement)?,
+        };
+        insert_journal(
+            &mut tx,
+            JournalInsert {
+                company_id: input.company_id,
+                business_date: input.business_date,
+                memo: &format!("{} {}", input.invoice_type.as_str(), document_number),
+                document_type: input.invoice_type.as_str(),
+                document_id: invoice_id,
+                created_by: input.created_by,
+                entry: &entry,
+                party_id: input.party_id,
+            },
+        )
+        .await?;
+
+        audit(
+            &mut tx,
+            input.company_id,
+            input.created_by,
+            "invoice.posted",
+            "invoice",
+            invoice_id,
+            serde_json::json!({
+                "document_number": document_number,
+                "type": input.invoice_type.as_str(),
+                "total": totals.total.to_string(),
+            }),
+        )
+        .await?;
+
+        tx.commit().await?;
+
+        Ok(PostedInvoice {
+            invoice_id,
+            document_number,
+            sequence,
+            gross: totals.gross,
+            discount: totals.discount,
+            invoice_discount: totals.invoice_discount,
+            net: totals.net,
+            tax: totals.tax,
+            table_tax: totals.table_tax,
+            total: totals.total,
+            cogs_total,
+            credit_warning,
+        })
+    }
+
+    pub async fn get_invoice(&self, company_id: Uuid, invoice_id: Uuid) -> DbResult<InvoiceDetail> {
+        let invoice = sqlx::query_as::<_, Invoice>(
+            "SELECT * FROM invoices WHERE company_id = $1 AND id = $2",
+        )
+        .bind(company_id)
+        .bind(invoice_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(DbError::NotFound("invoice"))?;
+        let lines = sqlx::query_as::<_, InvoiceLineRow>(
+            "SELECT * FROM invoice_lines WHERE company_id = $1 AND invoice_id = $2 ORDER BY line_no",
+        )
+        .bind(company_id)
+        .bind(invoice_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(InvoiceDetail { invoice, lines })
+    }
+
+    pub async fn lock_period(&self, company_id: Uuid, locked_through: NaiveDate) -> DbResult<()> {
+        sqlx::query(
+            "INSERT INTO period_locks (company_id, locked_through_date) VALUES ($1, $2)
+             ON CONFLICT (company_id) DO UPDATE
+               SET locked_through_date = GREATEST(period_locks.locked_through_date, EXCLUDED.locked_through_date)",
+        )
+        .bind(company_id)
+        .bind(locked_through)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}

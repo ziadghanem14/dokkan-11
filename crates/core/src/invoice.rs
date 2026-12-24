@@ -183,12 +183,15 @@ pub struct InvoiceAdjustments {
     pub table_tax_percent: Decimal,
 }
 
-/// Invoice totals with an invoice-level discount and/or table tax.
-/// With no adjustments this returns exactly `invoice_totals(lines)`.
-pub fn invoice_totals_adjusted(
+/// Per-line totals after allocating the invoice-level discount, plus the
+/// discount amount itself. Line `total` here is net + VAT; table tax is an
+/// invoice-level amount and is not allocated to lines. The persistence
+/// layer uses adjusted line net to cost purchased stock, so an invoice
+/// discount correctly lowers inventory cost.
+pub fn adjusted_line_totals(
     lines: &[InvoiceLine],
     adjustments: &InvoiceAdjustments,
-) -> Result<InvoiceTotals, InvoiceError> {
+) -> Result<(Vec<LineTotals>, Decimal), InvoiceError> {
     let base = invoice_totals(lines)?;
     if adjustments.table_tax_percent < Decimal::ZERO {
         return Err(InvoiceError::NegativeTaxRate {
@@ -213,19 +216,15 @@ pub fn invoice_totals_adjusted(
             round_money(amount)
         }
     };
-    if invoice_discount == Decimal::ZERO && adjustments.table_tax_percent == Decimal::ZERO {
-        return Ok(base);
-    }
-
-    // Allocate the invoice discount across lines proportionally to line
-    // net; the last line absorbs rounding remainder so allocations sum
-    // exactly to the discount.
-    let line_totals: Vec<LineTotals> =
+    let mut line_totals: Vec<LineTotals> =
         lines.iter().map(|l| l.totals()).collect::<Result<_, _>>()?;
-    let mut net = Decimal::ZERO;
-    let mut tax = Decimal::ZERO;
+    if invoice_discount == Decimal::ZERO {
+        return Ok((line_totals, invoice_discount));
+    }
+    // Allocate proportionally to line net; last line absorbs rounding
+    // remainder so allocations sum exactly to the discount.
     let mut allocated = Decimal::ZERO;
-    for (i, (line, totals)) in lines.iter().zip(&line_totals).enumerate() {
+    for (i, (line, totals)) in lines.iter().zip(line_totals.iter_mut()).enumerate() {
         let allocation = if base.net == Decimal::ZERO {
             Decimal::ZERO
         } else if i + 1 == lines.len() {
@@ -235,11 +234,26 @@ pub fn invoice_totals_adjusted(
             allocated += share;
             share
         };
-        let discounted_net = totals.net - allocation;
-        net += discounted_net;
-        tax += round_money(discounted_net * line.tax_rate_percent / Decimal::from(100));
+        totals.net -= allocation;
+        totals.tax = round_money(totals.net * line.tax_rate_percent / Decimal::from(100));
+        totals.total = totals.net + totals.tax;
     }
+    Ok((line_totals, invoice_discount))
+}
 
+/// Invoice totals with an invoice-level discount and/or table tax.
+/// With no adjustments this returns exactly `invoice_totals(lines)`.
+pub fn invoice_totals_adjusted(
+    lines: &[InvoiceLine],
+    adjustments: &InvoiceAdjustments,
+) -> Result<InvoiceTotals, InvoiceError> {
+    let base = invoice_totals(lines)?;
+    let (line_totals, invoice_discount) = adjusted_line_totals(lines, adjustments)?;
+    if invoice_discount == Decimal::ZERO && adjustments.table_tax_percent == Decimal::ZERO {
+        return Ok(base);
+    }
+    let net: Decimal = line_totals.iter().map(|t| t.net).sum();
+    let tax: Decimal = line_totals.iter().map(|t| t.tax).sum();
     let table_tax = round_money(net * adjustments.table_tax_percent / Decimal::from(100));
     Ok(InvoiceTotals {
         gross: base.gross,

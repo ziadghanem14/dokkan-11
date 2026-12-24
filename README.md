@@ -18,7 +18,7 @@ Phase by phase: كل مرحلة كود + اختبارات شغالة + تقري�
 | 0 | الاستكشاف والتأسيس | جزئي: القرارات الهندسية تحت. مقابلات العملاء واختيار الـ vertical على زياد |
 | 1A | Core: money / stock / invoice / accounting (بيع وشراء) | ✅ 2026-12-24 — 29 اختبار ناجح، clippy `-D warnings` نضيف |
 | 1B | Core: باقي القيود (مرتجعات، سندات، مصروفات، جرد، تحويل مخازن)، وحدات قياس، كشف حساب وأعمار ديون وحد ائتماني، شيكات/أقساط، قوائم أسعار وخصم كمية، خصم فاتورة وضريبة جدول، دفعات FEFO وأرقام تسلسلية/IMEI، ترقيم مستندات وقفل فترة، property tests | ✅ 2026-12-24 — إجمالي 66 اختبار ناجح (منهم 5 property بـ10,000 حالة لكل ثابت)، clippy نضيف |
-| 2 | قاعدة البيانات والسيرفر (PostgreSQL + Axum) | لم يبدأ — تفاصيلها مش في الخارطة الأصلية، تتكتب قبل التنفيذ |
+| 2 | قاعدة البيانات والسيرفر (PostgreSQL + Axum) | ✅ 2026-12-24 — مواصفة في `docs/phase2-spec.md`، schema multi-tenant بمفاتيح مركبة وtrigger توازن قيود، تسجيل فاتورة بيع/شراء ذريًا، سندات قبض/صرف بتخصيص، كشف حساب وأعمار ديون وميزان مراجعة، API بـ24 endpoint + OpenAPI في `docs/openapi.json`، auth argon2 + JWT + refresh دوّار وصلاحيات أدوار. إجمالي 71 اختبار (66 core + 4 DB integration + 1 API) على PostgreSQL 16 حقيقي + smoke test للسيرفر الحي. لسه بره النطاق: مرتجعات من الـ API (الـ core والschema جاهزين)، sqlx compile-time checked queries |
 | 3 | تطبيق الديسكتوب MVP (Tauri) | لم يبدأ |
 | 4 | التقارير والاستيراد والترحيل | لم يبدأ |
 | 5 | المزامنة Offline-first | لم يبدأ |
@@ -36,14 +36,24 @@ Phase by phase: كل مرحلة كود + اختبارات شغالة + تقري�
 - ADR-005 الرصيد السالب: الرفض افتراضيًا، السماح بإعداد
 - ADR-006 الاستضافة وموقع البيانات: لسه مفتوح
 
-## تشغيل الاختبارات
+## تشغيل السيرفر والاختبارات
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"   # لو cargo مش على الـ PATH
 cd ~/workspace/dokkan
-cargo test
-cargo clippy --all-targets -- -D warnings
+docker compose up -d                   # أو PostgreSQL 16 محلي
+cp .env.example .env                   # عدّل DATABASE_URL و JWT_SECRET (32+ حرف)
+set -a; source .env; set +a
+cargo run -p dokkan-server             # migrations + API على BIND_ADDR
+curl localhost:8080/health
+curl localhost:8080/openapi.json
+
+TEST_DATABASE_URL=postgres://dokkan:dokkan@localhost:5432/postgres cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+اختبارات الـ DB والـ API بتعمل قاعدة مؤقتة لكل اختبار وبتمسحها؛ من غير
+`TEST_DATABASE_URL` بتتخطى نفسها، فالـ CI لازم يظبطه.
 
 ## ملاحظات صدق
 
