@@ -13,6 +13,8 @@ import {
   ShoppingCart,
   Store,
   Truck,
+  Undo2,
+  Redo2,
   Users,
   Wallet,
   XCircle,
@@ -45,6 +47,8 @@ const NAV: Array<{ page: Page; label: string; icon: typeof LayoutDashboard }> = 
   { page: 'dashboard', label: 'لوحة المتابعة', icon: LayoutDashboard },
   { page: 'pos', label: 'نقطة البيع', icon: ShoppingCart },
   { page: 'purchase', label: 'المشتريات', icon: Truck },
+  { page: 'sale_return', label: 'مرتجع بيع', icon: Undo2 },
+  { page: 'purchase_return', label: 'مرتجع شراء', icon: Redo2 },
   { page: 'items', label: 'الأصناف', icon: Package },
   { page: 'parties', label: 'العملاء والموردين', icon: Users },
   { page: 'payments', label: 'سندات قبض وصرف', icon: Wallet },
@@ -331,6 +335,8 @@ export default function App() {
             {page === 'dashboard' && <Dashboard />}
             {page === 'pos' && <InvoiceBuilder kind="sale" />}
             {page === 'purchase' && <InvoiceBuilder kind="purchase" />}
+            {page === 'sale_return' && <InvoiceBuilder kind="sale_return" />}
+            {page === 'purchase_return' && <InvoiceBuilder kind="purchase_return" />}
             {page === 'items' && <Items />}
             {page === 'parties' && <Parties />}
             {page === 'payments' && <Payments />}

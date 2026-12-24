@@ -1,5 +1,5 @@
 import { AlertTriangle, Boxes, HandCoins, Package, ShoppingCart, Truck, Users } from 'lucide-react';
-import { get, type Aging, type Item, type Party, type StockPosition } from '../api';
+import { get, type Aging, type Item, type Party, type Shortage, type StockPosition } from '../api';
 import { Empty, ErrorBox, Loading, PageHeader } from '../components/ui';
 import { useSession } from '../context';
 import { Decimal, money, qty, todayIso } from '../format';
@@ -10,32 +10,32 @@ interface DashboardData {
   parties: Party[];
   positions: StockPosition[];
   aging: Aging;
+  shortages: Shortage[];
 }
 
 export default function Dashboard() {
   const session = useSession();
   const { state, reload } = useLoad<DashboardData>(async () => {
-    const [items, parties, positions, aging] = await Promise.all([
+    const [items, parties, positions, aging, shortages] = await Promise.all([
       get<Item[]>('/items'),
       get<Party[]>('/parties'),
       get<StockPosition[]>(`/stock/positions?warehouse_id=${session.warehouseId}`),
       get<Aging>(`/aging?as_of=${todayIso()}`),
+      get<Shortage[]>(`/stock/shortages?warehouse_id=${session.warehouseId}`),
     ]);
-    return { items, parties, positions, aging };
+    return { items, parties, positions, aging, shortages };
   }, [session.warehouseId]);
 
   if (state.status === 'loading') return <Loading />;
   if (state.status === 'error') return <ErrorBox message={state.message} onRetry={reload} />;
 
-  const { items, parties, positions, aging } = state.data;
-  const itemName = new Map(items.map((i) => [i.id, i.name]));
+  const { items, parties, positions, aging, shortages } = state.data;
   const inventoryValue = positions.reduce(
     (sum, p) => sum.plus(new Decimal(p.quantity).times(p.average_cost)),
     new Decimal(0),
   );
   const customers = parties.filter((p) => p.kind === 'customer').length;
   const suppliers = parties.filter((p) => p.kind === 'supplier').length;
-  const emptyPositions = positions.filter((p) => new Decimal(p.quantity).lte(0));
 
   const cards = [
     {
@@ -109,21 +109,45 @@ export default function Dashboard() {
         <section className="card p-5">
           <h2 className="mb-1 flex items-center gap-2 font-bold">
             <AlertTriangle className="h-5 w-5 text-amber2" />
-            أصناف خلصت من المخزن
+            نواقص قربت تخلص
+            {shortages.length > 0 && (
+              <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-bold text-brick">{shortages.length}</span>
+            )}
           </h2>
-          {emptyPositions.length === 0 ? (
-            <Empty title="كل الأصناف اللي ليها رصيد موجودة" hint="الأصناف اللي رصيدها صفر أو سالب هتظهر هنا" />
+          {shortages.length === 0 ? (
+            <Empty
+              title="مفيش نواقص دلوقتي"
+              hint="حط حد أدنى للمخزون لكل صنف من شاشة الأصناف، واللي يقرب يخلص هيظهر هنا"
+            />
           ) : (
-            <ul className="divide-y divide-stone-100">
-              {emptyPositions.slice(0, 8).map((position) => (
-                <li key={position.item_id} className="flex items-center justify-between py-2.5 text-sm">
-                  <span className="font-medium">{itemName.get(position.item_id) ?? position.item_id}</span>
-                  <span className={new Decimal(position.quantity).lt(0) ? 'font-bold text-brick' : 'text-stone-500'}>
-                    الرصيد {qty(position.quantity)}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className="divide-y divide-stone-100">
+                {shortages.slice(0, 8).map((shortage) => (
+                  <li key={shortage.item_id} className="flex items-center gap-3 py-2.5 text-sm">
+                    <span className="w-12 shrink-0 rounded-md bg-stone-100 py-0.5 text-center font-extrabold tabular-nums" dir="ltr">
+                      {shortage.sku}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-medium">{shortage.name}</span>
+                    <span className="shrink-0 text-stone-500">
+                      موجود <b className={new Decimal(shortage.quantity).lte(0) ? 'text-brick' : 'text-ink'}>{qty(shortage.quantity)}</b>
+                      {' '}من حد {qty(shortage.min_stock)} {shortage.base_unit_name}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <button
+                className="btn-ghost mt-3 !px-2"
+                onClick={() => {
+                  const text = shortages
+                    .map((x) => `${x.sku} - ${x.name}: موجود ${qty(x.quantity)} ${x.base_unit_name}`)
+                    .join('\n');
+                  void navigator.clipboard.writeText(`قائمة نواقص:\n${text}`);
+                  session.toast('اتنسخت قائمة النواقص، الصقها في واتساب للمورد');
+                }}
+              >
+                نسخ قائمة النواقص للمورد
+              </button>
+            </>
           )}
         </section>
 

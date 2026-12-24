@@ -7,7 +7,8 @@ use crate::models::{Invoice, InvoiceDetail, InvoiceLineRow, Item, ItemUnit, Part
 use crate::{Db, DbError, DbResult};
 use chrono::NaiveDate;
 use dokkan_core::accounting::{
-    purchase_invoice_entry, sales_invoice_entry, Account, JournalEntry, Settlement,
+    purchase_invoice_entry, purchase_return_entry, sales_invoice_entry, sales_return_entry,
+    Account, JournalEntry, Settlement,
 };
 use dokkan_core::invoice::{
     adjusted_line_totals, invoice_totals_adjusted, Discount, InvoiceAdjustments, InvoiceLine,
@@ -25,6 +26,8 @@ use uuid::Uuid;
 pub enum InvoiceKind {
     Sale,
     Purchase,
+    SaleReturn,
+    PurchaseReturn,
 }
 
 impl InvoiceKind {
@@ -32,12 +35,16 @@ impl InvoiceKind {
         match self {
             InvoiceKind::Sale => "sale",
             InvoiceKind::Purchase => "purchase",
+            InvoiceKind::SaleReturn => "sale_return",
+            InvoiceKind::PurchaseReturn => "purchase_return",
         }
     }
     fn prefix(&self) -> &'static str {
         match self {
             InvoiceKind::Sale => "INV",
             InvoiceKind::Purchase => "PINV",
+            InvoiceKind::SaleReturn => "SRET",
+            InvoiceKind::PurchaseReturn => "PRET",
         }
     }
 }
@@ -363,8 +370,8 @@ impl Db {
                 .await?
                 .ok_or(DbError::NotFound("party"))?;
                 let expected = match input.invoice_type {
-                    InvoiceKind::Sale => "customer",
-                    InvoiceKind::Purchase => "supplier",
+                    InvoiceKind::Sale | InvoiceKind::SaleReturn => "customer",
+                    InvoiceKind::Purchase | InvoiceKind::PurchaseReturn => "supplier",
                 };
                 if party.kind != expected {
                     return Err(DbError::Validation(format!(
@@ -391,6 +398,17 @@ impl Db {
                     .fetch_optional(&mut *tx)
                     .await?
                     .ok_or(DbError::NotFound("item"))?;
+                    if !item.is_active
+                        && matches!(
+                            input.invoice_type,
+                            InvoiceKind::Sale | InvoiceKind::Purchase
+                        )
+                    {
+                        return Err(DbError::Validation(format!(
+                            "item {} is disabled",
+                            item.sku
+                        )));
+                    }
                     let unit = sqlx::query_as::<_, ItemUnit>(
                         "SELECT * FROM item_units
                           WHERE company_id = $1 AND item_id = $2 AND name = $3",
@@ -558,6 +576,51 @@ impl Db {
             let item_id = line.input.item_id.expect("tracked line has item");
             let core_item = ItemId(item_id.as_u128());
             match input.invoice_type {
+                InvoiceKind::SaleReturn => {
+                    // Goods come back at current average cost, else the
+                    // last inbound cost, else 0 (documented assumption).
+                    let position = ledger.position(core_item);
+                    let unit_cost = if position.average_cost > Decimal::ZERO {
+                        position.average_cost
+                    } else {
+                        let last: Option<Decimal> = sqlx::query_scalar(
+                            "SELECT unit_cost FROM stock_movements
+                              WHERE company_id = $1 AND item_id = $2 AND kind = 'inbound'
+                              ORDER BY created_at DESC LIMIT 1",
+                        )
+                        .bind(input.company_id)
+                        .bind(item_id)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                        last.unwrap_or(Decimal::ZERO)
+                    };
+                    let outcome = ledger.apply(StockMovement::inbound(
+                        core_item,
+                        line.quantity_base,
+                        unit_cost,
+                    ))?;
+                    cogs_total += outcome.total_cost;
+                    line_unit_costs.push(Some(unit_cost));
+                    movements.push(MovementRecord {
+                        item_id,
+                        kind: "inbound",
+                        quantity: line.quantity_base,
+                        unit_cost,
+                        total_cost: outcome.total_cost,
+                    });
+                }
+                InvoiceKind::PurchaseReturn => {
+                    let outcome =
+                        ledger.apply(StockMovement::outbound(core_item, line.quantity_base))?;
+                    line_unit_costs.push(Some(outcome.unit_cost_applied));
+                    movements.push(MovementRecord {
+                        item_id,
+                        kind: "outbound",
+                        quantity: line.quantity_base,
+                        unit_cost: outcome.unit_cost_applied,
+                        total_cost: outcome.total_cost,
+                    });
+                }
                 InvoiceKind::Sale => {
                     let outcome =
                         ledger.apply(StockMovement::outbound(core_item, line.quantity_base))?;
@@ -610,7 +673,11 @@ impl Db {
         .await?;
 
         let invoice_id = Uuid::now_v7();
-        let remaining = if settlement == Settlement::Credit {
+        let is_return = matches!(
+            input.invoice_type,
+            InvoiceKind::SaleReturn | InvoiceKind::PurchaseReturn
+        );
+        let remaining = if settlement == Settlement::Credit && !is_return {
             totals.total
         } else {
             Decimal::ZERO
@@ -728,6 +795,8 @@ impl Db {
         let entry = match input.invoice_type {
             InvoiceKind::Sale => sales_invoice_entry(&totals, settlement, cogs_total)?,
             InvoiceKind::Purchase => purchase_invoice_entry(&totals, settlement)?,
+            InvoiceKind::SaleReturn => sales_return_entry(&totals, settlement, cogs_total)?,
+            InvoiceKind::PurchaseReturn => purchase_return_entry(&totals, settlement)?,
         };
         insert_journal(
             &mut tx,

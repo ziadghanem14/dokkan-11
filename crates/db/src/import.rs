@@ -135,6 +135,7 @@ impl Db {
                 tax_rate_percent: row.tax_rate_percent,
                 price_includes_tax: row.price_includes_tax,
                 track_stock: Some(true),
+                min_stock: None,
                 units,
             };
             match self.create_item(company_id, &new).await {

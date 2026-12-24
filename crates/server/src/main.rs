@@ -27,7 +27,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     db.migrate().await?;
     tracing::info!("migrations applied");
 
-    let app = router(AppState { db, jwt_secret });
+    let app = router(AppState {
+        db,
+        jwt_secret,
+        database_url,
+    });
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     tracing::info!("dokkan-server listening on {bind_addr}");
     axum::serve(listener, app).await?;

@@ -69,7 +69,37 @@ pub struct NewItem {
     pub tax_rate_percent: Option<Decimal>,
     pub price_includes_tax: Option<bool>,
     pub track_stock: Option<bool>,
+    #[serde(default)]
+    pub min_stock: Option<Decimal>,
     pub units: Vec<NewItemUnit>,
+}
+
+/// Edit a party; kind (customer/supplier) is immutable.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateParty {
+    pub name: String,
+    pub phone: Option<String>,
+    pub tax_id: Option<String>,
+    pub credit_limit: Option<Decimal>,
+    pub credit_policy: Option<String>,
+    #[serde(default = "default_true")]
+    pub is_active: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// One row of the shortages list: active tracked item at/below its
+/// minimum stock level in a warehouse.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Shortage {
+    pub item_id: Uuid,
+    pub sku: String,
+    pub name: String,
+    pub base_unit_name: String,
+    pub quantity: Decimal,
+    pub min_stock: Decimal,
 }
 
 /// Edit an existing item. SKU and existing unit names/factors are
@@ -81,6 +111,10 @@ pub struct UpdateItem {
     pub tax_rate_percent: Decimal,
     pub price_includes_tax: bool,
     pub track_stock: bool,
+    #[serde(default = "default_true")]
+    pub is_active: bool,
+    #[serde(default)]
+    pub min_stock: Decimal,
     pub units: Vec<NewItemUnit>,
 }
 
@@ -95,6 +129,7 @@ pub struct Item {
     pub price_includes_tax: bool,
     pub track_stock: bool,
     pub is_active: bool,
+    pub min_stock: Decimal,
     pub created_at: DateTime<Utc>,
 }
 

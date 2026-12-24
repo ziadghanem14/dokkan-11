@@ -119,6 +119,7 @@ async fn fixture(db: &Db) -> Fixture {
                 tax_rate_percent: Some(d("14")),
                 price_includes_tax: Some(false),
                 track_stock: Some(true),
+                min_stock: None,
                 units: vec![
                     NewItemUnit {
                         name: "قطعة".into(),
@@ -603,7 +604,7 @@ async fn reports_profit_loss_vat_and_analysis() {
     assert_eq!(vat.output_tax, d("210.00"));
     assert_eq!(vat.input_tax, d("672.00"));
     assert_eq!(vat.net_payable, d("-462.00"));
-    assert!(!vat.returns_included);
+    assert!(vat.returns_included);
 
     let by_item = db
         .invoice_analysis(
@@ -951,6 +952,8 @@ async fn update_item_edits_price_and_adds_unit_but_locks_factors() {
                 tax_rate_percent: d("14"),
                 price_includes_tax: true,
                 track_stock: true,
+                is_active: true,
+                min_stock: d("0"),
                 units: units.clone(),
             },
         )
@@ -978,11 +981,225 @@ async fn update_item_edits_price_and_adds_unit_but_locks_factors() {
                 tax_rate_percent: d("14"),
                 price_includes_tax: false,
                 track_stock: true,
+                is_active: true,
+                min_stock: d("0"),
                 units: bad,
             },
         )
         .await
         .unwrap_err();
     assert!(matches!(err, DbError::Validation(_)), "{err:?}");
+    test.cleanup().await;
+}
+
+#[tokio::test]
+async fn returns_party_edit_disable_and_shortages() {
+    let Some(test) = setup().await else { return };
+    let f = fixture(&test.db).await;
+
+    // Buy 10 @ 200 (net), sell 4 @ 300 credit, then return 1 from customer
+    // on credit and 2 to supplier for cash.
+    test.db
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::Purchase,
+            Some(f.supplier_id),
+            "credit",
+            "قطعة",
+            "10",
+            "200",
+        ))
+        .await
+        .unwrap();
+    test.db
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::Sale,
+            Some(f.customer_id),
+            "credit",
+            "قطعة",
+            "4",
+            "300",
+        ))
+        .await
+        .unwrap();
+    let sret = test
+        .db
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::SaleReturn,
+            Some(f.customer_id),
+            "credit",
+            "قطعة",
+            "1",
+            "300",
+        ))
+        .await
+        .unwrap();
+    assert!(
+        sret.document_number.starts_with("SRET-"),
+        "{}",
+        sret.document_number
+    );
+    assert_eq!(sret.total, d("342.00"));
+    let pret = test
+        .db
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::PurchaseReturn,
+            Some(f.supplier_id),
+            "cash",
+            "قطعة",
+            "2",
+            "200",
+        ))
+        .await
+        .unwrap();
+    assert!(pret.document_number.starts_with("PRET-"));
+
+    // Stock: 10 - 4 + 1 - 2 = 5 @ avg 200.
+    let positions = test
+        .db
+        .stock_positions(f.company_id, Some(f.warehouse_id))
+        .await
+        .unwrap();
+    assert_eq!(positions[0].quantity, d("5"));
+    assert_eq!(positions[0].average_cost, d("200"));
+
+    // Customer owed 4*342 - 342 = 1026; supplier owed 10*228 = 2280
+    // (cash purchase return does not touch payables).
+    let customer_balance = test
+        .db
+        .party_balance(f.company_id, f.customer_id)
+        .await
+        .unwrap();
+    assert_eq!(customer_balance, d("1026.00"));
+    let supplier_balance = test
+        .db
+        .party_balance(f.company_id, f.supplier_id)
+        .await
+        .unwrap();
+    assert_eq!(supplier_balance, d("2280.00"));
+
+    // VAT net of returns: output 168-42=126, input 280-56=224.
+    let vat = test
+        .db
+        .vat_report(f.company_id, date("2026-12-01"), date("2026-12-31"))
+        .await
+        .unwrap();
+    assert!(vat.returns_included);
+    assert_eq!(vat.output_tax, d("126.00"));
+    assert_eq!(vat.input_tax, d("224.00"));
+
+    // Party edit: rename + credit limit; kind stays customer.
+    let edited = test
+        .db
+        .update_party(
+            f.company_id,
+            f.customer_id,
+            &dokkan_db::models::UpdateParty {
+                name: "عميل معدل".into(),
+                phone: Some("0100".into()),
+                tax_id: None,
+                credit_limit: Some(d("5000")),
+                credit_policy: Some("block".into()),
+                is_active: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(edited.name, "عميل معدل");
+    assert_eq!(edited.kind, "customer");
+
+    // Disable item + set min stock above quantity: sale rejected,
+    // return still accepted, shortage listed.
+    let detail = test.db.get_item(f.company_id, f.item_id).await.unwrap();
+    let units: Vec<NewItemUnit> = detail
+        .units
+        .iter()
+        .map(|u| NewItemUnit {
+            name: u.name.clone(),
+            factor_to_base: u.factor_to_base,
+            barcode: u.barcode.clone(),
+            selling_price: u.selling_price,
+            is_base: u.is_base,
+        })
+        .collect();
+    test.db
+        .update_item(
+            f.company_id,
+            f.item_id,
+            &dokkan_db::models::UpdateItem {
+                name: detail.item.name.clone(),
+                tax_rate_percent: d("14"),
+                price_includes_tax: false,
+                track_stock: true,
+                is_active: true,
+                min_stock: d("10"),
+                units: units.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    // Quantity 5 <= min 10 while active: shortage listed.
+    let shortages = test
+        .db
+        .shortages(f.company_id, f.warehouse_id)
+        .await
+        .unwrap();
+    assert_eq!(shortages.len(), 1);
+    assert_eq!(shortages[0].quantity, d("5"));
+
+    // Now disable it.
+    test.db
+        .update_item(
+            f.company_id,
+            f.item_id,
+            &dokkan_db::models::UpdateItem {
+                name: detail.item.name.clone(),
+                tax_rate_percent: d("14"),
+                price_includes_tax: false,
+                track_stock: true,
+                is_active: false,
+                min_stock: d("10"),
+                units,
+            },
+        )
+        .await
+        .unwrap();
+    let sale_err = test
+        .db
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::Sale,
+            None,
+            "cash",
+            "قطعة",
+            "1",
+            "300",
+        ))
+        .await
+        .unwrap_err();
+    assert!(matches!(sale_err, DbError::Validation(_)), "{sale_err:?}");
+    test.db
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::SaleReturn,
+            None,
+            "cash",
+            "قطعة",
+            "1",
+            "300",
+        ))
+        .await
+        .unwrap();
+    // Disabled items do not appear in shortages even below min stock.
+    let shortages = test
+        .db
+        .shortages(f.company_id, f.warehouse_id)
+        .await
+        .unwrap();
+    assert!(shortages.is_empty());
+
     test.cleanup().await;
 }

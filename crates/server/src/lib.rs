@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{NaiveDate, Utc};
-use dokkan_db::models::{NewItem, NewParty, UpdateItem};
+use dokkan_db::models::{NewItem, NewParty, UpdateItem, UpdateParty};
 use dokkan_db::payments::PostPayment;
 use dokkan_db::posting::PostInvoice;
 use dokkan_db::{Db, DbError};
@@ -33,6 +33,8 @@ use uuid::Uuid;
 pub struct AppState {
     pub db: Db,
     pub jwt_secret: String,
+    /// Kept for pg_dump/pg_restore backup endpoints; never exposed.
+    pub database_url: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -448,6 +450,21 @@ async fn get_party(
     Ok(Json(state.db.get_party(user.company_id, party_id).await?))
 }
 
+async fn update_party(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(party_id): Path<Uuid>,
+    Json(body): Json<UpdateParty>,
+) -> ApiResult<dokkan_db::models::Party> {
+    user.require_master_data()?;
+    Ok(Json(
+        state
+            .db
+            .update_party(user.company_id, party_id, &body)
+            .await?,
+    ))
+}
+
 async fn create_item(
     State(state): State<AppState>,
     user: AuthUser,
@@ -617,6 +634,171 @@ async fn stock_positions(
             .stock_positions(user.company_id, query.warehouse_id)
             .await?,
     ))
+}
+
+#[derive(Deserialize)]
+struct ShortagesQuery {
+    warehouse_id: Uuid,
+}
+
+async fn stock_shortages(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<ShortagesQuery>,
+) -> ApiResult<Vec<dokkan_db::models::Shortage>> {
+    Ok(Json(
+        state
+            .db
+            .shortages(user.company_id, query.warehouse_id)
+            .await?,
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// Backup / restore (standalone: bundled pg_dump/pg_restore)
+// ---------------------------------------------------------------------------
+
+fn backup_dir() -> std::path::PathBuf {
+    match std::env::var("DOKKAN_HOME") {
+        Ok(home) if !home.is_empty() => std::path::PathBuf::from(home).join("backups"),
+        _ => std::path::PathBuf::from("dokkan-backups"),
+    }
+}
+
+fn pg_tool(name: &str) -> std::path::PathBuf {
+    let exe = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    match std::env::var("DOKKAN_PG_BIN") {
+        Ok(dir) if !dir.is_empty() => std::path::PathBuf::from(dir).join(exe),
+        _ => std::path::PathBuf::from(exe),
+    }
+}
+
+#[derive(Serialize)]
+struct BackupInfo {
+    filename: String,
+    size_bytes: u64,
+    created_at: String,
+}
+
+fn backup_info(path: &std::path::Path) -> Option<BackupInfo> {
+    let meta = std::fs::metadata(path).ok()?;
+    let created: chrono::DateTime<Utc> = meta.modified().ok()?.into();
+    Some(BackupInfo {
+        filename: path.file_name()?.to_string_lossy().into_owned(),
+        size_bytes: meta.len(),
+        created_at: created.to_rfc3339(),
+    })
+}
+
+async fn run_pg_tool(tool: &str, args: Vec<String>) -> Result<(), ApiError> {
+    let output = tokio::process::Command::new(pg_tool(tool))
+        .args(&args)
+        .output()
+        .await
+        .map_err(|e| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("{tool} not available: {e}"),
+            )
+        })?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let tail: String = stderr.lines().rev().take(3).collect::<Vec<_>>().join(" | ");
+    Err(ApiError::new(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        format!("{tool} failed: {tail}"),
+    ))
+}
+
+async fn create_backup(State(state): State<AppState>, user: AuthUser) -> ApiResult<BackupInfo> {
+    user.require_master_data()?;
+    let dir = backup_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("backup dir: {e}"),
+        )
+    })?;
+    let filename = format!("dokkan-{}.dump", Utc::now().format("%Y%m%d-%H%M%S"));
+    let path = dir.join(&filename);
+    run_pg_tool(
+        "pg_dump",
+        vec![
+            "--format=custom".into(),
+            "--no-owner".into(),
+            "--file".into(),
+            path.to_string_lossy().into_owned(),
+            state.database_url.clone(),
+        ],
+    )
+    .await?;
+    backup_info(&path)
+        .map(Json)
+        .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "backup file missing"))
+}
+
+async fn list_backups(
+    State(_state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Vec<BackupInfo>> {
+    user.require_master_data()?;
+    let dir = backup_dir();
+    let mut backups: Vec<BackupInfo> = std::fs::read_dir(&dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "dump"))
+                .filter_map(|p| backup_info(&p))
+                .collect()
+        })
+        .unwrap_or_default();
+    backups.sort_by(|a, b| b.filename.cmp(&a.filename));
+    Ok(Json(backups))
+}
+
+#[derive(Deserialize)]
+struct RestoreBackup {
+    filename: String,
+}
+
+async fn restore_backup(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<RestoreBackup>,
+) -> ApiResult<serde_json::Value> {
+    user.require_master_data()?;
+    // Only a plain file name inside the backup folder is ever restored.
+    let name = std::path::Path::new(&body.filename)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".dump"))
+        .ok_or_else(|| ApiError::bad_request("invalid backup filename"))?;
+    let path = backup_dir().join(&name);
+    if !path.is_file() {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "backup not found"));
+    }
+    run_pg_tool(
+        "pg_restore",
+        vec![
+            "--clean".into(),
+            "--if-exists".into(),
+            "--no-owner".into(),
+            "--dbname".into(),
+            state.database_url.clone(),
+            path.to_string_lossy().into_owned(),
+        ],
+    )
+    .await?;
+    // An older backup may predate newer migrations.
+    state.db.migrate().await?;
+    Ok(Json(serde_json::json!({ "restored": name })))
 }
 
 #[derive(Deserialize)]
@@ -909,7 +1091,7 @@ pub fn router(state: AppState) -> Router {
         .route("/branches", get(list_branches).post(create_branch))
         .route("/warehouses", get(list_warehouses).post(create_warehouse))
         .route("/parties", get(list_parties).post(create_party))
-        .route("/parties/{party_id}", get(get_party))
+        .route("/parties/{party_id}", get(get_party).patch(update_party))
         .route("/parties/{party_id}/statement", get(party_statement))
         .route("/parties/{party_id}/balance", get(party_balance))
         .route("/items", get(list_items).post(create_item))
@@ -920,6 +1102,9 @@ pub fn router(state: AppState) -> Router {
         .route("/invoices/{invoice_id}", get(get_invoice))
         .route("/payments", get(list_payments).post(post_payment))
         .route("/stock/positions", get(stock_positions))
+        .route("/stock/shortages", get(stock_shortages))
+        .route("/backup", get(list_backups).post(create_backup))
+        .route("/backup/restore", post(restore_backup))
         .route("/aging", get(aging))
         .route("/trial-balance", get(trial_balance))
         .route("/period-lock", post(lock_period))

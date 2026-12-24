@@ -37,9 +37,20 @@ function defaultPrice(detail: ItemDetail, unitName: string): string {
   return '';
 }
 
-export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) {
+type InvoiceKind = 'sale' | 'purchase' | 'sale_return' | 'purchase_return';
+
+const TITLES: Record<InvoiceKind, { page: string; subtitle: string; cart: string; submit: string; receipt: string }> = {
+  sale: { page: 'نقطة البيع', subtitle: 'دور بالاسم أو الكود أو امسح الباركود، والسلة على الشمال', cart: 'فاتورة البيع', submit: 'تسجيل البيع', receipt: 'فاتورة بيع' },
+  purchase: { page: 'فاتورة شراء', subtitle: 'استلم بضاعة من مورد ودخلها المخزن بتكلفتها', cart: 'فاتورة الشراء', submit: 'تسجيل الشراء ودخول المخزن', receipt: 'فاتورة شراء' },
+  sale_return: { page: 'مرتجع بيع', subtitle: 'بضاعة راجعة من عميل: هترجع المخزن والفلوس ترجعله أو تتخصم من حسابه', cart: 'مرتجع البيع', submit: 'تسجيل المرتجع', receipt: 'مرتجع بيع' },
+  purchase_return: { page: 'مرتجع شراء', subtitle: 'بضاعة راجعة لمورد: هتخرج من المخزن وقيمتها ترجعلك أو تتخصم من حسابه', cart: 'مرتجع الشراء', submit: 'تسجيل المرتجع', receipt: 'مرتجع شراء' },
+};
+
+export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
   const session = useSession();
-  const isSale = kind === 'sale';
+  const isSale = kind === 'sale' || kind === 'sale_return';
+  const isReturn = kind === 'sale_return' || kind === 'purchase_return';
+  const titles = TITLES[kind];
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
   const [settlement, setSettlement] = useState<'cash' | 'credit'>('cash');
@@ -60,8 +71,9 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
       get<Party[]>(`/parties?kind=${isSale ? 'customer' : 'supplier'}`),
       get<StockPosition[]>(`/stock/positions?warehouse_id=${session.warehouseId}`),
     ]);
-    const details = await Promise.all(items.map((item) => get<ItemDetail>(`/items/${item.id}`)));
-    return { details, parties, positions };
+    const all = await Promise.all(items.map((item) => get<ItemDetail>(`/items/${item.id}`)));
+    const details = isReturn ? all : all.filter((d) => d.item.is_active);
+    return { details, parties: parties.filter((party) => party.is_active), positions };
   }, [kind, session.warehouseId]);
 
   const filtered = useMemo(() => {
@@ -150,7 +162,7 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
       return;
     }
     if (settlement === 'credit' && !partyId) {
-      setError(isSale ? 'اختار العميل للبيع الآجل' : 'اختار المورد للشراء الآجل');
+      setError(isSale ? 'اختار العميل للتعامل الآجل' : 'اختار المورد للتعامل الآجل');
       return;
     }
     if (cart.some((l) => !l.unitPrice || new Decimal(l.quantity || '0').lte(0))) {
@@ -165,7 +177,7 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
       invoice_type: kind,
       device_id: deviceId(),
       business_date: businessDate,
-      due_date: settlement === 'credit' ? dueDate : null,
+      due_date: settlement === 'credit' && !isReturn ? dueDate : null,
       settlement,
       invoice_discount: { type: invoiceDiscountType, value: invoiceDiscountValue || '0' },
       table_tax_percent: tableTax || '0',
@@ -197,7 +209,7 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
       }
       void reload();
     } catch (err) {
-      if (isSale && err instanceof ApiError && err.status === 0) {
+      if (kind === 'sale' && err instanceof ApiError && err.status === 0) {
         // Offline sale: queue it, print a local receipt, sync later.
         const queued = queueSale(payload);
         finish(
@@ -219,7 +231,7 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
         );
         session.toast('اتسجلت أوفلاين وهتتزامن أول ما النت يرجع');
       } else if (err instanceof ApiError && err.status === 0) {
-        setError('مفيش اتصال بالسيرفر: فواتير الشراء محتاجة نت، البيع بس اللي بيشتغل أوفلاين');
+        setError('مفيش اتصال بالسيرفر: العملية دي محتاجة نت، البيع بس اللي بيشتغل أوفلاين');
       } else {
         setError(err instanceof Error ? err.message : 'مشكلة في تسجيل الفاتورة');
       }
@@ -238,12 +250,8 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
   return (
     <div>
       <PageHeader
-        title={isSale ? 'نقطة البيع' : 'فاتورة شراء'}
-        subtitle={
-          isSale
-            ? 'دور بالاسم أو امسح الباركود، والسلة على الشمال'
-            : 'استلم بضاعة من مورد ودخلها المخزن بتكلفتها'
-        }
+        title={titles.page}
+        subtitle={titles.subtitle}
       />
 
       <div className="grid items-start gap-4 xl:grid-cols-[1fr_430px]">
@@ -296,6 +304,9 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
                       </span>
                       <span className="min-w-0 flex-1 truncate text-[15px] font-bold">
                         {detail.item.name}
+                        {!detail.item.is_active && (
+                          <span className="ms-2 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطل</span>
+                        )}
                       </span>
                       <span
                         className={`w-24 shrink-0 text-center text-sm tabular-nums ${
@@ -323,7 +334,7 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
         <section className="card sticky top-4 p-4">
           <h2 className="mb-3 flex items-center gap-2 font-bold">
             <ShoppingCart className="h-5 w-5 text-brand-700" />
-            {isSale ? 'فاتورة البيع' : 'فاتورة الشراء'}
+            {titles.cart}
             {cart.length > 0 && (
               <span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs font-bold text-brand-700">
                 {cart.length} سطر
@@ -467,8 +478,8 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
               <div className="grid grid-cols-2 rounded-xl bg-stone-200/60 p-1 text-sm font-semibold">
                 {(
                   [
-                    ['cash', 'نقدي'],
-                    ['credit', 'آجل'],
+                    ['cash', isReturn ? 'رد نقدي' : 'نقدي'],
+                    ['credit', isReturn ? 'خصم حساب' : 'آجل'],
                   ] as const
                 ).map(([value, label]) => (
                   <button
@@ -500,7 +511,7 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
               </select>
             </Field>
 
-            {settlement === 'credit' && (
+            {settlement === 'credit' && !isReturn && (
               <Field label="تاريخ الاستحقاق">
                 <input type="date" className="input" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
               </Field>
@@ -562,7 +573,7 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
               disabled={busy || cart.length === 0}
               onClick={submit}
             >
-              {busy ? 'جاري التسجيل…' : isSale ? 'تسجيل البيع' : 'تسجيل الشراء ودخول المخزن'}
+              {busy ? 'جاري التسجيل…' : titles.submit}
             </button>
             <p className="text-center text-xs text-stone-400">
               الإجمالي المعروض حساب مبدئي، والمبلغ النهائي من السيرفر بعد التسجيل
@@ -576,7 +587,7 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
           <div id="receipt" className="mx-auto max-w-[80mm] text-sm">
             <p className="text-center text-lg font-bold">دكان</p>
             <p className="text-center text-stone-500">
-              {isSale ? 'فاتورة بيع' : 'فاتورة شراء'} — {posted.invoice.document_number}
+              {titles.receipt} — {posted.invoice.document_number}
             </p>
             <p className="text-center text-stone-500">{businessDate}</p>
             {posted.offline && (

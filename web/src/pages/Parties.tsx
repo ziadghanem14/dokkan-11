@@ -1,6 +1,6 @@
-import { FileText, Plus, Search } from 'lucide-react';
+import { FileText, Pencil, Plus, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { get, post, type Party } from '../api';
+import { get, patch, post, type Party } from '../api';
 import { Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '../components/ui';
 import { useSession } from '../context';
 import { Decimal, money } from '../format';
@@ -13,6 +13,7 @@ export default function Parties() {
   const [kind, setKind] = useState<Kind>('customer');
   const [search, setSearch] = useState('');
   const [showCreate, setShowCreate] = useState(false);
+  const [editing, setEditing] = useState<Party | null>(null);
 
   const { state, reload } = useLoad(async () => {
     const parties = await get<Party[]>(`/parties?kind=${kind}`);
@@ -101,7 +102,12 @@ export default function Parties() {
                   const balance = new Decimal(state.data.balances.get(party.id) ?? '0');
                   return (
                     <tr key={party.id} className="transition-colors hover:bg-brand-50/50">
-                      <td className="td font-semibold">{party.name}</td>
+                      <td className="td font-semibold">
+                        {party.name}
+                        {!party.is_active && (
+                          <span className="ms-2 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطل</span>
+                        )}
+                      </td>
                       <td className="td text-stone-500" dir="ltr">
                         {party.phone ?? '—'}
                       </td>
@@ -117,16 +123,22 @@ export default function Parties() {
                         {money(balance)}
                       </td>
                       <td className="td">
-                        <button
-                          className="btn-ghost !py-1.5 text-[13px]"
-                          onClick={() => {
-                            sessionStorage.setItem('dokkan.statement_party', party.id);
-                            session.navigate('reports');
-                          }}
-                        >
-                          <FileText className="h-4 w-4" />
-                          كشف حساب
-                        </button>
+                        <div className="flex gap-1.5">
+                          <button className="btn-ghost !py-1.5 text-[13px]" onClick={() => setEditing(party)}>
+                            <Pencil className="h-4 w-4" />
+                            تعديل
+                          </button>
+                          <button
+                            className="btn-ghost !py-1.5 text-[13px]"
+                            onClick={() => {
+                              sessionStorage.setItem('dokkan.statement_party', party.id);
+                              session.navigate('reports');
+                            }}
+                          >
+                            <FileText className="h-4 w-4" />
+                            كشف حساب
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -136,6 +148,18 @@ export default function Parties() {
           </div>
         ))}
 
+      {editing && (
+        <CreateParty
+          kind={kind}
+          existing={editing}
+          onClose={() => setEditing(null)}
+          onCreated={() => {
+            setEditing(null);
+            session.toast('اتحفظ التعديل');
+            void reload();
+          }}
+        />
+      )}
       {showCreate && (
         <CreateParty
           kind={kind}
@@ -153,18 +177,21 @@ export default function Parties() {
 
 function CreateParty({
   kind,
+  existing,
   onClose,
   onCreated,
 }: {
   kind: Kind;
+  existing?: Party;
   onClose: () => void;
   onCreated: () => void;
 }) {
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [taxId, setTaxId] = useState('');
-  const [creditLimit, setCreditLimit] = useState('');
-  const [creditPolicy, setCreditPolicy] = useState<'warn' | 'block'>('warn');
+  const [name, setName] = useState(existing?.name ?? '');
+  const [phone, setPhone] = useState(existing?.phone ?? '');
+  const [taxId, setTaxId] = useState(existing?.tax_id ?? '');
+  const [creditLimit, setCreditLimit] = useState(existing?.credit_limit ?? '');
+  const [creditPolicy, setCreditPolicy] = useState<'warn' | 'block'>(existing?.credit_policy ?? 'warn');
+  const [isActive, setIsActive] = useState(existing?.is_active ?? true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -173,14 +200,25 @@ function CreateParty({
     setBusy(true);
     setError(null);
     try {
-      await post('/parties', {
-        kind,
-        name,
-        phone: phone || null,
-        tax_id: taxId || null,
-        credit_limit: creditLimit || null,
-        credit_policy: creditPolicy,
-      });
+      if (existing) {
+        await patch(`/parties/${existing.id}`, {
+          name,
+          phone: phone || null,
+          tax_id: taxId || null,
+          credit_limit: creditLimit || null,
+          credit_policy: creditPolicy,
+          is_active: isActive,
+        });
+      } else {
+        await post('/parties', {
+          kind,
+          name,
+          phone: phone || null,
+          tax_id: taxId || null,
+          credit_limit: creditLimit || null,
+          credit_policy: creditPolicy,
+        });
+      }
       onCreated();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'مشكلة في الحفظ');
@@ -190,7 +228,7 @@ function CreateParty({
   }
 
   return (
-    <Modal title={kind === 'customer' ? 'عميل جديد' : 'مورد جديد'} onClose={onClose}>
+    <Modal title={existing ? `تعديل: ${existing.name}` : kind === 'customer' ? 'عميل جديد' : 'مورد جديد'} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
         <Field label="الاسم">
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} required />
@@ -212,10 +250,16 @@ function CreateParty({
             </select>
           </Field>
         </div>
+        {existing && (
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} className="h-4 w-4 accent-brand-700" />
+            نشط (شيل العلامة لتعطيله من قوائم البيع والشراء)
+          </label>
+        )}
         {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
         <div className="flex gap-2">
           <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? 'جاري الحفظ…' : 'حفظ'}
+            {busy ? 'جاري الحفظ…' : existing ? 'حفظ التعديل' : 'حفظ'}
           </button>
           <button type="button" className="btn-ghost" onClick={onClose}>
             إلغاء

@@ -1,7 +1,8 @@
-import { DatabaseBackup, Lock, Plus } from 'lucide-react';
+import { DatabaseBackup, Lock, Plus, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
-import { post, type Branch, type Warehouse } from '../api';
-import { Field, PageHeader } from '../components/ui';
+import { get, post, type BackupInfo, type Branch, type Warehouse } from '../api';
+import { Field, Modal, PageHeader } from '../components/ui';
+import { useLoad } from '../hooks';
 import { useSession } from '../context';
 import { todayIso } from '../format';
 
@@ -191,23 +192,115 @@ export default function Settings() {
             )}
           </section>
 
-          <section className="card p-5">
-            <h2 className="mb-1 flex items-center gap-2 font-bold">
-              <DatabaseBackup className="h-5 w-5 text-brand-700" />
-              النسخ الاحتياطي
-            </h2>
-            <p className="text-sm leading-relaxed text-stone-500">
-              النسخ الاحتياطي بيتم من سيرفر قاعدة البيانات بسكربت{' '}
-              <code dir="ltr" className="rounded bg-paper px-1.5 py-0.5 font-semibold text-ink">
-                scripts/backup.sh
-              </code>{' '}
-              (أو <code dir="ltr" className="rounded bg-paper px-1.5 py-0.5 font-semibold text-ink">backup.ps1</code> على
-              ويندوز)، وبيعمل نسخة مضغوطة بتاريخ اليوم. شغّله مجدول يوميًا وخلي النسخ بره جهاز السيرفر.
-              مفيش زر نسخ احتياطي هنا لأنه لازم يشتغل على السيرفر نفسه، مش من واجهة الكاشير.
-            </p>
-          </section>
+          <BackupSection canManage={canManage} />
         </div>
       </div>
     </div>
+  );
+}
+
+
+function BackupSection({ canManage }: { canManage: boolean }) {
+  const session = useSession();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<BackupInfo | null>(null);
+  const { state, reload } = useLoad(
+    async () => (canManage ? get<BackupInfo[]>('/backup') : []),
+    [canManage],
+  );
+
+  async function create() {
+    setBusy('create');
+    try {
+      const info = await post<BackupInfo>('/backup', {});
+      session.toast(`اتعملت نسخة احتياطية: ${info.filename}`);
+      void reload();
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'مشكلة في النسخ الاحتياطي', 'error');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function restore() {
+    if (!restoreTarget) return;
+    setBusy('restore');
+    try {
+      await post('/backup/restore', { filename: restoreTarget.filename });
+      session.toast('اترجعت النسخة الاحتياطية، سجل دخول من جديد لو طلب');
+      setRestoreTarget(null);
+      void reload();
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'مشكلة في الاسترجاع', 'error');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const sizeLabel = (bytes: number) =>
+    bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+
+  return (
+    <section className="card p-5">
+      <h2 className="mb-1 flex items-center gap-2 font-bold">
+        <DatabaseBackup className="h-5 w-5 text-brand-700" />
+        النسخ الاحتياطي
+      </h2>
+      <p className="mb-4 text-sm leading-relaxed text-stone-500">
+        نسخة كاملة من بياناتك بتتخزن على نفس الجهاز في فولدر البرنامج. اعمل نسخة كل فترة
+        وانسخها على فلاشة أو هارد تاني، لأن نسخة على نفس الهارد مش هتنفع لو الهارد وقع.
+      </p>
+      {!canManage ? (
+        <p className="text-sm text-stone-400">النسخ الاحتياطي والاسترجاع للمالك والمدير</p>
+      ) : (
+        <>
+          <button className="btn-primary" onClick={() => void create()} disabled={busy !== null}>
+            <DatabaseBackup className="h-4 w-4" />
+            {busy === 'create' ? 'جاري النسخ…' : 'اعمل نسخة احتياطية دلوقتي'}
+          </button>
+          {state.status === 'ready' && state.data.length > 0 && (
+            <ul className="mt-4 divide-y divide-stone-100">
+              {state.data.map((backup) => (
+                <li key={backup.filename} className="flex items-center gap-3 py-2.5 text-sm">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold" dir="ltr">{backup.filename}</span>
+                    <span className="text-[13px] text-stone-400">
+                      {new Date(backup.created_at).toLocaleString('ar-EG')} · {sizeLabel(backup.size_bytes)}
+                    </span>
+                  </span>
+                  <button
+                    className="btn-ghost shrink-0 !py-1.5 text-[13px]"
+                    onClick={() => setRestoreTarget(backup)}
+                    disabled={busy !== null}
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    استرجاع
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {state.status === 'ready' && state.data.length === 0 && (
+            <p className="mt-3 text-sm text-stone-400">لسه مفيش نسخ احتياطية، اعمل أول واحدة دلوقتي.</p>
+          )}
+        </>
+      )}
+      {restoreTarget && (
+        <Modal title="استرجاع نسخة احتياطية" onClose={() => setRestoreTarget(null)}>
+          <p className="leading-relaxed text-stone-600">
+            هترجع البيانات لحالة النسخة <b dir="ltr">{restoreTarget.filename}</b>، وكل اللي اتسجل
+            بعدها هيتمسح نهائيًا. متأكد؟
+          </p>
+          <div className="mt-5 flex gap-2">
+            <button className="btn-primary !bg-brick hover:!bg-brick" onClick={() => void restore()} disabled={busy !== null}>
+              {busy === 'restore' ? 'جاري الاسترجاع…' : 'أيوه، استرجع النسخة'}
+            </button>
+            <button className="btn-ghost" onClick={() => setRestoreTarget(null)}>
+              إلغاء
+            </button>
+          </div>
+        </Modal>
+      )}
+    </section>
   );
 }

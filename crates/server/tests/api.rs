@@ -25,6 +25,7 @@ async fn setup() -> Option<(axum::Router, String, String, Db)> {
     let app = router(AppState {
         db: db.clone(),
         jwt_secret: "test-secret-at-least-32-characters-long".into(),
+        database_url: format!("{base}/{db_name}"),
     });
     Some((app, maintenance_url, db_name, db))
 }

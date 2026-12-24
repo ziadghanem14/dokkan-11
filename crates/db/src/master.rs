@@ -173,8 +173,8 @@ impl Db {
 
         let mut tx = self.pool.begin().await?;
         let item = sqlx::query_as::<_, Item>(
-            "INSERT INTO items (id, company_id, sku, name, base_unit_name, tax_rate_percent, price_includes_tax, track_stock)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *",
+            "INSERT INTO items (id, company_id, sku, name, base_unit_name, tax_rate_percent, price_includes_tax, track_stock, min_stock)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *",
         )
         .bind(Uuid::now_v7())
         .bind(company_id)
@@ -184,6 +184,7 @@ impl Db {
         .bind(new.tax_rate_percent.unwrap_or_else(|| Decimal::from(14)))
         .bind(new.price_includes_tax.unwrap_or(false))
         .bind(new.track_stock.unwrap_or(true))
+        .bind(new.min_stock.unwrap_or(Decimal::ZERO).max(Decimal::ZERO))
         .fetch_one(&mut *tx)
         .await
         .map_err(DbError::map_conflict)?;
@@ -269,7 +270,7 @@ impl Db {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
             "UPDATE items SET name = $3, tax_rate_percent = $4, price_includes_tax = $5,
-                    track_stock = $6
+                    track_stock = $6, is_active = $7, min_stock = $8
               WHERE company_id = $1 AND id = $2",
         )
         .bind(company_id)
@@ -278,6 +279,8 @@ impl Db {
         .bind(update.tax_rate_percent)
         .bind(update.price_includes_tax)
         .bind(update.track_stock)
+        .bind(update.is_active)
+        .bind(update.min_stock.max(Decimal::ZERO))
         .execute(&mut *tx)
         .await
         .map_err(DbError::map_conflict)?;
@@ -403,6 +406,62 @@ impl Db {
                FROM stock_positions
               WHERE company_id = $1 AND ($2::uuid IS NULL OR warehouse_id = $2)
               ORDER BY warehouse_id, item_id",
+        )
+        .bind(company_id)
+        .bind(warehouse_id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn update_party(
+        &self,
+        company_id: Uuid,
+        party_id: Uuid,
+        update: &UpdateParty,
+    ) -> DbResult<Party> {
+        if update.name.trim().is_empty() {
+            return Err(DbError::Validation("party name is required".into()));
+        }
+        let credit_policy = update.credit_policy.as_deref().unwrap_or("warn");
+        if credit_policy != "warn" && credit_policy != "block" {
+            return Err(DbError::Validation(format!(
+                "credit_policy must be warn or block, got {credit_policy}"
+            )));
+        }
+        dokkan_core::parties::validate_credit_limit(update.credit_limit)
+            .map_err(|e| DbError::Validation(e.to_string()))?;
+        sqlx::query_as::<_, Party>(
+            "UPDATE parties SET name = $3, phone = $4, tax_id = $5, credit_limit = $6,
+                    credit_policy = $7, is_active = $8
+              WHERE company_id = $1 AND id = $2 RETURNING *",
+        )
+        .bind(company_id)
+        .bind(party_id)
+        .bind(update.name.trim())
+        .bind(&update.phone)
+        .bind(&update.tax_id)
+        .bind(update.credit_limit)
+        .bind(credit_policy)
+        .bind(update.is_active)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(DbError::map_conflict)?
+        .ok_or(DbError::NotFound("party"))
+    }
+
+    /// Active tracked items at or below their minimum stock level.
+    pub async fn shortages(&self, company_id: Uuid, warehouse_id: Uuid) -> DbResult<Vec<Shortage>> {
+        Ok(sqlx::query_as::<_, Shortage>(
+            "SELECT i.id AS item_id, i.sku, i.name, i.base_unit_name,
+                    COALESCE(sp.quantity, 0) AS quantity, i.min_stock
+               FROM items i
+               LEFT JOIN stock_positions sp
+                 ON sp.company_id = i.company_id AND sp.item_id = i.id
+                AND sp.warehouse_id = $2
+              WHERE i.company_id = $1 AND i.is_active AND i.track_stock
+                AND i.min_stock > 0
+                AND COALESCE(sp.quantity, 0) <= i.min_stock
+              ORDER BY (COALESCE(sp.quantity, 0) - i.min_stock), i.name",
         )
         .bind(company_id)
         .bind(warehouse_id)

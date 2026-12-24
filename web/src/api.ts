@@ -181,6 +181,22 @@ export interface Item {
   price_includes_tax: boolean;
   track_stock: boolean;
   is_active: boolean;
+  min_stock: string;
+}
+
+export interface Shortage {
+  item_id: string;
+  sku: string;
+  name: string;
+  base_unit_name: string;
+  quantity: string;
+  min_stock: string;
+}
+
+export interface BackupInfo {
+  filename: string;
+  size_bytes: number;
+  created_at: string;
 }
 
 export interface ItemUnit {

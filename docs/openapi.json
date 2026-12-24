@@ -520,6 +520,20 @@
             "bearerAuth": []
           }
         ]
+      },
+      "patch": {
+        "summary": "Edit party (kind immutable, can deactivate)",
+        "responses": {
+          "200": {
+            "description": "Updated party"
+          },
+          "403": {
+            "description": "Owner/admin only"
+          },
+          "404": {
+            "description": "Party not found"
+          }
+        }
       }
     },
     "/parties/{party_id}/statement": {
@@ -695,7 +709,7 @@
         ]
       },
       "patch": {
-        "summary": "Edit item (name, tax, unit prices/barcodes, add units; SKU and existing unit factors immutable)",
+        "summary": "Edit item (name, tax, unit prices/barcodes, add units, is_active, min_stock; SKU and existing unit factors immutable)",
         "parameters": [
           {
             "name": "item_id",
@@ -851,7 +865,7 @@
     },
     "/invoices": {
       "post": {
-        "summary": "Post sale/purchase invoice atomically (owner/admin/cashier). Money and quantities are decimal strings.",
+        "summary": "Post sale/purchase/sale_return/purchase_return atomically (returns: cash=refund now, credit=reduces party balance)",
         "responses": {
           "200": {
             "description": "OK"
@@ -1413,6 +1427,58 @@
           },
           "403": {
             "description": "Forbidden role"
+          }
+        }
+      }
+    },
+    "/stock/shortages": {
+      "get": {
+        "summary": "Active tracked items at/below min_stock in a warehouse",
+        "parameters": [
+          {
+            "name": "warehouse_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Shortage rows"
+          }
+        }
+      }
+    },
+    "/backup": {
+      "get": {
+        "summary": "List backups (owner/admin)",
+        "responses": {
+          "200": {
+            "description": "Backup list"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create backup via pg_dump into DOKKAN_HOME/backups (owner/admin)",
+        "responses": {
+          "200": {
+            "description": "Created backup info"
+          }
+        }
+      }
+    },
+    "/backup/restore": {
+      "post": {
+        "summary": "Restore a backup file, replacing all data (owner/admin)",
+        "responses": {
+          "200": {
+            "description": "Restored"
+          },
+          "404": {
+            "description": "Backup not found"
           }
         }
       }

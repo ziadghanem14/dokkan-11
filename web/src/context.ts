@@ -5,6 +5,8 @@ export type Page =
   | 'dashboard'
   | 'pos'
   | 'purchase'
+  | 'sale_return'
+  | 'purchase_return'
   | 'items'
   | 'parties'
   | 'payments'

@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { get, patch, post, type Item, type ItemDetail, type StockPosition } from '../api';
 import { Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '../components/ui';
 import { useSession } from '../context';
-import { money, qty } from '../format';
+import { Decimal, money, qty } from '../format';
 import { useLoad } from '../hooks';
 
 interface UnitRow {
@@ -101,7 +101,12 @@ export default function Items() {
                       className="cursor-pointer transition-colors hover:bg-brand-50/50"
                       onClick={() => openDetail(item)}
                     >
-                      <td className="td font-semibold">{item.name}</td>
+                      <td className="td font-semibold">
+                        {item.name}
+                        {!item.is_active && (
+                          <span className="ms-2 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطل</span>
+                        )}
+                      </td>
                       <td className="td text-stone-500" dir="ltr">
                         {item.sku}
                       </td>
@@ -151,6 +156,15 @@ export default function Items() {
               <dt className="text-stone-400">الكود</dt>
               <dd className="font-semibold" dir="ltr">
                 {detail.item.sku}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-stone-400">الحد الأدنى للمخزون</dt>
+              <dd className="font-semibold">
+                {new Decimal(detail.item.min_stock).gt(0)
+                  ? `${qty(detail.item.min_stock)} ${detail.item.base_unit_name}`
+                  : 'بدون تنبيه'}
+                {!detail.item.is_active && <span className="ms-2 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطل</span>}
               </dd>
             </div>
             <div>
@@ -218,6 +232,10 @@ function CreateItem({
   const [taxRate, setTaxRate] = useState(existing?.item.tax_rate_percent ?? '14');
   const [includesTax, setIncludesTax] = useState(existing?.item.price_includes_tax ?? false);
   const [trackStock, setTrackStock] = useState(existing?.item.track_stock ?? true);
+  const [isActive, setIsActive] = useState(existing?.item.is_active ?? true);
+  const [minStock, setMinStock] = useState(
+    existing && new Decimal(existing.item.min_stock).gt(0) ? qty(existing.item.min_stock) : '',
+  );
   const [units, setUnits] = useState<UnitRow[]>(
     existing
       ? existing.units.map((u) => ({
@@ -255,6 +273,8 @@ function CreateItem({
           tax_rate_percent: taxRate,
           price_includes_tax: includesTax,
           track_stock: trackStock,
+          is_active: isActive,
+          min_stock: minStock || '0',
           units: unitRows,
         });
       } else {
@@ -265,6 +285,7 @@ function CreateItem({
           tax_rate_percent: taxRate,
           price_includes_tax: includesTax,
           track_stock: trackStock,
+          min_stock: minStock || '0',
           units: unitRows,
         });
       }
@@ -286,6 +307,9 @@ function CreateItem({
           <Field label="الكود (SKU)">
             <input className="input disabled:opacity-60" dir="ltr" value={sku} onChange={(e) => setSku(e.target.value)} required placeholder="SUG-1KG" disabled={!!existing} />
           </Field>
+          <Field label="الحد الأدنى للمخزون (تنبيه نواقص)">
+            <input className="input" type="number" min="0" step="any" value={minStock} onChange={(e) => setMinStock(e.target.value)} placeholder="بدون تنبيه" />
+          </Field>
           <Field label="نسبة الضريبة %">
             <input className="input" type="number" min="0" step="0.001" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} />
           </Field>
@@ -298,6 +322,12 @@ function CreateItem({
               <input type="checkbox" checked={trackStock} onChange={(e) => setTrackStock(e.target.checked)} className="h-4 w-4 accent-brand-700" />
               تتبع مخزون
             </label>
+            {existing && (
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} className="h-4 w-4 accent-brand-700" />
+                صنف نشط (شيل العلامة لتعطيله)
+              </label>
+            )}
           </div>
         </div>
 

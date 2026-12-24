@@ -382,7 +382,7 @@ impl Db {
                     COALESCE(SUM(table_tax),0), COUNT(*)
                FROM invoices
               WHERE company_id = $1 AND status = 'posted'
-                AND invoice_type IN ('sale', 'purchase')
+                AND invoice_type IN ('sale', 'purchase', 'sale_return', 'purchase_return')
                 AND business_date BETWEEN $2 AND $3
               GROUP BY invoice_type",
         )
@@ -397,9 +397,15 @@ impl Db {
                 .map(|(_, net, tax, table, count)| (*net, *tax, *table, *count))
                 .unwrap_or((Decimal::ZERO, Decimal::ZERO, Decimal::ZERO, 0))
         };
-        let (sales_net, output_tax, sales_table_tax, sales_count) = pick("sale");
-        let (purchases_net, input_tax, purchases_table_tax, purchases_count) = pick("purchase");
-        let table_tax = sales_table_tax + purchases_table_tax;
+        let (sale_net, sale_tax, sale_table, sales_count) = pick("sale");
+        let (sret_net, sret_tax, sret_table, _) = pick("sale_return");
+        let (pur_net, pur_tax, pur_table, purchases_count) = pick("purchase");
+        let (pret_net, pret_tax, pret_table, _) = pick("purchase_return");
+        let sales_net = sale_net - sret_net;
+        let output_tax = sale_tax - sret_tax;
+        let purchases_net = pur_net - pret_net;
+        let input_tax = pur_tax - pret_tax;
+        let table_tax = (sale_table - sret_table) + (pur_table - pret_table);
         Ok(VatReport {
             from,
             to,
@@ -411,7 +417,7 @@ impl Db {
             purchase_invoices: purchases_count,
             table_tax,
             net_payable: output_tax - input_tax + table_tax,
-            returns_included: false,
+            returns_included: true,
         })
     }
 

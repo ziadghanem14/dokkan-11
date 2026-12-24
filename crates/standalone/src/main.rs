@@ -260,6 +260,8 @@ fn run() -> Result<(), String> {
             ),
         )
         .env("JWT_SECRET", &secrets.jwt_secret)
+        .env("DOKKAN_HOME", &home)
+        .env("DOKKAN_PG_BIN", &pg_bin)
         .env("BIND_ADDR", format!("127.0.0.1:{api_port}"))
         .stdout(Stdio::from(server_log))
         .stderr(Stdio::from(server_log_err))
