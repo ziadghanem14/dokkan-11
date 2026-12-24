@@ -91,6 +91,9 @@ impl Db {
         payload.allow_negative_stock = true;
         // The sale already happened offline; below-cost must not block sync.
         payload.allow_below_cost = true;
+        // The offline sale already happened at the cached system price;
+        // a price change while offline must not strand it in the outbox.
+        payload.allow_price_override = true;
 
         match self.post_invoice(&payload).await {
             Ok(posted) => {

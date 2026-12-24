@@ -185,6 +185,7 @@ fn invoice(
         created_by: None,
         sales_rep: None,
         allow_below_cost: false,
+        allow_price_override: true,
         allow_negative_stock: false,
         client_uuid: None,
     }
@@ -1847,4 +1848,44 @@ async fn void_below_cost_drawer_adjustment_transfer() {
         .is_err());
 
     test.cleanup().await;
+}
+
+#[tokio::test]
+async fn price_override_guard_locks_cashier_to_system_price() {
+    let Some(test) = setup().await else { return };
+    let f = fixture(&test.db).await;
+    // Fixture item system price is 300. Stock it first.
+    test.db
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::Purchase,
+            Some(f.supplier_id),
+            "credit",
+            "قطعة",
+            "10",
+            "200",
+        ))
+        .await
+        .unwrap();
+
+    // Cashier (no override) changing the price is rejected...
+    let mut changed = invoice(&f, InvoiceKind::Sale, None, "cash", "قطعة", "1", "250");
+    changed.allow_price_override = false;
+    let err = test.db.post_invoice(&changed).await.unwrap_err();
+    assert!(matches!(err, DbError::Validation(_)), "{err:?}");
+
+    // ...and so is a discount at the system price.
+    let mut discounted = invoice(&f, InvoiceKind::Sale, None, "cash", "قطعة", "1", "300");
+    discounted.allow_price_override = false;
+    discounted.lines[0].discount = DiscountInput {
+        kind: "percent".into(),
+        value: d("10"),
+    };
+    let err = test.db.post_invoice(&discounted).await.unwrap_err();
+    assert!(matches!(err, DbError::Validation(_)), "{err:?}");
+
+    // System price with no discount passes.
+    let mut normal = invoice(&f, InvoiceKind::Sale, None, "cash", "قطعة", "1", "300");
+    normal.allow_price_override = false;
+    test.db.post_invoice(&normal).await.unwrap();
 }

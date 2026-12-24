@@ -114,6 +114,11 @@ pub struct PostInvoice {
     /// client-sent value is overwritten there.
     #[serde(default)]
     pub allow_below_cost: bool,
+    /// Set by the server from the user's price_override permission; any
+    /// client-sent value is overwritten there. Without it, sale lines
+    /// must use the system selling price and carry no discount.
+    #[serde(default)]
+    pub allow_price_override: bool,
     /// Company setting later; default false = reject overselling.
     #[serde(default)]
     pub allow_negative_stock: bool,
@@ -286,6 +291,7 @@ pub(crate) async fn audit(
 struct PreparedLine {
     input: PostInvoiceLine,
     item: Option<Item>,
+    system_price: Option<Decimal>,
     factor_to_base: Decimal,
     quantity_base: Decimal,
     core_line: InvoiceLine,
@@ -412,7 +418,7 @@ impl Db {
         // Prepare lines: resolve item, unit factor, tax settings.
         let mut prepared: Vec<PreparedLine> = Vec::with_capacity(input.lines.len());
         for line in &input.lines {
-            let (item, factor_to_base, description) = match line.item_id {
+            let (item, factor_to_base, description, system_price) = match line.item_id {
                 Some(item_id) => {
                     let item = sqlx::query_as::<_, Item>(
                         "SELECT * FROM items WHERE company_id = $1 AND id = $2",
@@ -452,12 +458,31 @@ impl Db {
                         .description
                         .clone()
                         .unwrap_or_else(|| item.name.clone());
-                    (Some(item), unit.factor_to_base, description)
+                    // System price mirrors the UI: the unit's own price,
+                    // else base-unit price times the unit factor.
+                    let system_price = match unit.selling_price {
+                        Some(price) => Some(price),
+                        None => {
+                            let base_price: Option<Option<Decimal>> = sqlx::query_scalar(
+                                "SELECT selling_price FROM item_units
+                                  WHERE company_id = $1 AND item_id = $2 AND is_base",
+                            )
+                            .bind(input.company_id)
+                            .bind(item_id)
+                            .fetch_optional(&mut *tx)
+                            .await?;
+                            base_price
+                                .flatten()
+                                .map(|price| price * unit.factor_to_base)
+                        }
+                    };
+                    (Some(item), unit.factor_to_base, description, system_price)
                 }
                 None => (
                     None,
                     Decimal::ONE,
                     line.description.clone().unwrap_or_default(),
+                    None,
                 ),
             };
             let tax_rate_percent = line
@@ -481,6 +506,7 @@ impl Db {
                 quantity_base: line.quantity_in_unit * factor_to_base,
                 factor_to_base,
                 item,
+                system_price,
                 core_line,
                 input: line.clone(),
             });
@@ -497,6 +523,46 @@ impl Db {
             return Err(DbError::Validation(
                 "الإجمالي صفر: دخل سعر الوحدة قبل التسجيل".into(),
             ));
+        }
+
+        // Price guard: without price_override (the cashier case) a sale
+        // or sale return must use the system selling price exactly and
+        // carry no line or invoice discount. Purchases are exempt: the
+        // entered price is the supplier cost, not a selling price.
+        if matches!(
+            input.invoice_type,
+            InvoiceKind::Sale | InvoiceKind::SaleReturn
+        ) && !input.allow_price_override
+        {
+            if input.invoice_discount.kind != "none" && input.invoice_discount.value > Decimal::ZERO
+            {
+                return Err(DbError::Validation(
+                    "خصم الفاتورة محتاج صلاحية تغيير سعر البيع".into(),
+                ));
+            }
+            for line in &prepared {
+                let Some(item) = &line.item else { continue };
+                if line.input.discount.kind != "none" && line.input.discount.value > Decimal::ZERO {
+                    return Err(DbError::Validation(
+                        "الخصم محتاج صلاحية تغيير سعر البيع".into(),
+                    ));
+                }
+                match line.system_price {
+                    None => {
+                        return Err(DbError::Validation(format!(
+                            "سعر بيع {} مش متسجل على السيستم، كلم المالك يسجله الأول",
+                            item.name
+                        )));
+                    }
+                    Some(system_price) if line.input.unit_price != system_price => {
+                        return Err(DbError::Validation(format!(
+                            "سعر {} على السيستم {} وماينفعش يتغير من غير صلاحية تغيير سعر البيع",
+                            item.name, system_price
+                        )));
+                    }
+                    _ => {}
+                }
+            }
         }
 
         // Below-cost guard: selling under moving-average cost loses money

@@ -662,6 +662,7 @@ async fn post_invoice(
     body.company_id = user.company_id;
     body.created_by = Some(user.user_id);
     body.allow_below_cost = user.permissions.contains("below_cost");
+    body.allow_price_override = user.permissions.contains("price_override");
     Ok(Json(state.db.post_invoice(&body).await?))
 }
 

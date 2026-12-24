@@ -27,6 +27,7 @@ export const PERMISSION_LABELS: Array<[string, string]> = [
   ['stock_adjust', 'جرد وتسوية وتحويل مخزون'],
   ['drawer', 'سحب وإيداع خزنة'],
   ['below_cost', 'البيع تحت التكلفة'],
+  ['price_override', 'تغيير سعر البيع والخصم'],
 ];
 
 const ROLE_DEFAULTS: Record<string, string[]> = {

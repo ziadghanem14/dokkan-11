@@ -54,6 +54,12 @@ const TITLES: Record<InvoiceKind, { page: string; subtitle: string; cart: string
 export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
   const session = useSession();
   const isSale = kind === 'sale' || kind === 'sale_return';
+  // Cashiers sell at the system price only: the price field, discounts
+  // and wholesale lists unlock only with price_override (owner/admin).
+  // The server enforces the same rule; this just hides dead controls.
+  const canOverridePrice =
+    !session.me.permissions || session.me.permissions.includes('price_override');
+  const priceLocked = isSale && !canOverridePrice;
   const isReturn = kind === 'sale_return' || kind === 'purchase_return';
   const titles = TITLES[kind];
   const [search, setSearch] = useState('');
@@ -319,7 +325,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
         detail: item,
         unitName: line.unit_name,
         quantity: line.quantity_in_unit,
-        unitPrice: line.unit_price,
+        unitPrice: priceLocked ? defaultPrice(item, line.unit_name) : line.unit_price,
         discountType: 'none',
         discountValue: '',
       });
@@ -396,7 +402,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                   ))}
                 </>
               )}
-              {kind === 'sale' && (
+              {kind === 'sale' && canOverridePrice && (
                 <span className="ms-auto flex rounded-full bg-stone-200/60 p-0.5 text-[13px] font-semibold">
                   {(
                     [
@@ -571,12 +577,16 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                       </select>
                     </label>
                     <label className="block">
-                      <span className="mb-1 block text-[12px] font-bold text-stone-400">سعر الوحدة</span>
+                      <span className="mb-1 block text-[12px] font-bold text-stone-400">
+                        {priceLocked ? 'سعر الوحدة (من السيستم)' : 'سعر الوحدة'}
+                      </span>
                       <input
-                        className="input !py-1.5 text-center font-extrabold tabular-nums" dir="ltr"
+                        className="input !py-1.5 text-center font-extrabold tabular-nums disabled:bg-stone-100 disabled:text-stone-500" dir="ltr"
                         type="number"
                         min="0"
                         step="any"
+                        disabled={priceLocked}
+                        title={priceLocked ? 'السعر من السيستم ومش بيتغير من هنا' : undefined}
                         value={line.unitPrice}
                         onChange={(e) => updateLine(line.key, { unitPrice: e.target.value })}
                         placeholder="السعر"
@@ -585,6 +595,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                     </label>
                   </div>
                   <div className="mt-2 flex items-center gap-2 text-[13px]">
+                    {!priceLocked && (
                     <select
                       className="input !w-auto !py-1 text-[13px]"
                       value={line.discountType}
@@ -599,7 +610,8 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                       <option value="percent">خصم %</option>
                       <option value="amount">خصم مبلغ</option>
                     </select>
-                    {line.discountType !== 'none' && (
+                    )}
+                    {!priceLocked && line.discountType !== 'none' && (
                       <input
                         className="input !w-24 !py-1 text-center"
                         type="number"
@@ -676,6 +688,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
               </Field>
             )}
 
+            {!priceLocked && (
             <div className="grid grid-cols-[1fr_110px] gap-2">
               <select
                 className="input"
@@ -699,6 +712,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                 aria-label="قيمة خصم الفاتورة"
               />
             </div>
+            )}
 
             <dl className="space-y-1.5 rounded-2xl bg-paper p-3.5 text-sm">
               <div className="flex justify-between">

@@ -28,6 +28,7 @@ pub const ALL_PERMISSIONS: &[&str] = &[
     "stock_adjust",
     "drawer",
     "below_cost",
+    "price_override",
     "users",
 ];
 
@@ -57,6 +58,7 @@ pub fn role_defaults(role: &str) -> BTreeSet<&'static str> {
             "stock_adjust",
             "drawer",
             "below_cost",
+            "price_override",
         ],
         "cashier" => &[
             "sell",
