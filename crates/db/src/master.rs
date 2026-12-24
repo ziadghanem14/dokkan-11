@@ -181,7 +181,7 @@ impl Db {
         .bind(&new.sku)
         .bind(&new.name)
         .bind(&base_unit_name)
-        .bind(new.tax_rate_percent.unwrap_or_else(|| Decimal::from(14)))
+        .bind(new.tax_rate_percent.unwrap_or(Decimal::ZERO))
         .bind(new.price_includes_tax.unwrap_or(false))
         .bind(new.track_stock.unwrap_or(true))
         .bind(new.min_stock.unwrap_or(Decimal::ZERO).max(Decimal::ZERO))

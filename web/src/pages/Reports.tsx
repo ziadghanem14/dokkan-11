@@ -209,14 +209,13 @@ function AccountsTab() {
 }
 
 
-type ReportTab = 'accounts' | 'profit' | 'analysis' | 'vat';
+type ReportTab = 'accounts' | 'profit' | 'analysis';
 
 export default function Reports() {
   const [tab, setTab] = useState<ReportTab>('profit');
   const tabs: Array<[ReportTab, string]> = [
     ['profit', 'أرباح وخسائر'],
     ['analysis', 'تحليل مبيعات ومشتريات'],
-    ['vat', 'ضريبة القيمة المضافة'],
     ['accounts', 'كشف حساب وميزان'],
   ];
   return (
@@ -236,7 +235,6 @@ export default function Reports() {
       {tab === 'accounts' && <AccountsTab />}
       {tab === 'profit' && <ProfitLossTab />}
       {tab === 'analysis' && <AnalysisTab />}
-      {tab === 'vat' && <VatTab />}
     </div>
   );
 }
@@ -430,7 +428,6 @@ function AnalysisTab() {
                   <th className="th">فواتير</th>
                   <th className="th">الكمية</th>
                   <th className="th">الصافي</th>
-                  <th className="th">الضريبة</th>
                   <th className="th">الإجمالي</th>
                 </tr>
               </thead>
@@ -441,7 +438,6 @@ function AnalysisTab() {
                     <td className="td">{row.invoices}</td>
                     <td className="td">{new Decimal(row.quantity).toDecimalPlaces(4).toString()}</td>
                     <td className="td">{money(row.net)}</td>
-                    <td className="td">{money(row.tax)}</td>
                     <td className="td font-bold">{money(row.total)}</td>
                   </tr>
                 ))}
@@ -453,7 +449,6 @@ function AnalysisTab() {
                     <td className="td" />
                     <td className="td font-bold">{totals.quantity.toDecimalPlaces(4).toString()}</td>
                     <td className="td font-bold">{money(totals.net)}</td>
-                    <td className="td font-bold">{money(totals.tax)}</td>
                     <td className="td font-bold text-brand-800">{money(totals.total)}</td>
                   </tr>
                 </tfoot>
@@ -465,66 +460,4 @@ function AnalysisTab() {
   );
 }
 
-interface VatReport {
-  sales_net: string;
-  output_tax: string;
-  sales_invoices: number;
-  purchases_net: string;
-  input_tax: string;
-  purchase_invoices: number;
-  table_tax: string;
-  net_payable: string;
-  returns_included: boolean;
-}
 
-function VatTab() {
-  const [from, setFrom] = useState(monthStartIso());
-  const [to, setTo] = useState(todayIso());
-  const { state, reload } = useLoad(
-    () => get<VatReport>(`/reports/vat?from=${from}&to=${to}`),
-    [from, to],
-  );
-  return (
-    <section className="card max-w-2xl p-5">
-      <PeriodPicker from={from} to={to} setFrom={setFrom} setTo={setTo} />
-      {state.status === 'loading' && <Loading />}
-      {state.status === 'error' && <ErrorBox message={state.message} onRetry={reload} />}
-      {state.status === 'ready' && (
-        <>
-          <dl className="space-y-2.5 text-[15px]">
-            <div className="flex items-center justify-between">
-              <dt className="text-stone-500">
-                مبيعات خاضعة ({state.data.sales_invoices} فاتورة) — صافي {money(state.data.sales_net)}
-              </dt>
-              <dd className="font-semibold">ضريبة مخرجات {money(state.data.output_tax)}</dd>
-            </div>
-            <div className="flex items-center justify-between">
-              <dt className="text-stone-500">
-                مشتريات ({state.data.purchase_invoices} فاتورة) — صافي {money(state.data.purchases_net)}
-              </dt>
-              <dd className="font-semibold">ضريبة مدخلات -{money(state.data.input_tax)}</dd>
-            </div>
-            <div className="flex items-center justify-between">
-              <dt className="text-stone-500">ضريبة جدول</dt>
-              <dd className="font-semibold">{money(state.data.table_tax)}</dd>
-            </div>
-            <div className="flex items-center justify-between rounded-2xl bg-brand-50 px-4 py-3.5">
-              <dt className="text-base font-bold text-brand-900">
-                {new Decimal(state.data.net_payable).gte(0) ? 'المستحق للمصلحة' : 'رصيد مرحل للفترة الجاية'}
-              </dt>
-              <dd className="text-2xl font-bold text-brand-800">
-                {money(new Decimal(state.data.net_payable).abs())}
-              </dd>
-            </div>
-          </dl>
-          {!state.data.returns_included && (
-            <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">
-              الإقرار ده من فواتير البيع والشراء بس، من غير مرتجعات — تسجيل المرتجعات من
-              الواجهة لسه ما اتفعلش، فلو عندك مرتجعات في الفترة دي ضيف أثرها يدويًا.
-            </p>
-          )}
-        </>
-      )}
-    </section>
-  );
-}

@@ -1012,7 +1012,12 @@ async fn cash_balance(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> ApiResult<serde_json::Value> {
-    user.require_permission("shift")?;
+    // Staff dashboard shows the drawer total: shift or sell is enough.
+    if !user.permissions.contains("shift") && !user.permissions.contains("sell") {
+        return Err(ApiError::forbidden(
+            "ماعندكش صلاحية تعمل العملية دي، كلم المالك يفعّلهالك",
+        ));
+    }
     let balance = state.db.cash_balance(user.company_id).await?;
     Ok(Json(serde_json::json!({ "balance": balance.to_string() })))
 }

@@ -87,7 +87,6 @@ export default function Items() {
                   <th className="th">الصنف</th>
                   <th className="th">الكود</th>
                   <th className="th">الوحدة الأساسية</th>
-                  <th className="th">الضريبة</th>
                   <th className="th">الرصيد في المخزن</th>
                   <th className="th">متوسط التكلفة</th>
                 </tr>
@@ -111,9 +110,6 @@ export default function Items() {
                         {item.sku}
                       </td>
                       <td className="td">{item.base_unit_name}</td>
-                      <td className="td">
-                        {qty(item.tax_rate_percent)}%{item.price_includes_tax ? ' شاملة' : ''}
-                      </td>
                       <td className="td font-semibold">
                         {item.track_stock ? qty(position?.quantity ?? '0') : 'بدون تتبع'}
                       </td>
@@ -170,13 +166,6 @@ export default function Items() {
             <div>
               <dt className="text-stone-400">التصنيف</dt>
               <dd className="font-semibold">{detail.item.category || 'بدون تصنيف'}</dd>
-            </div>
-            <div>
-              <dt className="text-stone-400">الضريبة</dt>
-              <dd className="font-semibold">
-                {qty(detail.item.tax_rate_percent)}%
-                {detail.item.price_includes_tax ? ' (السعر شامل)' : ''}
-              </dd>
             </div>
           </dl>
           <button
@@ -242,8 +231,6 @@ function CreateItem({
   const [sku, setSku] = useState(existing?.item.sku ?? '');
   const [name, setName] = useState(existing?.item.name ?? '');
   const [category, setCategory] = useState(existing?.item.category ?? '');
-  const [taxRate, setTaxRate] = useState(existing?.item.tax_rate_percent ?? '14');
-  const [includesTax, setIncludesTax] = useState(existing?.item.price_includes_tax ?? false);
   const [trackStock, setTrackStock] = useState(existing?.item.track_stock ?? true);
   const [isActive, setIsActive] = useState(existing?.item.is_active ?? true);
   const [minStock, setMinStock] = useState(
@@ -283,8 +270,8 @@ function CreateItem({
       if (existing) {
         await patch(`/items/${existing.item.id}`, {
           name,
-          tax_rate_percent: taxRate,
-          price_includes_tax: includesTax,
+          tax_rate_percent: '0',
+          price_includes_tax: false,
           track_stock: trackStock,
           is_active: isActive,
           min_stock: minStock || '0',
@@ -296,8 +283,8 @@ function CreateItem({
           sku,
           name,
           base_unit_name: base?.name ?? 'قطعة',
-          tax_rate_percent: taxRate,
-          price_includes_tax: includesTax,
+          tax_rate_percent: '0',
+          price_includes_tax: false,
           track_stock: trackStock,
           min_stock: minStock || '0',
           category,
@@ -333,14 +320,7 @@ function CreateItem({
           <Field label="الحد الأدنى للمخزون (تنبيه نواقص)">
             <input className="input" type="number" min="0" step="any" value={minStock} onChange={(e) => setMinStock(e.target.value)} placeholder="بدون تنبيه" />
           </Field>
-          <Field label="نسبة الضريبة %">
-            <input className="input" type="number" min="0" step="0.001" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} />
-          </Field>
           <div className="flex items-end gap-5 pb-2 text-sm font-medium">
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={includesTax} onChange={(e) => setIncludesTax(e.target.checked)} className="h-4 w-4 accent-brand-700" />
-              السعر شامل الضريبة
-            </label>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={trackStock} onChange={(e) => setTrackStock(e.target.checked)} className="h-4 w-4 accent-brand-700" />
               تتبع مخزون

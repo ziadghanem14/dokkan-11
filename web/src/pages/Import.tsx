@@ -33,8 +33,6 @@ const KINDS: Record<ImportKind, KindSpec> = {
       { key: 'base_unit', label: 'الوحدة الأساسية', type: 'text', required: true },
       { key: 'selling_price', label: 'سعر البيع', type: 'number' },
       { key: 'barcode', label: 'الباركود', type: 'text' },
-      { key: 'tax_rate_percent', label: 'الضريبة %', type: 'number' },
-      { key: 'price_includes_tax', label: 'السعر شامل الضريبة (yes/no)', type: 'boolean' },
       { key: 'big_unit', label: 'وحدة كبيرة', type: 'text' },
       { key: 'big_factor', label: 'عامل الوحدة الكبيرة', type: 'number' },
       { key: 'big_price', label: 'سعر الوحدة الكبيرة', type: 'number' },
@@ -74,7 +72,7 @@ const KINDS: Record<ImportKind, KindSpec> = {
   },
   'opening-balances': {
     label: 'أرصدة افتتاحية',
-    hint: 'ديون العملاء والموردين من النظام القديم: بتظهر في أعمار الديون وكشف الحساب وقابلة للتحصيل بسندات، من غير ما تدخل في المبيعات أو الضريبة. استورد العملاء والموردين الأول',
+    hint: 'ديون العملاء والموردين من النظام القديم: بتظهر في أعمار الديون وكشف الحساب وقابلة للتحصيل بسندات، من غير ما تدخل في المبيعات. استورد العملاء والموردين الأول',
     endpoint: '/import/opening-balances',
     columns: [
       { key: 'party_name', label: 'اسم العميل / المورد', type: 'text', required: true },

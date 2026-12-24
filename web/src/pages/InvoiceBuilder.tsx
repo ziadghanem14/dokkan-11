@@ -126,8 +126,9 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
           unitPrice: line.unitPrice,
           discountType: line.discountType,
           discountValue: line.discountValue,
-          taxRatePercent: line.detail.item.tax_rate_percent,
-          priceIncludesTax: line.detail.item.price_includes_tax,
+          // The shop charges no tax; price on the tile is the price paid.
+          taxRatePercent: '0',
+          priceIncludesTax: false,
         })),
         invoiceDiscountType,
         invoiceDiscountValue,
@@ -716,12 +717,8 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
 
             <dl className="space-y-1.5 rounded-2xl bg-paper p-3.5 text-sm">
               <div className="flex justify-between">
-                <dt className="text-stone-500">قبل الضريبة</dt>
+                <dt className="text-stone-500">مجموع الأصناف</dt>
                 <dd className="font-semibold">{money(totals.net)}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-stone-500">ضريبة القيمة المضافة</dt>
-                <dd className="font-semibold">{money(totals.tax)}</dd>
               </div>
               {totals.invoiceDiscount.gt(0) && (
                 <div className="flex justify-between">
