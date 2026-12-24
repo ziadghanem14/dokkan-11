@@ -267,37 +267,54 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
               hint={state.data.details.length === 0 ? 'ضيف أصناف من شاشة الأصناف الأول' : undefined}
             />
           ) : (
-            <div className="grid max-h-[560px] gap-2.5 overflow-y-auto pe-1 sm:grid-cols-2 2xl:grid-cols-3">
-              {filtered.map((detail) => {
-                const position = positionOf(detail.item.id);
-                const basePrice = defaultPrice(detail, detail.item.base_unit_name);
-                const outOfStock =
-                  isSale &&
-                  detail.item.track_stock &&
-                  new Decimal(position?.quantity ?? '0').lte(0);
-                return (
-                  <button
-                    key={detail.item.id}
-                    onClick={() => addToCart(detail)}
-                    className="rounded-2xl border border-stone-200 bg-white p-3.5 text-start transition-all hover:border-brand-200 hover:bg-brand-50/60 active:scale-[0.99]"
-                  >
-                    <span className="block truncate font-bold">{detail.item.name}</span>
-                    <span className="mt-0.5 block text-[13px] text-stone-400" dir="ltr">
-                      {detail.item.sku}
-                    </span>
-                    <span className="mt-2.5 flex items-center justify-between text-sm">
-                      <span className="font-bold text-brand-700">
+            <div className="overflow-hidden rounded-2xl border border-stone-200">
+              <div className="flex items-center gap-3 border-b border-stone-200 bg-stone-50 px-3.5 py-2 text-[13px] font-bold text-stone-500">
+                <span className="w-14 shrink-0 text-center">الكود</span>
+                <span className="flex-1">الصنف</span>
+                <span className="w-24 shrink-0 text-center">المتاح</span>
+                <span className="w-24 shrink-0 text-end">السعر</span>
+              </div>
+              <div className="max-h-[520px] divide-y divide-stone-100 overflow-y-auto">
+                {filtered.map((detail) => {
+                  const position = positionOf(detail.item.id);
+                  const basePrice = defaultPrice(detail, detail.item.base_unit_name);
+                  const outOfStock =
+                    isSale &&
+                    detail.item.track_stock &&
+                    new Decimal(position?.quantity ?? '0').lte(0);
+                  return (
+                    <button
+                      key={detail.item.id}
+                      onClick={() => addToCart(detail)}
+                      className="flex w-full items-center gap-3 bg-white px-3.5 py-3 text-start transition-colors hover:bg-brand-50/70 active:bg-brand-50"
+                    >
+                      <span
+                        className="w-14 shrink-0 rounded-lg bg-stone-100 py-1 text-center text-[15px] font-extrabold tabular-nums text-stone-700"
+                        dir="ltr"
+                      >
+                        {detail.item.sku}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-[15px] font-bold">
+                        {detail.item.name}
+                      </span>
+                      <span
+                        className={`w-24 shrink-0 text-center text-sm tabular-nums ${
+                          outOfStock ? 'font-bold text-brick' : 'text-stone-500'
+                        }`}
+                      >
+                        {detail.item.track_stock
+                          ? outOfStock
+                            ? 'خلص'
+                            : `${qty(position?.quantity ?? '0')} ${detail.item.base_unit_name}`
+                          : '—'}
+                      </span>
+                      <span className="w-24 shrink-0 text-end text-[15px] font-extrabold tabular-nums text-brand-700">
                         {basePrice ? money(basePrice) : 'بدون سعر'}
                       </span>
-                      {detail.item.track_stock && (
-                        <span className={outOfStock ? 'font-bold text-brick' : 'text-stone-500'}>
-                          {outOfStock ? 'خلص' : `متاح ${qty(position?.quantity ?? '0')} ${detail.item.base_unit_name}`}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </section>
@@ -321,7 +338,15 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
               {cart.map((line) => (
                 <li key={line.key} className="rounded-2xl border border-stone-200 p-3">
                   <div className="flex items-start justify-between gap-2">
-                    <p className="font-bold leading-snug">{line.detail.item.name}</p>
+                    <p className="flex items-center gap-2 font-bold leading-snug">
+                      <span
+                        className="rounded-md bg-stone-100 px-1.5 py-0.5 text-[13px] font-extrabold tabular-nums text-stone-600"
+                        dir="ltr"
+                      >
+                        {line.detail.item.sku}
+                      </span>
+                      {line.detail.item.name}
+                    </p>
                     <button
                       aria-label="حذف السطر"
                       className="rounded-lg p-1 text-stone-400 hover:bg-red-50 hover:text-brick"
@@ -330,68 +355,77 @@ export default function InvoiceBuilder({ kind }: { kind: 'sale' | 'purchase' }) 
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
-                  <div className="mt-2.5 grid grid-cols-[1fr_92px_104px] gap-2">
-                    <select
-                      className="input !py-1.5"
-                      value={line.unitName}
-                      onChange={(e) => {
-                        const unitName = e.target.value;
-                        updateLine(line.key, {
-                          unitName,
-                          unitPrice: isSale ? defaultPrice(line.detail, unitName) : line.unitPrice,
-                        });
-                      }}
-                      aria-label="الوحدة"
-                    >
-                      {line.detail.units.map((unit) => (
-                        <option key={unit.id} value={unit.name}>
-                          {unit.name}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="flex items-center rounded-lg border border-stone-300">
-                      <button
-                        className="px-2 py-1.5 text-stone-500 hover:text-brand-700"
-                        aria-label="إنقاص الكمية"
-                        onClick={() =>
+                  <div className="mt-2.5 grid grid-cols-[128px_1fr_112px] items-end gap-2">
+                    <label className="block">
+                      <span className="mb-1 block text-[12px] font-bold text-stone-400">الكمية</span>
+                      <div className="flex items-center rounded-lg border border-stone-300">
+                        <button
+                          className="px-2 py-1.5 text-stone-500 hover:text-brand-700"
+                          aria-label="إنقاص الكمية"
+                          onClick={() =>
+                            updateLine(line.key, {
+                              quantity: Decimal.max(new Decimal(line.quantity || '0').minus(1), 0).toString(),
+                            })
+                          }
+                        >
+                          <Minus className="h-4 w-4" />
+                        </button>
+                        <input
+                          className="w-full min-w-0 text-center text-[15px] font-extrabold tabular-nums outline-none" dir="ltr"
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={line.quantity}
+                          onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
+                          aria-label="الكمية"
+                        />
+                        <button
+                          className="px-2 py-1.5 text-stone-500 hover:text-brand-700"
+                          aria-label="زيادة الكمية"
+                          onClick={() =>
+                            updateLine(line.key, {
+                              quantity: new Decimal(line.quantity || '0').plus(1).toString(),
+                            })
+                          }
+                        >
+                          <Plus className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[12px] font-bold text-stone-400">الوحدة</span>
+                      <select
+                        className="input !py-1.5"
+                        value={line.unitName}
+                        onChange={(e) => {
+                          const unitName = e.target.value;
                           updateLine(line.key, {
-                            quantity: Decimal.max(new Decimal(line.quantity || '0').minus(1), 0).toString(),
-                          })
-                        }
+                            unitName,
+                            unitPrice: isSale ? defaultPrice(line.detail, unitName) : line.unitPrice,
+                          });
+                        }}
+                        aria-label="الوحدة"
                       >
-                        <Minus className="h-4 w-4" />
-                      </button>
+                        {line.detail.units.map((unit) => (
+                          <option key={unit.id} value={unit.name}>
+                            {unit.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[12px] font-bold text-stone-400">سعر الوحدة</span>
                       <input
-                        className="w-full min-w-0 text-center text-sm font-bold outline-none"
+                        className="input !py-1.5 text-center font-extrabold tabular-nums" dir="ltr"
                         type="number"
                         min="0"
                         step="any"
-                        value={line.quantity}
-                        onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
-                        aria-label="الكمية"
+                        value={line.unitPrice}
+                        onChange={(e) => updateLine(line.key, { unitPrice: e.target.value })}
+                        placeholder="السعر"
+                        aria-label="سعر الوحدة"
                       />
-                      <button
-                        className="px-2 py-1.5 text-stone-500 hover:text-brand-700"
-                        aria-label="زيادة الكمية"
-                        onClick={() =>
-                          updateLine(line.key, {
-                            quantity: new Decimal(line.quantity || '0').plus(1).toString(),
-                          })
-                        }
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
-                    </div>
-                    <input
-                      className="input !py-1.5 text-center font-semibold"
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={line.unitPrice}
-                      onChange={(e) => updateLine(line.key, { unitPrice: e.target.value })}
-                      placeholder="السعر"
-                      aria-label="سعر الوحدة"
-                    />
+                    </label>
                   </div>
                   <div className="mt-2 flex items-center gap-2 text-[13px]">
                     <select
