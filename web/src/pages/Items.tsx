@@ -416,7 +416,7 @@ function CreateItem({
 function OpeningStockForm({ detail, onDone }: { detail: ItemDetail; onDone: () => void }) {
   const session = useSession();
   const [quantity, setQuantity] = useState('');
-  const [unitCost, setUnitCost] = useState('');
+  const [unitCost, setUnitCost] = useState('0');
   const [busy, setBusy] = useState(false);
 
   async function submit(event: React.FormEvent) {
@@ -448,8 +448,9 @@ function OpeningStockForm({ detail, onDone }: { detail: ItemDetail; onDone: () =
     <form onSubmit={submit} className="mt-5 rounded-2xl bg-paper p-4">
       <h3 className="mb-1 font-bold">إدخال رصيد موجود فعلًا</h3>
       <p className="mb-3 text-[13px] leading-relaxed text-stone-500">
-        لو البضاعة عندك في المحل أصلًا ومش هتعمل فاتورة شراء، دخل الكمية وتكلفة القطعة هنا
-        وهتتضاف للمخزون على طول.
+        لو البضاعة عندك في المحل أصلًا ومش هتعمل فاتورة شراء، دخل الكمية هنا وهتتضاف
+        للمخزون على طول. التكلفة ممكن تبقى صفر لو مش عاوز تحسبها، بس ساعتها ربح بيعها
+        هيتحسب كله مكسب لأن تكلفتها صفر.
       </p>
       <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
         <Field label={`الكمية (${detail.item.base_unit_name})`}>

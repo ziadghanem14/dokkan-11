@@ -172,7 +172,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
     if (cart.some((l) => !l.unitPrice || new Decimal(l.unitPrice).lte(0))) {
       setError(
         kind === 'purchase' || kind === 'purchase_return'
-          ? 'دخل سعر شراء القطعة (التكلفة) قبل التسجيل، السعر صفر مش هينفع'
+          ? 'دخل سعر شراء القطعة (التكلفة) قبل التسجيل. لو البضاعة عندك أصلًا وعاوز تدخلها بصفر، دخلها رصيد من شاشة الصنف نفسه'
           : 'دخل سعر بيع القطعة قبل التسجيل، السعر صفر مش هينفع',
       );
       return;
