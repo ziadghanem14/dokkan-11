@@ -1007,6 +1007,15 @@ async fn aging(
     ))
 }
 
+async fn cash_balance(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<serde_json::Value> {
+    user.require_permission("shift")?;
+    let balance = state.db.cash_balance(user.company_id).await?;
+    Ok(Json(serde_json::json!({ "balance": balance.to_string() })))
+}
+
 async fn trial_balance(
     State(state): State<AppState>,
     user: AuthUser,
@@ -1504,6 +1513,7 @@ pub fn router(state: AppState) -> Router {
         .route("/backup/restore", post(restore_backup))
         .route("/aging", get(aging))
         .route("/trial-balance", get(trial_balance))
+        .route("/cash-balance", get(cash_balance))
         .route("/period-lock", post(lock_period))
         .route("/reports/profit-loss", get(profit_loss))
         .route("/reports/analysis", get(invoice_analysis))

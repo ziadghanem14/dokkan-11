@@ -441,3 +441,18 @@ impl Db {
         Ok(rows)
     }
 }
+
+impl Db {
+    /// Cash account (101) balance: everything that entered the drawer
+    /// minus everything recorded as leaving it.
+    pub async fn cash_balance(&self, company_id: Uuid) -> DbResult<Decimal> {
+        let balance: Decimal = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(debit - credit), 0) FROM journal_lines
+              WHERE company_id = $1 AND account_code = '101'",
+        )
+        .bind(company_id)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(balance)
+    }
+}

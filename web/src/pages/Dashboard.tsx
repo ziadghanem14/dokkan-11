@@ -1,4 +1,4 @@
-import { AlertTriangle, Boxes, HandCoins, Package, ShoppingCart, Truck, Users } from 'lucide-react';
+import { AlertTriangle, Boxes, HandCoins, Package, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
 import { get, type Aging, type Item, type Party, type Shortage, type StockPosition } from '../api';
 import { Empty, ErrorBox, Loading, PageHeader } from '../components/ui';
 import { useSession } from '../context';
@@ -6,6 +6,7 @@ import { Decimal, money, qty, todayIso, whatsappLink } from '../format';
 import { useLoad } from '../hooks';
 
 interface DashboardData {
+  cashBalance: string | null;
   items: Item[];
   parties: Party[];
   positions: StockPosition[];
@@ -16,20 +17,21 @@ interface DashboardData {
 export default function Dashboard() {
   const session = useSession();
   const { state, reload } = useLoad<DashboardData>(async () => {
-    const [items, parties, positions, aging, shortages] = await Promise.all([
+    const [cash, items, parties, positions, aging, shortages] = await Promise.all([
+      get<{ balance: string }>('/cash-balance').catch(() => null),
       get<Item[]>('/items'),
       get<Party[]>('/parties'),
       get<StockPosition[]>(`/stock/positions?warehouse_id=${session.warehouseId}`),
       get<Aging>(`/aging?as_of=${todayIso()}`),
       get<Shortage[]>(`/stock/shortages?warehouse_id=${session.warehouseId}`),
     ]);
-    return { items, parties, positions, aging, shortages };
+    return { cashBalance: cash?.balance ?? null, items, parties, positions, aging, shortages };
   }, [session.warehouseId]);
 
   if (state.status === 'loading') return <Loading />;
   if (state.status === 'error') return <ErrorBox message={state.message} onRetry={reload} />;
 
-  const { items, parties, positions, aging, shortages } = state.data;
+  const { cashBalance, items, parties, positions, aging, shortages } = state.data;
   const inventoryValue = positions.reduce(
     (sum, p) => sum.plus(new Decimal(p.quantity).times(p.average_cost)),
     new Decimal(0),
@@ -38,6 +40,17 @@ export default function Dashboard() {
   const suppliers = parties.filter((p) => p.kind === 'supplier').length;
 
   const cards = [
+    ...(cashBalance !== null
+      ? [
+          {
+            label: 'اللي في الدرج دلوقتي',
+            value: money(cashBalance),
+            hint: 'بيع نقدي وسندات قبض، ناقص مصروفات وسحوبات متسجلة',
+            icon: Wallet,
+            accent: 'bg-amber-50 text-amber2',
+          },
+        ]
+      : []),
     {
       label: 'قيمة المخزون',
       value: money(inventoryValue),
@@ -90,7 +103,7 @@ export default function Dashboard() {
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         {cards.map((card) => (
           <div key={card.label} className="card p-5">
             <div className="flex items-start justify-between">
