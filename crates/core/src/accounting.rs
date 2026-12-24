@@ -31,6 +31,9 @@ pub enum Account {
     NotesPayable,
     TableTaxPayable,
     RoundingDifference,
+    /// Equity contra-account for opening balances migrated from a
+    /// previous system (opening stock, customer/supplier balances).
+    OpeningBalanceEquity,
 }
 
 impl Account {
@@ -52,6 +55,7 @@ impl Account {
             Account::NotesPayable => "203",
             Account::TableTaxPayable => "204",
             Account::RoundingDifference => "502",
+            Account::OpeningBalanceEquity => "301",
         }
     }
 
@@ -73,6 +77,7 @@ impl Account {
             Account::NotesPayable => "أوراق دفع",
             Account::TableTaxPayable => "ضريبة جدول مستحقة",
             Account::RoundingDifference => "فروق تقريب",
+            Account::OpeningBalanceEquity => "أرصدة افتتاحية",
         }
     }
 }

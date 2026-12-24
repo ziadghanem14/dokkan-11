@@ -694,6 +694,154 @@ async fn lock_period(
     })))
 }
 
+#[derive(Deserialize)]
+struct PeriodQuery {
+    from: NaiveDate,
+    to: NaiveDate,
+}
+
+async fn profit_loss(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<PeriodQuery>,
+) -> ApiResult<dokkan_db::reports::ProfitLoss> {
+    Ok(Json(
+        state
+            .db
+            .profit_loss(user.company_id, query.from, query.to)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct AnalysisQuery {
+    #[serde(rename = "type")]
+    invoice_type: String,
+    group_by: String,
+    from: NaiveDate,
+    to: NaiveDate,
+}
+
+async fn invoice_analysis(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<AnalysisQuery>,
+) -> ApiResult<Vec<dokkan_db::reports::AnalysisRow>> {
+    Ok(Json(
+        state
+            .db
+            .invoice_analysis(
+                user.company_id,
+                &query.invoice_type,
+                &query.group_by,
+                query.from,
+                query.to,
+            )
+            .await?,
+    ))
+}
+
+async fn vat_report(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<PeriodQuery>,
+) -> ApiResult<dokkan_db::reports::VatReport> {
+    Ok(Json(
+        state
+            .db
+            .vat_report(user.company_id, query.from, query.to)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct ImportItems {
+    rows: Vec<dokkan_db::import::ImportItemRow>,
+}
+
+async fn import_items(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<ImportItems>,
+) -> ApiResult<dokkan_db::import::ImportResult> {
+    user.require_master_data()?;
+    Ok(Json(
+        state.db.import_items(user.company_id, body.rows).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct ImportParties {
+    rows: Vec<dokkan_db::import::ImportPartyRow>,
+}
+
+async fn import_parties(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<ImportParties>,
+) -> ApiResult<dokkan_db::import::ImportResult> {
+    user.require_master_data()?;
+    Ok(Json(
+        state.db.import_parties(user.company_id, body.rows).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct ImportOpeningStock {
+    warehouse_id: Uuid,
+    business_date: NaiveDate,
+    rows: Vec<dokkan_db::import::OpeningStockRow>,
+}
+
+async fn import_opening_stock(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<ImportOpeningStock>,
+) -> ApiResult<dokkan_db::import::ImportResult> {
+    user.require_master_data()?;
+    Ok(Json(
+        state
+            .db
+            .import_opening_stock(
+                user.company_id,
+                body.warehouse_id,
+                body.business_date,
+                Some(user.user_id),
+                body.rows,
+            )
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct ImportOpeningBalances {
+    branch_id: Uuid,
+    warehouse_id: Uuid,
+    business_date: NaiveDate,
+    rows: Vec<dokkan_db::import::OpeningBalanceRow>,
+}
+
+async fn import_opening_balances(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<ImportOpeningBalances>,
+) -> ApiResult<dokkan_db::import::ImportResult> {
+    user.require_master_data()?;
+    Ok(Json(
+        state
+            .db
+            .import_opening_balances(
+                user.company_id,
+                body.branch_id,
+                body.warehouse_id,
+                body.business_date,
+                Some(user.user_id),
+                body.rows,
+            )
+            .await?,
+    ))
+}
+
 async fn health() -> ApiResult<serde_json::Value> {
     Ok(Json(
         serde_json::json!({ "status": "ok", "service": "dokkan" }),
@@ -734,6 +882,13 @@ pub fn router(state: AppState) -> Router {
         .route("/aging", get(aging))
         .route("/trial-balance", get(trial_balance))
         .route("/period-lock", post(lock_period))
+        .route("/reports/profit-loss", get(profit_loss))
+        .route("/reports/analysis", get(invoice_analysis))
+        .route("/reports/vat", get(vat_report))
+        .route("/import/items", post(import_items))
+        .route("/import/parties", post(import_parties))
+        .route("/import/opening-stock", post(import_opening_stock))
+        .route("/import/opening-balances", post(import_opening_balances))
         // Permissive CORS is for local development; tighten to the real
         // frontend origin before any public deployment.
         .layer(CorsLayer::permissive())

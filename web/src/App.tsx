@@ -6,6 +6,7 @@ import {
   LogOut,
   Package,
   ReceiptText,
+  Upload,
   Settings as SettingsIcon,
   ShoppingCart,
   Store,
@@ -32,6 +33,7 @@ import InvoiceBuilder from './pages/InvoiceBuilder';
 import Items from './pages/Items';
 import Parties from './pages/Parties';
 import Payments from './pages/Payments';
+import ImportPage from './pages/Import';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
 import Stock from './pages/Stock';
@@ -45,6 +47,7 @@ const NAV: Array<{ page: Page; label: string; icon: typeof LayoutDashboard }> = 
   { page: 'payments', label: 'سندات قبض وصرف', icon: Wallet },
   { page: 'stock', label: 'المخزون', icon: Boxes },
   { page: 'reports', label: 'التقارير', icon: BarChart3 },
+  { page: 'import', label: 'الاستيراد والترحيل', icon: Upload },
   { page: 'settings', label: 'الإعدادات', icon: SettingsIcon },
 ];
 
@@ -264,6 +267,7 @@ export default function App() {
             {page === 'payments' && <Payments />}
             {page === 'stock' && <Stock />}
             {page === 'reports' && <Reports />}
+            {page === 'import' && <ImportPage />}
             {page === 'settings' && <Settings />}
           </main>
         </div>

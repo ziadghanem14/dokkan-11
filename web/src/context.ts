@@ -10,6 +10,7 @@ export type Page =
   | 'payments'
   | 'stock'
   | 'reports'
+  | 'import'
   | 'settings';
 
 export interface Session {

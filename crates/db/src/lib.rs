@@ -2,6 +2,7 @@
 //! `dokkan-core`; this crate loads state, calls the core, and saves
 //! results inside PostgreSQL transactions.
 
+pub mod import;
 pub mod master;
 pub mod models;
 pub mod payments;

@@ -37,6 +37,47 @@ pub struct AgingReport {
     pub overdue: Decimal,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ProfitLoss {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub sales_revenue: Decimal,
+    pub sales_returns: Decimal,
+    pub other_income: Decimal,
+    pub cogs: Decimal,
+    pub gross_profit: Decimal,
+    pub operating_expenses: Decimal,
+    pub inventory_adjustment: Decimal,
+    pub rounding: Decimal,
+    pub net_profit: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AnalysisRow {
+    pub label: String,
+    pub invoices: i64,
+    pub quantity: Decimal,
+    pub net: Decimal,
+    pub tax: Decimal,
+    pub total: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VatReport {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub sales_net: Decimal,
+    pub output_tax: Decimal,
+    pub sales_invoices: i64,
+    pub purchases_net: Decimal,
+    pub input_tax: Decimal,
+    pub purchase_invoices: i64,
+    pub table_tax: Decimal,
+    /// Positive: payable to the tax authority. Negative: carried forward.
+    pub net_payable: Decimal,
+    pub returns_included: bool,
+}
+
 impl From<AgingBuckets> for AgingReport {
     fn from(b: AgingBuckets) -> Self {
         Self {
@@ -177,10 +218,13 @@ impl Db {
                JOIN parties p ON p.company_id = i.company_id AND p.id = i.party_id
               WHERE i.company_id = $1 AND i.remaining_amount > 0 AND i.status = 'posted'
                 AND i.party_id IS NOT NULL
-                AND (($2::uuid IS NULL AND p.kind = 'customer' AND i.invoice_type = 'sale')
+                AND (($2::uuid IS NULL AND p.kind = 'customer'
+                      AND i.invoice_type IN ('sale', 'opening_balance'))
                      OR (i.party_id = $2
-                         AND ((p.kind = 'customer' AND i.invoice_type = 'sale')
-                              OR (p.kind = 'supplier' AND i.invoice_type = 'purchase'))))",
+                         AND ((p.kind = 'customer'
+                               AND i.invoice_type IN ('sale', 'opening_balance'))
+                              OR (p.kind = 'supplier'
+                                  AND i.invoice_type IN ('purchase', 'opening_balance')))))",
         )
         .bind(company_id)
         .bind(party_id)
@@ -200,6 +244,175 @@ impl Db {
             day_number(as_of),
         );
         Ok(buckets.into())
+    }
+
+    /// Profit & loss for a period, straight from journal lines.
+    /// Revenue accounts are credit-normal, expense accounts debit-normal;
+    /// returns and adjustments keep their natural sign in the result.
+    pub async fn profit_loss(
+        &self,
+        company_id: Uuid,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> DbResult<ProfitLoss> {
+        let rows: Vec<(String, Decimal, Decimal)> = sqlx::query_as(
+            "SELECT l.account_code, COALESCE(SUM(l.debit),0), COALESCE(SUM(l.credit),0)
+               FROM journal_lines l
+               JOIN journal_entries e ON e.company_id = l.company_id AND e.id = l.entry_id
+              WHERE l.company_id = $1 AND e.business_date BETWEEN $2 AND $3
+              GROUP BY l.account_code",
+        )
+        .bind(company_id)
+        .bind(from)
+        .bind(to)
+        .fetch_all(&self.pool)
+        .await?;
+        let balance = |code: &str| -> (Decimal, Decimal) {
+            rows.iter()
+                .find(|(c, _, _)| c == code)
+                .map(|(_, d, cr)| (*d, *cr))
+                .unwrap_or((Decimal::ZERO, Decimal::ZERO))
+        };
+        let credit_normal = |code: &str| {
+            let (d, cr) = balance(code);
+            cr - d
+        };
+        let debit_normal = |code: &str| {
+            let (d, cr) = balance(code);
+            d - cr
+        };
+        let sales_revenue = credit_normal("401");
+        let sales_returns = debit_normal("402");
+        let other_income = credit_normal("403");
+        let cogs = debit_normal("501");
+        let operating_expenses = debit_normal("503");
+        let inventory_adjustment = debit_normal("504");
+        let rounding = debit_normal("502");
+        let gross_profit = sales_revenue - sales_returns + other_income - cogs;
+        let net_profit = gross_profit - operating_expenses - inventory_adjustment - rounding;
+        Ok(ProfitLoss {
+            from,
+            to,
+            sales_revenue,
+            sales_returns,
+            other_income,
+            cogs,
+            gross_profit,
+            operating_expenses,
+            inventory_adjustment,
+            rounding,
+            net_profit,
+        })
+    }
+
+    /// Sales or purchases analysis grouped by day, item, or party.
+    /// Amounts come from invoice lines; opening-balance documents and
+    /// returns are not sales/purchases and stay out.
+    pub async fn invoice_analysis(
+        &self,
+        company_id: Uuid,
+        invoice_type: &str,
+        group_by: &str,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> DbResult<Vec<AnalysisRow>> {
+        if !matches!(invoice_type, "sale" | "purchase") {
+            return Err(DbError::Validation(
+                "invoice_type must be sale or purchase".into(),
+            ));
+        }
+        let group_expr = match group_by {
+            "day" => "i.business_date::text",
+            "item" => "COALESCE(it.name, l.description)",
+            "party" => "COALESCE(p.name, 'نقدي بدون طرف')",
+            _ => {
+                return Err(DbError::Validation(
+                    "group_by must be day, item, or party".into(),
+                ))
+            }
+        };
+        let sql = format!(
+            "SELECT {group_expr} AS label,
+                    COUNT(DISTINCT i.id) AS invoices,
+                    COALESCE(SUM(l.quantity_base),0) AS quantity,
+                    COALESCE(SUM(l.net),0) AS net,
+                    COALESCE(SUM(l.tax),0) AS tax,
+                    COALESCE(SUM(l.total),0) AS total
+               FROM invoices i
+               JOIN invoice_lines l ON l.company_id = i.company_id AND l.invoice_id = i.id
+               LEFT JOIN items it ON it.company_id = l.company_id AND it.id = l.item_id
+               LEFT JOIN parties p ON p.company_id = i.company_id AND p.id = i.party_id
+              WHERE i.company_id = $1 AND i.invoice_type = $2 AND i.status = 'posted'
+                AND i.business_date BETWEEN $3 AND $4
+              GROUP BY label
+              ORDER BY total DESC"
+        );
+        let rows: Vec<(String, i64, Decimal, Decimal, Decimal, Decimal)> = sqlx::query_as(&sql)
+            .bind(company_id)
+            .bind(invoice_type)
+            .bind(from)
+            .bind(to)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(label, invoices, quantity, net, tax, total)| AnalysisRow {
+                label,
+                invoices,
+                quantity,
+                net,
+                tax,
+                total,
+            })
+            .collect())
+    }
+
+    /// VAT position for a period from posted sale/purchase invoices.
+    /// Returns are not postable via the API yet, so they are excluded
+    /// and the report says so instead of silently understating.
+    pub async fn vat_report(
+        &self,
+        company_id: Uuid,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> DbResult<VatReport> {
+        let rows: Vec<(String, Decimal, Decimal, Decimal, i64)> = sqlx::query_as(
+            "SELECT invoice_type,
+                    COALESCE(SUM(net),0), COALESCE(SUM(tax),0),
+                    COALESCE(SUM(table_tax),0), COUNT(*)
+               FROM invoices
+              WHERE company_id = $1 AND status = 'posted'
+                AND invoice_type IN ('sale', 'purchase')
+                AND business_date BETWEEN $2 AND $3
+              GROUP BY invoice_type",
+        )
+        .bind(company_id)
+        .bind(from)
+        .bind(to)
+        .fetch_all(&self.pool)
+        .await?;
+        let pick = |kind: &str| {
+            rows.iter()
+                .find(|(t, _, _, _, _)| t == kind)
+                .map(|(_, net, tax, table, count)| (*net, *tax, *table, *count))
+                .unwrap_or((Decimal::ZERO, Decimal::ZERO, Decimal::ZERO, 0))
+        };
+        let (sales_net, output_tax, sales_table_tax, sales_count) = pick("sale");
+        let (purchases_net, input_tax, purchases_table_tax, purchases_count) = pick("purchase");
+        let table_tax = sales_table_tax + purchases_table_tax;
+        Ok(VatReport {
+            from,
+            to,
+            sales_net,
+            output_tax,
+            sales_invoices: sales_count,
+            purchases_net,
+            input_tax,
+            purchase_invoices: purchases_count,
+            table_tax,
+            net_payable: output_tax - input_tax + table_tax,
+            returns_included: false,
+        })
     }
 
     pub async fn trial_balance(

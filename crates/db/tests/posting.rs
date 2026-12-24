@@ -552,3 +552,289 @@ async fn database_refuses_unbalanced_journal() {
 
     test.cleanup().await;
 }
+
+#[tokio::test]
+async fn reports_profit_loss_vat_and_analysis() {
+    let Some(test) = setup().await else {
+        eprintln!("TEST_DATABASE_URL not set, skipping");
+        return;
+    };
+    let db = &test.db;
+    let fx = fixture(db).await;
+    db.post_invoice(&invoice(
+        &fx,
+        InvoiceKind::Purchase,
+        Some(fx.supplier_id),
+        "credit",
+        "كرتونة",
+        "2",
+        "2400",
+    ))
+    .await
+    .unwrap();
+    db.post_invoice(&invoice(
+        &fx,
+        InvoiceKind::Sale,
+        Some(fx.customer_id),
+        "credit",
+        "قطعة",
+        "5",
+        "300",
+    ))
+    .await
+    .unwrap();
+
+    // Revenue 1500, COGS 5*200=1000, gross = net = 500.
+    let pl = db
+        .profit_loss(fx.company_id, date("2026-12-01"), date("2026-12-31"))
+        .await
+        .unwrap();
+    assert_eq!(pl.sales_revenue, d("1500.00"));
+    assert_eq!(pl.cogs, d("1000.00"));
+    assert_eq!(pl.gross_profit, d("500.00"));
+    assert_eq!(pl.net_profit, d("500.00"));
+
+    // Output VAT 210, input VAT 672, net carried forward -462.
+    let vat = db
+        .vat_report(fx.company_id, date("2026-12-01"), date("2026-12-31"))
+        .await
+        .unwrap();
+    assert_eq!(vat.output_tax, d("210.00"));
+    assert_eq!(vat.input_tax, d("672.00"));
+    assert_eq!(vat.net_payable, d("-462.00"));
+    assert!(!vat.returns_included);
+
+    let by_item = db
+        .invoice_analysis(
+            fx.company_id,
+            "sale",
+            "item",
+            date("2026-12-01"),
+            date("2026-12-31"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(by_item.len(), 1);
+    assert_eq!(by_item[0].label, "صنف اختبار");
+    assert_eq!(by_item[0].quantity, d("5"));
+    assert_eq!(by_item[0].net, d("1500.00"));
+
+    let purchases_by_party = db
+        .invoice_analysis(
+            fx.company_id,
+            "purchase",
+            "party",
+            date("2026-12-01"),
+            date("2026-12-31"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(purchases_by_party[0].label, "مورد");
+    assert_eq!(purchases_by_party[0].net, d("4800.00"));
+
+    test.cleanup().await;
+}
+
+#[tokio::test]
+async fn import_and_opening_balances_migrate_cleanly() {
+    use dokkan_db::import::{ImportItemRow, ImportPartyRow, OpeningBalanceRow, OpeningStockRow};
+    let Some(test) = setup().await else {
+        eprintln!("TEST_DATABASE_URL not set, skipping");
+        return;
+    };
+    let db = &test.db;
+    let fx = fixture(db).await;
+
+    let item_row = |sku: &str, name: &str| ImportItemRow {
+        sku: sku.into(),
+        name: name.into(),
+        base_unit: "قطعة".into(),
+        selling_price: Some(d("80")),
+        barcode: None,
+        tax_rate_percent: Some(d("14")),
+        price_includes_tax: Some(false),
+        big_unit: Some("كرتونة".into()),
+        big_factor: Some(d("12")),
+        big_price: Some(d("900")),
+        big_barcode: None,
+    };
+    let items = db
+        .import_items(
+            fx.company_id,
+            vec![
+                item_row("ITEM-2", "صنف مستورد"),
+                item_row("ITEM-1", "مكرر"),
+                item_row("ITEM-3", ""),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(items.created, 1);
+    assert_eq!(items.skipped, 1);
+    assert_eq!(items.errors.len(), 1);
+    assert_eq!(items.errors[0].row, 3);
+
+    let parties = db
+        .import_parties(
+            fx.company_id,
+            vec![
+                ImportPartyRow {
+                    kind: "customer".into(),
+                    name: "أحمد محمود".into(),
+                    phone: Some("0100".into()),
+                    tax_id: None,
+                    credit_limit: None,
+                },
+                ImportPartyRow {
+                    kind: "customer".into(),
+                    name: "عميل آجل".into(),
+                    phone: None,
+                    tax_id: None,
+                    credit_limit: None,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(parties.created, 1);
+    assert_eq!(parties.skipped, 1);
+
+    // Opening stock merges into the position and posts a balanced entry.
+    let stock = db
+        .import_opening_stock(
+            fx.company_id,
+            fx.warehouse_id,
+            date("2026-12-24"),
+            None,
+            vec![
+                OpeningStockRow {
+                    sku: "ITEM-2".into(),
+                    quantity: d("10"),
+                    unit_cost: d("50"),
+                },
+                OpeningStockRow {
+                    sku: "NOPE".into(),
+                    quantity: d("1"),
+                    unit_cost: d("1"),
+                },
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(stock.created, 1);
+    assert_eq!(stock.errors.len(), 1);
+    let positions = db
+        .stock_positions(fx.company_id, Some(fx.warehouse_id))
+        .await
+        .unwrap();
+    let imported = positions
+        .iter()
+        .find(|p| p.quantity == d("10"))
+        .expect("opening position");
+    assert_eq!(imported.average_cost, d("50"));
+
+    // Opening balances: customer owes 700, we owe supplier 900.
+    let balances = db
+        .import_opening_balances(
+            fx.company_id,
+            fx.branch_id,
+            fx.warehouse_id,
+            date("2026-12-24"),
+            None,
+            vec![
+                OpeningBalanceRow {
+                    party_name: "أحمد محمود".into(),
+                    kind: "customer".into(),
+                    amount: d("700"),
+                    due_date: Some(date("2026-12-01")),
+                },
+                OpeningBalanceRow {
+                    party_name: "مورد".into(),
+                    kind: "supplier".into(),
+                    amount: d("900"),
+                    due_date: Some(date("2027-01-15")),
+                },
+                OpeningBalanceRow {
+                    party_name: "مش موجود".into(),
+                    kind: "customer".into(),
+                    amount: d("5"),
+                    due_date: None,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(balances.created, 2);
+    assert_eq!(balances.errors.len(), 1);
+
+    // Aged and in balance, but not sales and not VAT.
+    let aging = db
+        .aging(fx.company_id, None, date("2026-12-24"))
+        .await
+        .unwrap();
+    assert_eq!(aging.total, d("700.00"));
+    assert_eq!(aging.days_1_30, d("700.00"));
+    let sales = db
+        .invoice_analysis(
+            fx.company_id,
+            "sale",
+            "day",
+            date("2026-12-01"),
+            date("2026-12-31"),
+        )
+        .await
+        .unwrap();
+    assert!(sales.is_empty());
+    let vat = db
+        .vat_report(fx.company_id, date("2026-12-01"), date("2026-12-31"))
+        .await
+        .unwrap();
+    assert_eq!(vat.net_payable, Decimal::ZERO);
+
+    // The opening document is allocatable in a receipt voucher.
+    let customers = db
+        .list_parties(fx.company_id, Some("customer"))
+        .await
+        .unwrap();
+    let ahmed = customers.iter().find(|p| p.name == "أحمد محمود").unwrap();
+    assert_eq!(
+        db.party_balance(fx.company_id, ahmed.id).await.unwrap(),
+        d("700.00")
+    );
+    let open = db
+        .list_invoices(fx.company_id, Some(ahmed.id), true)
+        .await
+        .unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].invoice_type, "opening_balance");
+    db.post_payment(&PostPayment {
+        company_id: fx.company_id,
+        branch_id: fx.branch_id,
+        party_id: ahmed.id,
+        kind: "receipt".into(),
+        amount: d("700"),
+        business_date: date("2026-12-26"),
+        method: "cash".into(),
+        device_id: "dev1".into(),
+        allocations: vec![AllocationInput {
+            invoice_id: open[0].id,
+            amount: d("700"),
+        }],
+        created_by: None,
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        db.party_balance(fx.company_id, ahmed.id).await.unwrap(),
+        Decimal::ZERO
+    );
+
+    // Trial balance still closes, including the 301 equity account.
+    let trial = db.trial_balance(fx.company_id).await.unwrap();
+    let debits: Decimal = trial.iter().map(|(_, debit, _)| *debit).sum();
+    let credits: Decimal = trial.iter().map(|(_, _, credit)| *credit).sum();
+    assert_eq!(debits, credits);
+    assert!(trial.iter().any(|(code, _, _)| code == "301"));
+
+    test.cleanup().await;
+}
