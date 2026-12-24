@@ -269,6 +269,14 @@ async fn register_company(
     State(state): State<AppState>,
     Json(body): Json<RegisterCompany>,
 ) -> ApiResult<serde_json::Value> {
+    // On a public cloud server, anyone could otherwise create their own
+    // company. The owner registers once, then sets
+    // DOKKAN_DISABLE_REGISTRATION=1 and restarts.
+    if std::env::var("DOKKAN_DISABLE_REGISTRATION").is_ok_and(|v| v == "1") {
+        return Err(ApiError::forbidden(
+            "إنشاء حسابات جديدة مقفول على السيرفر ده، سجل دخول بحسابك",
+        ));
+    }
     let password_hash = hash_password(&body.password)?;
     let bootstrap = state
         .db

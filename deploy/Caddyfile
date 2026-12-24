@@ -1,0 +1,6 @@
+# Automatic HTTPS via Let's Encrypt for the domain in .env.
+# Point the domain's DNS A record at the server IP before starting.
+{$DOMAIN} {
+	reverse_proxy app:8080
+	encode gzip
+}
