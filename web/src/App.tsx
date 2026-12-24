@@ -17,6 +17,9 @@ import {
   Redo2,
   Users,
   Wallet,
+  Landmark,
+  Clock3,
+  Receipt,
   XCircle,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -38,6 +41,9 @@ import InvoiceBuilder from './pages/InvoiceBuilder';
 import Items from './pages/Items';
 import Parties from './pages/Parties';
 import Payments from './pages/Payments';
+import Expenses from './pages/Expenses';
+import Cheques from './pages/Cheques';
+import Shift from './pages/Shift';
 import ImportPage from './pages/Import';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
@@ -53,6 +59,9 @@ const NAV: Array<{ page: Page; label: string; icon: typeof LayoutDashboard }> = 
   { page: 'items', label: 'الأصناف', icon: Package },
   { page: 'parties', label: 'العملاء والموردين', icon: Users },
   { page: 'payments', label: 'سندات قبض وصرف', icon: Wallet },
+  { page: 'expenses', label: 'المصروفات', icon: Receipt },
+  { page: 'cheques', label: 'الشيكات', icon: Landmark },
+  { page: 'shift', label: 'الوردية وإقفال الدرج', icon: Clock3 },
   { page: 'stock', label: 'المخزون', icon: Boxes },
   { page: 'reports', label: 'التقارير', icon: BarChart3 },
   { page: 'import', label: 'الاستيراد والترحيل', icon: Upload },
@@ -358,6 +367,9 @@ export default function App() {
             {page === 'items' && <Items />}
             {page === 'parties' && <Parties />}
             {page === 'payments' && <Payments />}
+            {page === 'expenses' && <Expenses />}
+            {page === 'cheques' && <Cheques />}
+            {page === 'shift' && <Shift />}
             {page === 'stock' && <Stock />}
             {page === 'reports' && <Reports />}
             {page === 'import' && <ImportPage />}

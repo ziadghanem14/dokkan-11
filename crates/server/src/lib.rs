@@ -18,6 +18,7 @@ use axum::{Json, Router};
 use chrono::{NaiveDate, Utc};
 use dokkan_db::models::{NewItem, NewParty, UpdateItem, UpdateParty};
 use dokkan_db::payments::PostPayment;
+use dokkan_db::phase7::{ChequeTransition, CloseShift, NewCheque, NewExpense, OpenShift};
 use dokkan_db::posting::PostInvoice;
 use dokkan_db::{Db, DbError};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
@@ -1078,6 +1079,150 @@ async fn openapi() -> impl IntoResponse {
     )
 }
 
+// ---------------------------------------------------------------------------
+// Phase 7: expenses, cheques, shifts
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct ExpensesQuery {
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+}
+
+async fn list_expenses(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<ExpensesQuery>,
+) -> ApiResult<Vec<dokkan_db::phase7::Expense>> {
+    Ok(Json(
+        state
+            .db
+            .list_expenses(user.company_id, query.from, query.to)
+            .await?,
+    ))
+}
+
+async fn create_expense(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<NewExpense>,
+) -> ApiResult<dokkan_db::phase7::Expense> {
+    user.require_posting()?;
+    Ok(Json(
+        state
+            .db
+            .create_expense(user.company_id, Some(user.user_id), &body)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct ChequesQuery {
+    direction: Option<String>,
+}
+
+async fn list_cheques(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<ChequesQuery>,
+) -> ApiResult<Vec<dokkan_db::phase7::Cheque>> {
+    Ok(Json(
+        state
+            .db
+            .list_cheques(user.company_id, query.direction.as_deref())
+            .await?,
+    ))
+}
+
+async fn create_cheque(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<NewCheque>,
+) -> ApiResult<dokkan_db::phase7::Cheque> {
+    user.require_posting()?;
+    Ok(Json(
+        state
+            .db
+            .create_cheque(user.company_id, Some(user.user_id), &body)
+            .await?,
+    ))
+}
+
+async fn transition_cheque(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(cheque_id): Path<Uuid>,
+    Json(body): Json<ChequeTransition>,
+) -> ApiResult<dokkan_db::phase7::Cheque> {
+    user.require_posting()?;
+    Ok(Json(
+        state
+            .db
+            .transition_cheque(user.company_id, cheque_id, Some(user.user_id), &body)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct BranchQuery {
+    branch_id: Uuid,
+}
+
+async fn current_shift(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<BranchQuery>,
+) -> ApiResult<Option<dokkan_db::phase7::CurrentShift>> {
+    Ok(Json(
+        state
+            .db
+            .current_shift(user.company_id, query.branch_id)
+            .await?,
+    ))
+}
+
+async fn open_shift(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<OpenShift>,
+) -> ApiResult<dokkan_db::phase7::Shift> {
+    user.require_posting()?;
+    Ok(Json(
+        state
+            .db
+            .open_shift(user.company_id, Some(user.user_id), &body)
+            .await?,
+    ))
+}
+
+async fn close_shift(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(shift_id): Path<Uuid>,
+    Json(body): Json<CloseShift>,
+) -> ApiResult<dokkan_db::phase7::Shift> {
+    user.require_posting()?;
+    Ok(Json(
+        state
+            .db
+            .close_shift(user.company_id, shift_id, Some(user.user_id), &body)
+            .await?,
+    ))
+}
+
+async fn list_shifts(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<BranchQuery>,
+) -> ApiResult<Vec<dokkan_db::phase7::Shift>> {
+    Ok(Json(
+        state
+            .db
+            .list_shifts(user.company_id, query.branch_id)
+            .await?,
+    ))
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -1115,6 +1260,13 @@ pub fn router(state: AppState) -> Router {
         .route("/import/parties", post(import_parties))
         .route("/import/opening-stock", post(import_opening_stock))
         .route("/import/opening-balances", post(import_opening_balances))
+        .route("/expenses", get(list_expenses).post(create_expense))
+        .route("/cheques", get(list_cheques).post(create_cheque))
+        .route("/cheques/{cheque_id}/transition", post(transition_cheque))
+        .route("/shifts", get(list_shifts))
+        .route("/shifts/current", get(current_shift))
+        .route("/shifts/open", post(open_shift))
+        .route("/shifts/{shift_id}/close", post(close_shift))
         .route("/sync/push", post(sync_push))
         .route("/sync/snapshot", get(sync_snapshot))
         // Permissive CORS is for local development; tighten to the real

@@ -1482,6 +1482,92 @@
           }
         }
       }
+    },
+    "/expenses": {
+      "get": {
+        "summary": "List/create expenses (cash or credit to supplier, journal Dr503)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create expense",
+        "responses": {
+          "200": {
+            "description": "Created expense"
+          }
+        }
+      }
+    },
+    "/cheques": {
+      "get": {
+        "summary": "List/create cheques (in from customer, out to supplier)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create cheque",
+        "responses": {
+          "200": {
+            "description": "Created cheque"
+          }
+        }
+      }
+    },
+    "/cheques/{cheque_id}/transition": {
+      "post": {
+        "summary": "Cheque transition: deposit/postpone/clear/bounce/pay via core state machine",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/shifts": {
+      "get": {
+        "summary": "List shifts for a branch",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/shifts/current": {
+      "get": {
+        "summary": "Open shift with expected drawer cash + movement breakdown",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/shifts/open": {
+      "post": {
+        "summary": "Open a shift with opening cash (one open per branch)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/shifts/{shift_id}/close": {
+      "post": {
+        "summary": "Close shift with counted cash; stores expected + difference",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
     }
   },
   "components": {

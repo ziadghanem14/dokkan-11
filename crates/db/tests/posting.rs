@@ -1224,3 +1224,152 @@ async fn zero_price_invoice_is_validation_not_server_error() {
     assert!(matches!(err, DbError::Validation(_)), "{err:?}");
     test.cleanup().await;
 }
+
+#[tokio::test]
+async fn phase7_expenses_cheques_and_shift_close() {
+    use dokkan_db::phase7::{ChequeTransition, CloseShift, NewCheque, NewExpense, OpenShift};
+    let Some(test) = setup().await else { return };
+    let f = fixture(&test.db).await;
+
+    // Stock in on credit before the shift: must not count as shift cash.
+    test.db
+        .post_invoice(&invoice(&f, InvoiceKind::Purchase, Some(f.supplier_id), "credit", "قطعة", "10", "200"))
+        .await
+        .unwrap();
+
+    let shift = test
+        .db
+        .open_shift(f.company_id, None, &OpenShift { branch_id: f.branch_id, opening_cash: d("100") })
+        .await
+        .unwrap();
+    // Second open shift on same branch is rejected.
+    assert!(test
+        .db
+        .open_shift(f.company_id, None, &OpenShift { branch_id: f.branch_id, opening_cash: d("0") })
+        .await
+        .is_err());
+
+    // Cash sale 2 @ 300 + 14% tax = 684 into the drawer.
+    test.db
+        .post_invoice(&invoice(&f, InvoiceKind::Sale, None, "cash", "قطعة", "2", "300"))
+        .await
+        .unwrap();
+
+    // Cash expense 50, credit expense 300 to supplier.
+    test.db
+        .create_expense(f.company_id, None, &NewExpense {
+            branch_id: f.branch_id,
+            category: "كهرباء".into(),
+            amount: d("50"),
+            settlement: "cash".into(),
+            party_id: None,
+            business_date: date("2026-12-24"),
+            note: String::new(),
+        })
+        .await
+        .unwrap();
+    test.db
+        .create_expense(f.company_id, None, &NewExpense {
+            branch_id: f.branch_id,
+            category: "إيجار".into(),
+            amount: d("300"),
+            settlement: "credit".into(),
+            party_id: Some(f.supplier_id),
+            business_date: date("2026-12-24"),
+            note: String::new(),
+        })
+        .await
+        .unwrap();
+
+    // Incoming cheque 200: receive -> deposit -> clear (+200 cash).
+    let cheque_in = test
+        .db
+        .create_cheque(f.company_id, None, &NewCheque {
+            direction: "in".into(),
+            party_id: f.customer_id,
+            cheque_number: "1001".into(),
+            bank: "الأهلي".into(),
+            amount: d("200"),
+            due_date: date("2027-01-15"),
+            business_date: date("2026-12-24"),
+            note: String::new(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(cheque_in.state, "received");
+    // Clearing before deposit is an invalid transition.
+    assert!(test
+        .db
+        .transition_cheque(f.company_id, cheque_in.id, None, &ChequeTransition {
+            action: "clear".into(),
+            due_date: None,
+            business_date: date("2026-12-24"),
+        })
+        .await
+        .is_err());
+    for action in ["deposit", "clear"] {
+        test.db
+            .transition_cheque(f.company_id, cheque_in.id, None, &ChequeTransition {
+                action: action.into(),
+                due_date: None,
+                business_date: date("2026-12-24"),
+            })
+            .await
+            .unwrap();
+    }
+
+    // Outgoing cheque 150 to supplier: issue -> pay (-150 cash).
+    let cheque_out = test
+        .db
+        .create_cheque(f.company_id, None, &NewCheque {
+            direction: "out".into(),
+            party_id: f.supplier_id,
+            cheque_number: "55".into(),
+            bank: "مصر".into(),
+            amount: d("150"),
+            due_date: date("2027-01-20"),
+            business_date: date("2026-12-24"),
+            note: String::new(),
+        })
+        .await
+        .unwrap();
+    test.db
+        .transition_cheque(f.company_id, cheque_out.id, None, &ChequeTransition {
+            action: "pay".into(),
+            due_date: None,
+            business_date: date("2026-12-24"),
+        })
+        .await
+        .unwrap();
+
+    // Supplier owed: purchase 2280 + rent 300 - cheque issued 150 = 2430.
+    assert_eq!(
+        test.db.party_balance(f.company_id, f.supplier_id).await.unwrap(),
+        d("2430.00")
+    );
+    // P&L carries both expenses.
+    let pl = test
+        .db
+        .profit_loss(f.company_id, date("2026-12-01"), date("2026-12-31"))
+        .await
+        .unwrap();
+    assert_eq!(pl.operating_expenses, d("350.00"));
+
+    // Expected drawer: 100 opening + 684 sale - 50 expense + 200 cheque
+    // cleared - 150 cheque paid = 784. Counted 780 -> shortage 4.
+    let current = test.db.current_shift(f.company_id, f.branch_id).await.unwrap().unwrap();
+    assert_eq!(current.expected_cash, d("784.00"), "movements: {:?}", current.movements);
+    let closed = test
+        .db
+        .close_shift(f.company_id, shift.id, None, &CloseShift {
+            counted_cash: d("780"),
+            note: String::new(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(closed.expected_cash, Some(d("784.00")));
+    assert_eq!(closed.difference, Some(d("-4.00")));
+    assert!(test.db.current_shift(f.company_id, f.branch_id).await.unwrap().is_none());
+
+    test.cleanup().await;
+}
