@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { get, patch, post, type Item, type ItemDetail, type StockPosition } from '../api';
 import { Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '../components/ui';
 import { useSession } from '../context';
-import { Decimal, money, qty } from '../format';
+import { Decimal, money, qty, todayIso } from '../format';
 import { useLoad } from '../hooks';
 
 interface UnitRow {
@@ -185,6 +185,13 @@ export default function Items() {
             <Pencil className="h-4 w-4" />
             تعديل الصنف
           </button>
+          <OpeningStockForm
+            detail={detail}
+            onDone={() => {
+              setDetail(null);
+              void reload();
+            }}
+          />
           <h3 className="mb-2 mt-5 font-bold">الوحدات</h3>
           <table className="w-full">
             <thead className="border-b border-stone-100">
@@ -402,5 +409,59 @@ function CreateItem({
         </div>
       </form>
     </Modal>
+  );
+}
+
+
+function OpeningStockForm({ detail, onDone }: { detail: ItemDetail; onDone: () => void }) {
+  const session = useSession();
+  const [quantity, setQuantity] = useState('');
+  const [unitCost, setUnitCost] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const result = await post<{ created: number; errors: Array<{ message: string }> }>(
+        '/import/opening-stock',
+        {
+          warehouse_id: session.warehouseId,
+          business_date: todayIso(),
+          rows: [{ sku: detail.item.sku, quantity, unit_cost: unitCost }],
+        },
+      );
+      if (result.created > 0) {
+        session.toast(`دخل رصيد ${quantity} ${detail.item.base_unit_name} من ${detail.item.name}`);
+        onDone();
+      } else {
+        session.toast(result.errors[0]?.message ?? 'مشكلة في إدخال الرصيد', 'error');
+      }
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'مشكلة في إدخال الرصيد', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="mt-5 rounded-2xl bg-paper p-4">
+      <h3 className="mb-1 font-bold">إدخال رصيد موجود فعلًا</h3>
+      <p className="mb-3 text-[13px] leading-relaxed text-stone-500">
+        لو البضاعة عندك في المحل أصلًا ومش هتعمل فاتورة شراء، دخل الكمية وتكلفة القطعة هنا
+        وهتتضاف للمخزون على طول.
+      </p>
+      <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+        <Field label={`الكمية (${detail.item.base_unit_name})`}>
+          <input className="input" type="number" min="0" step="any" required value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="0" />
+        </Field>
+        <Field label="تكلفة القطعة">
+          <input className="input" type="number" min="0" step="any" required value={unitCost} onChange={(e) => setUnitCost(e.target.value)} placeholder="0.00" />
+        </Field>
+        <button type="submit" className="btn-outline" disabled={busy}>
+          {busy ? 'جاري…' : 'إدخال الرصيد'}
+        </button>
+      </div>
+    </form>
   );
 }

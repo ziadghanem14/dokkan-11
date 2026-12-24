@@ -286,15 +286,17 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                 {filtered.map((detail) => {
                   const position = positionOf(detail.item.id);
                   const basePrice = defaultPrice(detail, detail.item.base_unit_name);
-                  const outOfStock =
-                    isSale &&
-                    detail.item.track_stock &&
-                    new Decimal(position?.quantity ?? '0').lte(0);
+                  const stockQty = new Decimal(position?.quantity ?? '0');
+                  const inCartQty = cart
+                    .filter((l) => l.detail.item.id === detail.item.id)
+                    .reduce((sum, l) => sum.plus(l.quantity || '0'), new Decimal(0));
                   return (
                     <button
                       key={detail.item.id}
                       onClick={() => addToCart(detail)}
-                      className="flex w-full items-center gap-3 bg-white px-3.5 py-3 text-start transition-colors hover:bg-brand-50/70 active:bg-brand-50"
+                      className={`flex w-full items-center gap-3 px-3.5 py-2.5 text-start transition-colors hover:bg-brand-50/70 active:bg-brand-50 ${
+                        inCartQty.gt(0) ? 'bg-brand-50' : 'bg-white'
+                      }`}
                     >
                       <span
                         className="w-14 shrink-0 rounded-lg bg-stone-100 py-1 text-center text-[15px] font-extrabold tabular-nums text-stone-700"
@@ -307,17 +309,31 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                         {!detail.item.is_active && (
                           <span className="ms-2 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطل</span>
                         )}
+                        {inCartQty.gt(0) && (
+                          <span className="ms-2 rounded-full bg-brand-700 px-2 py-0.5 text-xs font-bold text-white tabular-nums">
+                            في السلة {qty(inCartQty.toString())}
+                          </span>
+                        )}
                       </span>
-                      <span
-                        className={`w-24 shrink-0 text-center text-sm tabular-nums ${
-                          outOfStock ? 'font-bold text-brick' : 'text-stone-500'
-                        }`}
-                      >
-                        {detail.item.track_stock
-                          ? outOfStock
-                            ? 'خلص'
-                            : `${qty(position?.quantity ?? '0')} ${detail.item.base_unit_name}`
-                          : '—'}
+                      <span className="w-24 shrink-0 text-center text-sm tabular-nums">
+                        {detail.item.track_stock ? (
+                          <>
+                            <b
+                              className={
+                                stockQty.lt(0)
+                                  ? 'text-brick'
+                                  : stockQty.eq(0)
+                                    ? 'font-semibold text-stone-300'
+                                    : 'text-ink'
+                              }
+                            >
+                              {qty(stockQty.toString())}
+                            </b>{' '}
+                            <span className="text-stone-400">{detail.item.base_unit_name}</span>
+                          </>
+                        ) : (
+                          <span className="text-stone-300">—</span>
+                        )}
                       </span>
                       <span className="w-24 shrink-0 text-end text-[15px] font-extrabold tabular-nums text-brand-700">
                         {basePrice ? money(basePrice) : 'بدون سعر'}
