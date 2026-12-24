@@ -717,6 +717,29 @@ impl Db {
         })
     }
 
+    /// List invoices, optionally for one party and/or only open (remaining
+    /// amount > 0) ones — the payment allocation screen needs open items.
+    pub async fn list_invoices(
+        &self,
+        company_id: Uuid,
+        party_id: Option<Uuid>,
+        open_only: bool,
+    ) -> DbResult<Vec<Invoice>> {
+        Ok(sqlx::query_as::<_, Invoice>(
+            "SELECT * FROM invoices
+              WHERE company_id = $1
+                AND ($2::uuid IS NULL OR party_id = $2)
+                AND (NOT $3 OR remaining_amount > 0)
+              ORDER BY business_date DESC, created_at DESC
+              LIMIT 200",
+        )
+        .bind(company_id)
+        .bind(party_id)
+        .bind(open_only)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     pub async fn get_invoice(&self, company_id: Uuid, invoice_id: Uuid) -> DbResult<InvoiceDetail> {
         let invoice = sqlx::query_as::<_, Invoice>(
             "SELECT * FROM invoices WHERE company_id = $1 AND id = $2",

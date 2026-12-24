@@ -822,6 +822,22 @@
             }
           }
         }
+      },
+      "get": {
+        "summary": "List invoices, optional ?party_id=&open=true",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
       }
     },
     "/invoices/{invoice_id}": {

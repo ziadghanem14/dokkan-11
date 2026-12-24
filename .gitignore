@@ -1,3 +1,9 @@
 /target
 **/*.rs.bk
 .env
+web/node_modules
+web/dist
+src-tauri/target
+src-tauri/gen
+backups/
+web/*.tsbuildinfo

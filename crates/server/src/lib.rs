@@ -528,6 +528,25 @@ async fn post_invoice(
     Ok(Json(state.db.post_invoice(&body).await?))
 }
 
+#[derive(Deserialize)]
+struct InvoiceQuery {
+    party_id: Option<Uuid>,
+    open: Option<bool>,
+}
+
+async fn list_invoices(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<InvoiceQuery>,
+) -> ApiResult<Vec<dokkan_db::models::Invoice>> {
+    Ok(Json(
+        state
+            .db
+            .list_invoices(user.company_id, query.party_id, query.open.unwrap_or(false))
+            .await?,
+    ))
+}
+
 async fn get_invoice(
     State(state): State<AppState>,
     user: AuthUser,
@@ -708,7 +727,7 @@ pub fn router(state: AppState) -> Router {
         .route("/items/{item_id}", get(get_item))
         .route("/items/{item_id}/prices", post(set_item_price))
         .route("/items/{item_id}/customer-prices", post(set_customer_price))
-        .route("/invoices", post(post_invoice))
+        .route("/invoices", get(list_invoices).post(post_invoice))
         .route("/invoices/{invoice_id}", get(get_invoice))
         .route("/payments", get(list_payments).post(post_payment))
         .route("/stock/positions", get(stock_positions))

@@ -168,12 +168,19 @@ impl Db {
             // Surface a clean not-found instead of an empty report.
             self.get_party(company_id, party_id).await?;
         }
+        // Company-wide aging is customer receivables (sale invoices only);
+        // a supplier's aging is what we owe them (purchase invoices).
+        // Mixing both would report supplier payables as customer debt.
         let rows: Vec<(Uuid, NaiveDate, Decimal)> = sqlx::query_as(
-            "SELECT party_id, COALESCE(due_date, business_date), remaining_amount
-               FROM invoices
-              WHERE company_id = $1 AND remaining_amount > 0 AND status = 'posted'
-                AND party_id IS NOT NULL
-                AND ($2::uuid IS NULL OR party_id = $2)",
+            "SELECT i.party_id, COALESCE(i.due_date, i.business_date), i.remaining_amount
+               FROM invoices i
+               JOIN parties p ON p.company_id = i.company_id AND p.id = i.party_id
+              WHERE i.company_id = $1 AND i.remaining_amount > 0 AND i.status = 'posted'
+                AND i.party_id IS NOT NULL
+                AND (($2::uuid IS NULL AND p.kind = 'customer' AND i.invoice_type = 'sale')
+                     OR (i.party_id = $2
+                         AND ((p.kind = 'customer' AND i.invoice_type = 'sale')
+                              OR (p.kind = 'supplier' AND i.invoice_type = 'purchase'))))",
         )
         .bind(company_id)
         .bind(party_id)

@@ -1,0 +1,289 @@
+import {
+  BarChart3,
+  Boxes,
+  CheckCircle2,
+  LayoutDashboard,
+  LogOut,
+  Package,
+  ReceiptText,
+  Settings as SettingsIcon,
+  ShoppingCart,
+  Store,
+  Truck,
+  Users,
+  Wallet,
+  XCircle,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  clearTokens,
+  get,
+  post,
+  storedTokens,
+  type Branch,
+  type Me,
+  type Warehouse,
+} from './api';
+import { ErrorBox, Loading } from './components/ui';
+import { SessionContext, type Page, type Session } from './context';
+import Auth from './pages/Auth';
+import Dashboard from './pages/Dashboard';
+import InvoiceBuilder from './pages/InvoiceBuilder';
+import Items from './pages/Items';
+import Parties from './pages/Parties';
+import Payments from './pages/Payments';
+import Reports from './pages/Reports';
+import Settings from './pages/Settings';
+import Stock from './pages/Stock';
+
+const NAV: Array<{ page: Page; label: string; icon: typeof LayoutDashboard }> = [
+  { page: 'dashboard', label: 'لوحة المتابعة', icon: LayoutDashboard },
+  { page: 'pos', label: 'نقطة البيع', icon: ShoppingCart },
+  { page: 'purchase', label: 'المشتريات', icon: Truck },
+  { page: 'items', label: 'الأصناف', icon: Package },
+  { page: 'parties', label: 'العملاء والموردين', icon: Users },
+  { page: 'payments', label: 'سندات قبض وصرف', icon: Wallet },
+  { page: 'stock', label: 'المخزون', icon: Boxes },
+  { page: 'reports', label: 'التقارير', icon: BarChart3 },
+  { page: 'settings', label: 'الإعدادات', icon: SettingsIcon },
+];
+
+const roleLabel: Record<string, string> = {
+  owner: 'مالك',
+  admin: 'مدير',
+  cashier: 'كاشير',
+  accountant: 'محاسب',
+};
+
+interface OrgState {
+  me: Me;
+  branches: Branch[];
+  warehouses: Warehouse[];
+}
+
+export default function App() {
+  const [authenticated, setAuthenticated] = useState(() => storedTokens() !== null);
+  const [org, setOrg] = useState<OrgState | null>(null);
+  const [orgError, setOrgError] = useState<string | null>(null);
+  const [page, setPage] = useState<Page>('dashboard');
+  const [branchId, setBranchId] = useState(() => localStorage.getItem('dokkan.branch_id') ?? '');
+  const [warehouseId, setWarehouseId] = useState(
+    () => localStorage.getItem('dokkan.warehouse_id') ?? '',
+  );
+  const [toastState, setToastState] = useState<{ message: string; kind: 'success' | 'error' } | null>(
+    null,
+  );
+
+  const toast = useCallback((message: string, kind: 'success' | 'error' = 'success') => {
+    setToastState({ message, kind });
+    window.setTimeout(() => setToastState(null), 4200);
+  }, []);
+
+  const loadOrg = useCallback(async () => {
+    setOrgError(null);
+    try {
+      const [me, branches, warehouses] = await Promise.all([
+        get<Me>('/me'),
+        get<Branch[]>('/branches'),
+        get<Warehouse[]>('/warehouses'),
+      ]);
+      setOrg({ me, branches, warehouses });
+      setBranchId((current) =>
+        branches.some((b) => b.id === current) ? current : (branches[0]?.id ?? ''),
+      );
+      setWarehouseId((current) =>
+        warehouses.some((w) => w.id === current) ? current : (warehouses[0]?.id ?? ''),
+      );
+    } catch (error) {
+      if (!storedTokens()) {
+        setAuthenticated(false);
+        return;
+      }
+      setOrgError(
+        error instanceof Error
+          ? `مش قادر أوصل للسيرفر: ${error.message}`
+          : 'مش قادر أوصل للسيرفر',
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    if (authenticated) void loadOrg();
+  }, [authenticated, loadOrg]);
+
+  useEffect(() => {
+    if (branchId) localStorage.setItem('dokkan.branch_id', branchId);
+  }, [branchId]);
+  useEffect(() => {
+    if (warehouseId) localStorage.setItem('dokkan.warehouse_id', warehouseId);
+  }, [warehouseId]);
+
+  // Keep warehouse inside the selected branch when possible.
+  useEffect(() => {
+    if (!org || !branchId) return;
+    const current = org.warehouses.find((w) => w.id === warehouseId);
+    if (!current || current.branch_id !== branchId) {
+      const first = org.warehouses.find((w) => w.branch_id === branchId);
+      if (first) setWarehouseId(first.id);
+    }
+  }, [org, branchId, warehouseId]);
+
+  const session = useMemo<Session | null>(() => {
+    if (!org) return null;
+    return {
+      me: org.me,
+      branches: org.branches,
+      warehouses: org.warehouses,
+      branchId,
+      warehouseId,
+      setBranchId,
+      setWarehouseId,
+      refreshOrg: loadOrg,
+      navigate: setPage,
+      toast,
+    };
+  }, [org, branchId, warehouseId, loadOrg, toast]);
+
+  async function logout() {
+    const tokens = storedTokens();
+    if (tokens) {
+      try {
+        await post('/auth/logout', { refresh_token: tokens.refresh_token });
+      } catch {
+        // Local logout proceeds regardless.
+      }
+    }
+    clearTokens();
+    setOrg(null);
+    setAuthenticated(false);
+    setPage('dashboard');
+  }
+
+  if (!authenticated) {
+    return <Auth onAuthenticated={() => setAuthenticated(true)} />;
+  }
+
+  if (orgError) {
+    return (
+      <div className="mx-auto flex min-h-full max-w-lg flex-col justify-center p-6">
+        <ErrorBox message={orgError} onRetry={() => void loadOrg()} />
+        <button className="btn-ghost mt-4 self-center" onClick={logout}>
+          تسجيل خروج
+        </button>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="flex min-h-full items-center justify-center">
+        <Loading label="جاري تجهيز محلك…" />
+      </div>
+    );
+  }
+
+  return (
+    <SessionContext.Provider value={session}>
+      <div className="flex min-h-full">
+        {/* Sidebar (right in RTL) */}
+        <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col bg-brand-800 p-4 text-white max-lg:w-[76px] max-lg:px-2.5">
+          <div className="mb-7 flex items-center gap-3 px-1.5 pt-1">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber2">
+              <Store className="h-5 w-5" />
+            </span>
+            <span className="text-xl font-bold max-lg:hidden">دكان</span>
+          </div>
+
+          <nav className="flex-1 space-y-1 overflow-y-auto" aria-label="التنقل الرئيسي">
+            {NAV.map((item) => (
+              <button
+                key={item.page}
+                onClick={() => setPage(item.page)}
+                className={`nav-item ${page === item.page ? 'nav-item-active' : ''} max-lg:justify-center max-lg:px-2`}
+                aria-current={page === item.page ? 'page' : undefined}
+                title={item.label}
+              >
+                <item.icon className="h-5 w-5 shrink-0" />
+                <span className="max-lg:hidden">{item.label}</span>
+              </button>
+            ))}
+          </nav>
+
+          <div className="border-t border-white/10 pt-3">
+            <p className="px-1.5 text-sm font-semibold max-lg:hidden">
+              {roleLabel[session.me.role] ?? session.me.role}
+            </p>
+            <button onClick={logout} className="nav-item mt-1 max-lg:justify-center max-lg:px-2" title="تسجيل خروج">
+              <LogOut className="h-5 w-5 shrink-0" />
+              <span className="max-lg:hidden">تسجيل خروج</span>
+            </button>
+          </div>
+        </aside>
+
+        {/* Main column */}
+        <div className="min-w-0 flex-1">
+          <header className="sticky top-0 z-30 flex flex-wrap items-center gap-3 border-b border-stone-200/80 bg-paper/90 px-5 py-3 backdrop-blur">
+            <span className="flex items-center gap-2 text-sm font-semibold text-stone-500">
+              <ReceiptText className="h-4 w-4 text-brand-700" />
+              الفرع والمخزن الحاليين
+            </span>
+            <select
+              className="input !w-auto !py-1.5 font-semibold"
+              value={branchId}
+              onChange={(e) => setBranchId(e.target.value)}
+              aria-label="الفرع الحالي"
+            >
+              {session.branches.map((branch) => (
+                <option key={branch.id} value={branch.id}>
+                  {branch.name}
+                </option>
+              ))}
+            </select>
+            <select
+              className="input !w-auto !py-1.5 font-semibold"
+              value={warehouseId}
+              onChange={(e) => setWarehouseId(e.target.value)}
+              aria-label="المخزن الحالي"
+            >
+              {session.warehouses
+                .filter((w) => w.branch_id === branchId)
+                .map((warehouse) => (
+                  <option key={warehouse.id} value={warehouse.id}>
+                    {warehouse.name}
+                  </option>
+                ))}
+            </select>
+          </header>
+
+          <main className="mx-auto max-w-[1440px] p-5">
+            {page === 'dashboard' && <Dashboard />}
+            {page === 'pos' && <InvoiceBuilder kind="sale" />}
+            {page === 'purchase' && <InvoiceBuilder kind="purchase" />}
+            {page === 'items' && <Items />}
+            {page === 'parties' && <Parties />}
+            {page === 'payments' && <Payments />}
+            {page === 'stock' && <Stock />}
+            {page === 'reports' && <Reports />}
+            {page === 'settings' && <Settings />}
+          </main>
+        </div>
+      </div>
+
+      {toastState && (
+        <div
+          role="status"
+          className={`fixed bottom-5 start-5 z-50 flex items-center gap-2.5 rounded-2xl px-4 py-3 text-sm font-semibold text-white shadow-lg ${
+            toastState.kind === 'success' ? 'bg-brand-800' : 'bg-brick'
+          }`}
+        >
+          {toastState.kind === 'success' ? (
+            <CheckCircle2 className="h-5 w-5 text-amber2" />
+          ) : (
+            <XCircle className="h-5 w-5" />
+          )}
+          {toastState.message}
+        </div>
+      )}
+    </SessionContext.Provider>
+  );
+}

@@ -413,6 +413,20 @@ async fn payment_allocation_statement_and_aging() {
     assert_eq!(aging.days_31_60, d("1000.00"));
     assert_eq!(aging.total, d("1000.00"));
 
+    // Company-wide aging is customer receivables only: the open purchase
+    // invoice (5472 owed to the supplier) must not inflate it, while the
+    // supplier's own aging shows what we owe.
+    let company_aging = db
+        .aging(fx.company_id, None, date("2027-03-01"))
+        .await
+        .unwrap();
+    assert_eq!(company_aging.total, d("1000.00"));
+    let supplier_aging = db
+        .aging(fx.company_id, Some(fx.supplier_id), date("2027-03-01"))
+        .await
+        .unwrap();
+    assert_eq!(supplier_aging.total, d("5472.00"));
+
     test.cleanup().await;
 }
 

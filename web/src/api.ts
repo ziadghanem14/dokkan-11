@@ -1,0 +1,246 @@
+// API client for dokkan-server. Money/quantities travel as decimal
+// strings; company and creator come from the JWT on the server side.
+
+const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://127.0.0.1:8080';
+
+export interface Tokens {
+  access_token: string;
+  refresh_token: string;
+}
+
+const ACCESS_KEY = 'dokkan.access_token';
+const REFRESH_KEY = 'dokkan.refresh_token';
+
+export function storedTokens(): Tokens | null {
+  const access = localStorage.getItem(ACCESS_KEY);
+  const refresh = localStorage.getItem(REFRESH_KEY);
+  return access && refresh ? { access_token: access, refresh_token: refresh } : null;
+}
+
+export function storeTokens(tokens: Tokens) {
+  localStorage.setItem(ACCESS_KEY, tokens.access_token);
+  localStorage.setItem(REFRESH_KEY, tokens.refresh_token);
+}
+
+export function clearTokens() {
+  localStorage.removeItem(ACCESS_KEY);
+  localStorage.removeItem(REFRESH_KEY);
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function rawRequest(path: string, init: RequestInit, token?: string): Promise<Response> {
+  const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
+  if (init.body) headers['content-type'] = 'application/json';
+  if (token) headers.authorization = `Bearer ${token}`;
+  return fetch(`${API_URL}${path}`, { ...init, headers });
+}
+
+async function refreshTokens(): Promise<Tokens | null> {
+  const tokens = storedTokens();
+  if (!tokens) return null;
+  const response = await rawRequest('/auth/refresh', {
+    method: 'POST',
+    body: JSON.stringify({ refresh_token: tokens.refresh_token }),
+  });
+  if (!response.ok) return null;
+  const next = (await response.json()) as Tokens;
+  storeTokens(next);
+  return next;
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let tokens = storedTokens();
+  let response = await rawRequest(path, init, tokens?.access_token);
+  if (response.status === 401 && tokens) {
+    tokens = await refreshTokens();
+    if (tokens) {
+      response = await rawRequest(path, init, tokens.access_token);
+    }
+  }
+  if (!response.ok) {
+    let message = `خطأ ${response.status}`;
+    try {
+      const body = (await response.json()) as { error?: string };
+      if (body.error) message = body.error;
+    } catch {
+      // keep generic message
+    }
+    if (response.status === 401) clearTokens();
+    throw new ApiError(response.status, message);
+  }
+  return (await response.json()) as T;
+}
+
+export const get = <T,>(path: string) => api<T>(path);
+export const post = <T,>(path: string, body: unknown) =>
+  api<T>(path, { method: 'POST', body: JSON.stringify(body) });
+
+// ---------------------------------------------------------------------------
+// Types mirroring the server responses
+// ---------------------------------------------------------------------------
+
+export interface Me {
+  user_id: string;
+  company_id: string;
+  role: 'owner' | 'admin' | 'cashier' | 'accountant';
+}
+
+export interface Branch {
+  id: string;
+  company_id: string;
+  name: string;
+}
+
+export interface Warehouse {
+  id: string;
+  company_id: string;
+  branch_id: string;
+  name: string;
+}
+
+export interface Party {
+  id: string;
+  company_id: string;
+  kind: 'customer' | 'supplier';
+  name: string;
+  phone: string | null;
+  tax_id: string | null;
+  credit_limit: string | null;
+  credit_policy: 'warn' | 'block';
+  is_active: boolean;
+}
+
+export interface Item {
+  id: string;
+  company_id: string;
+  sku: string;
+  name: string;
+  base_unit_name: string;
+  tax_rate_percent: string;
+  price_includes_tax: boolean;
+  track_stock: boolean;
+  is_active: boolean;
+}
+
+export interface ItemUnit {
+  id: string;
+  item_id: string;
+  name: string;
+  factor_to_base: string;
+  barcode: string | null;
+  selling_price: string | null;
+  is_base: boolean;
+}
+
+export interface ItemDetail {
+  item: Item;
+  units: ItemUnit[];
+}
+
+export interface StockPosition {
+  warehouse_id: string;
+  item_id: string;
+  quantity: string;
+  average_cost: string;
+}
+
+export interface PostedInvoice {
+  invoice_id: string;
+  document_number: string;
+  sequence: number;
+  gross: string;
+  discount: string;
+  invoice_discount: string;
+  net: string;
+  tax: string;
+  table_tax: string;
+  total: string;
+  cogs_total: string;
+  credit_warning: boolean;
+}
+
+export interface Invoice {
+  id: string;
+  invoice_type: string;
+  document_number: string;
+  business_date: string;
+  due_date: string | null;
+  settlement: string;
+  party_id: string | null;
+  total: string;
+  remaining_amount: string;
+  status: string;
+}
+
+export interface InvoiceDetail {
+  invoice: {
+    id: string;
+    invoice_type: string;
+    document_number: string;
+    business_date: string;
+    due_date: string | null;
+    settlement: string;
+    party_id: string | null;
+    gross: string;
+    discount: string;
+    invoice_discount: string;
+    net: string;
+    tax: string;
+    table_tax: string;
+    total: string;
+    cogs_total: string;
+    remaining_amount: string;
+    status: string;
+  };
+  lines: Array<{
+    id: string;
+    line_no: number;
+    item_id: string | null;
+    description: string;
+    unit_name: string;
+    quantity_in_unit: string;
+    unit_price: string;
+    gross: string;
+    discount: string;
+    net: string;
+    tax: string;
+    total: string;
+  }>;
+}
+
+export interface PostedPayment {
+  payment_id: string;
+  document_number: string;
+  amount: string;
+  allocated: string;
+  unallocated: string;
+}
+
+export interface Aging {
+  current: string;
+  days_1_30: string;
+  days_31_60: string;
+  days_61_90: string;
+  over_90: string;
+  total: string;
+  overdue: string;
+}
+
+export interface Statement {
+  party_id: string;
+  opening_balance: string;
+  closing_balance: string;
+  lines: Array<{
+    business_date: string;
+    description: string;
+    amount: string;
+    running_balance: string;
+  }>;
+}

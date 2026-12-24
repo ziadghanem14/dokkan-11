@@ -1,0 +1,322 @@
+import { Plus, Search, Trash2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { get, post, type Item, type ItemDetail, type StockPosition } from '../api';
+import { Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '../components/ui';
+import { useSession } from '../context';
+import { money, qty } from '../format';
+import { useLoad } from '../hooks';
+
+interface UnitRow {
+  name: string;
+  factor: string;
+  barcode: string;
+  price: string;
+  isBase: boolean;
+}
+
+export default function Items() {
+  const session = useSession();
+  const [search, setSearch] = useState('');
+  const [showCreate, setShowCreate] = useState(false);
+  const [detail, setDetail] = useState<ItemDetail | null>(null);
+
+  const { state, reload } = useLoad(async () => {
+    const [items, positions] = await Promise.all([
+      get<Item[]>('/items'),
+      get<StockPosition[]>(`/stock/positions?warehouse_id=${session.warehouseId}`),
+    ]);
+    return { items, positions };
+  }, [session.warehouseId]);
+
+  const filtered = useMemo(() => {
+    if (state.status !== 'ready') return [];
+    const term = search.trim();
+    if (!term) return state.data.items;
+    return state.data.items.filter(
+      (item) => item.name.includes(term) || item.sku.toLowerCase().includes(term.toLowerCase()),
+    );
+  }, [state, search]);
+
+  async function openDetail(item: Item) {
+    try {
+      setDetail(await get<ItemDetail>(`/items/${item.id}`));
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'مشكلة في تحميل الصنف', 'error');
+    }
+  }
+
+  return (
+    <div>
+      <PageHeader
+        title="الأصناف"
+        subtitle="كل صنف بوحداته وباركوده وسعر بيعه"
+        actions={
+          <button className="btn-primary" onClick={() => setShowCreate(true)}>
+            <Plus className="h-4 w-4" />
+            صنف جديد
+          </button>
+        }
+      />
+
+      <div className="relative mb-4 max-w-md">
+        <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+        <input
+          className="input !ps-9"
+          placeholder="دور بالاسم أو الكود…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+
+      {state.status === 'loading' && <Loading />}
+      {state.status === 'error' && <ErrorBox message={state.message} onRetry={reload} />}
+      {state.status === 'ready' &&
+        (filtered.length === 0 ? (
+          <div className="card">
+            <Empty
+              title={search ? 'مفيش صنف مطابق للبحث' : 'لسه مفيش أصناف'}
+              hint="ضيف أول صنف بوحداته، وبعدين اعمل فاتورة شراء عشان يدخل المخزن"
+            />
+          </div>
+        ) : (
+          <div className="card overflow-x-auto">
+            <table className="w-full min-w-[720px]">
+              <thead className="border-b border-stone-100 bg-stone-50/70">
+                <tr>
+                  <th className="th">الصنف</th>
+                  <th className="th">الكود</th>
+                  <th className="th">الوحدة الأساسية</th>
+                  <th className="th">الضريبة</th>
+                  <th className="th">الرصيد في المخزن</th>
+                  <th className="th">متوسط التكلفة</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {filtered.map((item) => {
+                  const position = state.data.positions.find((p) => p.item_id === item.id);
+                  return (
+                    <tr
+                      key={item.id}
+                      className="cursor-pointer transition-colors hover:bg-brand-50/50"
+                      onClick={() => openDetail(item)}
+                    >
+                      <td className="td font-semibold">{item.name}</td>
+                      <td className="td text-stone-500" dir="ltr">
+                        {item.sku}
+                      </td>
+                      <td className="td">{item.base_unit_name}</td>
+                      <td className="td">
+                        {qty(item.tax_rate_percent)}%{item.price_includes_tax ? ' شاملة' : ''}
+                      </td>
+                      <td className="td font-semibold">
+                        {item.track_stock ? qty(position?.quantity ?? '0') : 'بدون تتبع'}
+                      </td>
+                      <td className="td">{position ? money(position.average_cost) : '—'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ))}
+
+      {showCreate && (
+        <CreateItem
+          onClose={() => setShowCreate(false)}
+          onCreated={() => {
+            setShowCreate(false);
+            session.toast('اتضاف الصنف بنجاح');
+            void reload();
+          }}
+        />
+      )}
+
+      {detail && (
+        <Modal title={detail.item.name} onClose={() => setDetail(null)}>
+          <dl className="grid grid-cols-2 gap-3 text-sm">
+            <div>
+              <dt className="text-stone-400">الكود</dt>
+              <dd className="font-semibold" dir="ltr">
+                {detail.item.sku}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-stone-400">الضريبة</dt>
+              <dd className="font-semibold">
+                {qty(detail.item.tax_rate_percent)}%
+                {detail.item.price_includes_tax ? ' (السعر شامل)' : ''}
+              </dd>
+            </div>
+          </dl>
+          <h3 className="mb-2 mt-5 font-bold">الوحدات</h3>
+          <table className="w-full">
+            <thead className="border-b border-stone-100">
+              <tr>
+                <th className="th !px-2">الوحدة</th>
+                <th className="th !px-2">فيها كام أساسية</th>
+                <th className="th !px-2">الباركود</th>
+                <th className="th !px-2">سعر البيع</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-stone-100">
+              {detail.units.map((unit) => (
+                <tr key={unit.id}>
+                  <td className="td !px-2 font-semibold">
+                    {unit.name}
+                    {unit.is_base && <span className="ms-2 rounded bg-brand-50 px-1.5 py-0.5 text-xs text-brand-700">أساسية</span>}
+                  </td>
+                  <td className="td !px-2">{qty(unit.factor_to_base)}</td>
+                  <td className="td !px-2" dir="ltr">
+                    {unit.barcode ?? '—'}
+                  </td>
+                  <td className="td !px-2">{unit.selling_price ? money(unit.selling_price) : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function CreateItem({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+  const [sku, setSku] = useState('');
+  const [name, setName] = useState('');
+  const [taxRate, setTaxRate] = useState('14');
+  const [includesTax, setIncludesTax] = useState(false);
+  const [trackStock, setTrackStock] = useState(true);
+  const [units, setUnits] = useState<UnitRow[]>([
+    { name: 'قطعة', factor: '1', barcode: '', price: '', isBase: true },
+  ]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  function updateUnit(index: number, patch: Partial<UnitRow>) {
+    setUnits((rows) => rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const base = units.find((u) => u.isBase);
+      await post('/items', {
+        sku,
+        name,
+        base_unit_name: base?.name ?? 'قطعة',
+        tax_rate_percent: taxRate,
+        price_includes_tax: includesTax,
+        track_stock: trackStock,
+        units: units.map((unit) => ({
+          name: unit.name,
+          factor_to_base: unit.factor,
+          barcode: unit.barcode || null,
+          selling_price: unit.price || null,
+          is_base: unit.isBase,
+        })),
+      });
+      onCreated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'مشكلة في إضافة الصنف');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title="صنف جديد" onClose={onClose} wide>
+      <form onSubmit={submit} className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="اسم الصنف">
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} required placeholder="مثال: سكر أبيض 1 كجم" />
+          </Field>
+          <Field label="الكود (SKU)">
+            <input className="input" dir="ltr" value={sku} onChange={(e) => setSku(e.target.value)} required placeholder="SUG-1KG" />
+          </Field>
+          <Field label="نسبة الضريبة %">
+            <input className="input" type="number" min="0" step="0.001" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} />
+          </Field>
+          <div className="flex items-end gap-5 pb-2 text-sm font-medium">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={includesTax} onChange={(e) => setIncludesTax(e.target.checked)} className="h-4 w-4 accent-brand-700" />
+              السعر شامل الضريبة
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={trackStock} onChange={(e) => setTrackStock(e.target.checked)} className="h-4 w-4 accent-brand-700" />
+              تتبع مخزون
+            </label>
+          </div>
+        </div>
+
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <h3 className="font-bold">الوحدات</h3>
+            <button
+              type="button"
+              className="btn-ghost !py-1.5 text-[13px]"
+              onClick={() =>
+                setUnits((rows) => [...rows, { name: '', factor: '', barcode: '', price: '', isBase: false }])
+              }
+            >
+              <Plus className="h-4 w-4" /> وحدة تانية (دستة / كرتونة)
+            </button>
+          </div>
+          <div className="space-y-2">
+            {units.map((unit, index) => (
+              <div key={index} className="grid grid-cols-[1fr_110px_1fr_120px_36px] items-end gap-2">
+                <Field label={index === 0 ? 'اسم الوحدة' : ''}>
+                  <input className="input" value={unit.name} onChange={(e) => updateUnit(index, { name: e.target.value })} required placeholder="قطعة" />
+                </Field>
+                <Field label={index === 0 ? 'عامل التحويل' : ''}>
+                  <input
+                    className="input"
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={unit.factor}
+                    disabled={unit.isBase}
+                    onChange={(e) => updateUnit(index, { factor: e.target.value })}
+                    required
+                  />
+                </Field>
+                <Field label={index === 0 ? 'الباركود' : ''}>
+                  <input className="input" dir="ltr" value={unit.barcode} onChange={(e) => updateUnit(index, { barcode: e.target.value })} placeholder="622…" />
+                </Field>
+                <Field label={index === 0 ? 'سعر البيع' : ''}>
+                  <input className="input" type="number" min="0" step="any" value={unit.price} onChange={(e) => updateUnit(index, { price: e.target.value })} placeholder="0.00" />
+                </Field>
+                {unit.isBase ? (
+                  <span className="pb-2.5 text-center text-xs font-bold text-brand-700">أساسية</span>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label="حذف الوحدة"
+                    className="mb-1 rounded-lg p-2 text-stone-400 hover:bg-red-50 hover:text-brick"
+                    onClick={() => setUnits((rows) => rows.filter((_, i) => i !== index))}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <p className="mt-2 text-[13px] text-stone-400">
+            عامل التحويل يعني الوحدة دي فيها كام وحدة أساسية، مثال الكرتونة 12 قطعة.
+          </p>
+        </div>
+
+        {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
+        <div className="flex justify-start gap-2 pt-1">
+          <button type="submit" className="btn-primary" disabled={busy}>
+            {busy ? 'جاري الحفظ…' : 'حفظ الصنف'}
+          </button>
+          <button type="button" className="btn-ghost" onClick={onClose}>
+            إلغاء
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
