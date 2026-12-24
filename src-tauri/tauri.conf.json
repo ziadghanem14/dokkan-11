@@ -11,7 +11,8 @@
         "minWidth": 1024,
         "resizable": true,
         "title": "دكان — مخازن وحسابات",
-        "width": 1440
+        "width": 1440,
+        "useHttpsScheme": true
       }
     ]
   },
