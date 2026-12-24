@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{NaiveDate, Utc};
-use dokkan_db::models::{NewItem, NewParty};
+use dokkan_db::models::{NewItem, NewParty, UpdateItem};
 use dokkan_db::payments::PostPayment;
 use dokkan_db::posting::PostInvoice;
 use dokkan_db::{Db, DbError};
@@ -455,6 +455,21 @@ async fn create_item(
 ) -> ApiResult<dokkan_db::models::ItemDetail> {
     user.require_master_data()?;
     Ok(Json(state.db.create_item(user.company_id, &body).await?))
+}
+
+async fn update_item(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(item_id): Path<Uuid>,
+    Json(body): Json<UpdateItem>,
+) -> ApiResult<dokkan_db::models::ItemDetail> {
+    user.require_master_data()?;
+    Ok(Json(
+        state
+            .db
+            .update_item(user.company_id, item_id, &body)
+            .await?,
+    ))
 }
 
 async fn list_items(
@@ -898,7 +913,7 @@ pub fn router(state: AppState) -> Router {
         .route("/parties/{party_id}/statement", get(party_statement))
         .route("/parties/{party_id}/balance", get(party_balance))
         .route("/items", get(list_items).post(create_item))
-        .route("/items/{item_id}", get(get_item))
+        .route("/items/{item_id}", get(get_item).patch(update_item))
         .route("/items/{item_id}/prices", post(set_item_price))
         .route("/items/{item_id}/customer-prices", post(set_customer_price))
         .route("/invoices", get(list_invoices).post(post_invoice))

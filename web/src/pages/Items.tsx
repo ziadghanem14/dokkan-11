@@ -1,6 +1,6 @@
-import { Plus, Search, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { get, post, type Item, type ItemDetail, type StockPosition } from '../api';
+import { get, patch, post, type Item, type ItemDetail, type StockPosition } from '../api';
 import { Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '../components/ui';
 import { useSession } from '../context';
 import { money, qty } from '../format';
@@ -19,6 +19,7 @@ export default function Items() {
   const [search, setSearch] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [detail, setDetail] = useState<ItemDetail | null>(null);
+  const [editing, setEditing] = useState<ItemDetail | null>(null);
 
   const { state, reload } = useLoad(async () => {
     const [items, positions] = await Promise.all([
@@ -131,6 +132,18 @@ export default function Items() {
         />
       )}
 
+      {editing && (
+        <CreateItem
+          existing={editing}
+          onClose={() => setEditing(null)}
+          onCreated={() => {
+            setEditing(null);
+            session.toast('اتحفظ تعديل الصنف');
+            void reload();
+          }}
+        />
+      )}
+
       {detail && (
         <Modal title={detail.item.name} onClose={() => setDetail(null)}>
           <dl className="grid grid-cols-2 gap-3 text-sm">
@@ -148,6 +161,16 @@ export default function Items() {
               </dd>
             </div>
           </dl>
+          <button
+            className="btn-primary mt-4"
+            onClick={() => {
+              setEditing(detail);
+              setDetail(null);
+            }}
+          >
+            <Pencil className="h-4 w-4" />
+            تعديل الصنف
+          </button>
           <h3 className="mb-2 mt-5 font-bold">الوحدات</h3>
           <table className="w-full">
             <thead className="border-b border-stone-100">
@@ -180,15 +203,32 @@ export default function Items() {
   );
 }
 
-function CreateItem({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
-  const [sku, setSku] = useState('');
-  const [name, setName] = useState('');
-  const [taxRate, setTaxRate] = useState('14');
-  const [includesTax, setIncludesTax] = useState(false);
-  const [trackStock, setTrackStock] = useState(true);
-  const [units, setUnits] = useState<UnitRow[]>([
-    { name: 'قطعة', factor: '1', barcode: '', price: '', isBase: true },
-  ]);
+function CreateItem({
+  existing,
+  onClose,
+  onCreated,
+}: {
+  existing?: ItemDetail;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const existingUnitNames = new Set(existing?.units.map((u) => u.name) ?? []);
+  const [sku, setSku] = useState(existing?.item.sku ?? '');
+  const [name, setName] = useState(existing?.item.name ?? '');
+  const [taxRate, setTaxRate] = useState(existing?.item.tax_rate_percent ?? '14');
+  const [includesTax, setIncludesTax] = useState(existing?.item.price_includes_tax ?? false);
+  const [trackStock, setTrackStock] = useState(existing?.item.track_stock ?? true);
+  const [units, setUnits] = useState<UnitRow[]>(
+    existing
+      ? existing.units.map((u) => ({
+          name: u.name,
+          factor: u.factor_to_base,
+          barcode: u.barcode ?? '',
+          price: u.selling_price ?? '',
+          isBase: u.is_base,
+        }))
+      : [{ name: 'قطعة', factor: '1', barcode: '', price: '', isBase: true }],
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -202,38 +242,49 @@ function CreateItem({ onClose, onCreated }: { onClose: () => void; onCreated: ()
     setError(null);
     try {
       const base = units.find((u) => u.isBase);
-      await post('/items', {
-        sku,
-        name,
-        base_unit_name: base?.name ?? 'قطعة',
-        tax_rate_percent: taxRate,
-        price_includes_tax: includesTax,
-        track_stock: trackStock,
-        units: units.map((unit) => ({
-          name: unit.name,
-          factor_to_base: unit.factor,
-          barcode: unit.barcode || null,
-          selling_price: unit.price || null,
-          is_base: unit.isBase,
-        })),
-      });
+      const unitRows = units.map((unit) => ({
+        name: unit.name,
+        factor_to_base: unit.factor,
+        barcode: unit.barcode || null,
+        selling_price: unit.price || null,
+        is_base: unit.isBase,
+      }));
+      if (existing) {
+        await patch(`/items/${existing.item.id}`, {
+          name,
+          tax_rate_percent: taxRate,
+          price_includes_tax: includesTax,
+          track_stock: trackStock,
+          units: unitRows,
+        });
+      } else {
+        await post('/items', {
+          sku,
+          name,
+          base_unit_name: base?.name ?? 'قطعة',
+          tax_rate_percent: taxRate,
+          price_includes_tax: includesTax,
+          track_stock: trackStock,
+          units: unitRows,
+        });
+      }
       onCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'مشكلة في إضافة الصنف');
+      setError(err instanceof Error ? err.message : existing ? 'مشكلة في حفظ التعديل' : 'مشكلة في إضافة الصنف');
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Modal title="صنف جديد" onClose={onClose} wide>
+    <Modal title={existing ? `تعديل: ${existing.item.name}` : 'صنف جديد'} onClose={onClose} wide>
       <form onSubmit={submit} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="اسم الصنف">
             <input className="input" value={name} onChange={(e) => setName(e.target.value)} required placeholder="مثال: سكر أبيض 1 كجم" />
           </Field>
           <Field label="الكود (SKU)">
-            <input className="input" dir="ltr" value={sku} onChange={(e) => setSku(e.target.value)} required placeholder="SUG-1KG" />
+            <input className="input disabled:opacity-60" dir="ltr" value={sku} onChange={(e) => setSku(e.target.value)} required placeholder="SUG-1KG" disabled={!!existing} />
           </Field>
           <Field label="نسبة الضريبة %">
             <input className="input" type="number" min="0" step="0.001" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} />
@@ -267,7 +318,7 @@ function CreateItem({ onClose, onCreated }: { onClose: () => void; onCreated: ()
             {units.map((unit, index) => (
               <div key={index} className="grid grid-cols-[1fr_110px_1fr_120px_36px] items-end gap-2">
                 <Field label={index === 0 ? 'اسم الوحدة' : ''}>
-                  <input className="input" value={unit.name} onChange={(e) => updateUnit(index, { name: e.target.value })} required placeholder="قطعة" />
+                  <input className="input disabled:opacity-60" value={unit.name} onChange={(e) => updateUnit(index, { name: e.target.value })} required placeholder="قطعة" disabled={existingUnitNames.has(unit.name)} />
                 </Field>
                 <Field label={index === 0 ? 'عامل التحويل' : ''}>
                   <input
@@ -276,7 +327,7 @@ function CreateItem({ onClose, onCreated }: { onClose: () => void; onCreated: ()
                     min="0"
                     step="any"
                     value={unit.factor}
-                    disabled={unit.isBase}
+                    disabled={unit.isBase || existingUnitNames.has(unit.name)}
                     onChange={(e) => updateUnit(index, { factor: e.target.value })}
                     required
                   />
@@ -289,6 +340,8 @@ function CreateItem({ onClose, onCreated }: { onClose: () => void; onCreated: ()
                 </Field>
                 {unit.isBase ? (
                   <span className="pb-2.5 text-center text-xs font-bold text-brand-700">أساسية</span>
+                ) : existingUnitNames.has(unit.name) ? (
+                  <span className="pb-2.5 text-center text-xs text-stone-400">موجودة</span>
                 ) : (
                   <button
                     type="button"
@@ -304,13 +357,14 @@ function CreateItem({ onClose, onCreated }: { onClose: () => void; onCreated: ()
           </div>
           <p className="mt-2 text-[13px] text-stone-400">
             عامل التحويل يعني الوحدة دي فيها كام وحدة أساسية، مثال الكرتونة 12 قطعة.
+            {existing && ' الوحدات الموجودة اسمها وعاملها ثابتين عشان الفواتير القديمة، لكن تقدر تغير سعرها وباركودها وتضيف وحدة جديدة.'}
           </p>
         </div>
 
         {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
         <div className="flex justify-start gap-2 pt-1">
           <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? 'جاري الحفظ…' : 'حفظ الصنف'}
+            {busy ? 'جاري الحفظ…' : existing ? 'حفظ التعديل' : 'حفظ الصنف'}
           </button>
           <button type="button" className="btn-ghost" onClick={onClose}>
             إلغاء

@@ -211,6 +211,111 @@ impl Db {
         Ok(ItemDetail { item, units })
     }
 
+    pub async fn update_item(
+        &self,
+        company_id: Uuid,
+        item_id: Uuid,
+        update: &UpdateItem,
+    ) -> DbResult<ItemDetail> {
+        if update.name.trim().is_empty() {
+            return Err(DbError::Validation("item name is required".into()));
+        }
+        if update.tax_rate_percent < Decimal::ZERO {
+            return Err(DbError::Validation("tax rate cannot be negative".into()));
+        }
+        let existing = self.get_item(company_id, item_id).await?;
+        // Existing units keep name+factor (invoice lines reference them);
+        // they may only change barcode/price. New units may be added.
+        for old in &existing.units {
+            match update.units.iter().find(|u| u.name == old.name) {
+                None => {
+                    return Err(DbError::Validation(format!(
+                        "unit {} already exists and cannot be removed",
+                        old.name
+                    )))
+                }
+                Some(new)
+                    if new.factor_to_base != old.factor_to_base || new.is_base != old.is_base =>
+                {
+                    return Err(DbError::Validation(format!(
+                        "unit {} factor cannot change after creation",
+                        old.name
+                    )))
+                }
+                _ => {}
+            }
+        }
+        let core_units: Vec<Unit> = update
+            .units
+            .iter()
+            .map(|u| {
+                let mut unit = Unit::new(u.name.clone(), u.factor_to_base);
+                if let Some(barcode) = &u.barcode {
+                    unit = unit.with_barcode(barcode.clone());
+                }
+                if let Some(price) = u.selling_price {
+                    unit = unit.with_price(price);
+                }
+                unit
+            })
+            .collect();
+        let validated = ItemUnits::new(core_units)?;
+        if validated.base_unit().name != existing.item.base_unit_name {
+            return Err(DbError::Validation(
+                "base unit cannot change after creation".into(),
+            ));
+        }
+
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "UPDATE items SET name = $3, tax_rate_percent = $4, price_includes_tax = $5,
+                    track_stock = $6
+              WHERE company_id = $1 AND id = $2",
+        )
+        .bind(company_id)
+        .bind(item_id)
+        .bind(update.name.trim())
+        .bind(update.tax_rate_percent)
+        .bind(update.price_includes_tax)
+        .bind(update.track_stock)
+        .execute(&mut *tx)
+        .await
+        .map_err(DbError::map_conflict)?;
+        for unit in &update.units {
+            if let Some(old) = existing.units.iter().find(|u| u.name == unit.name) {
+                sqlx::query(
+                    "UPDATE item_units SET barcode = $3, selling_price = $4
+                      WHERE company_id = $1 AND id = $2",
+                )
+                .bind(company_id)
+                .bind(old.id)
+                .bind(&unit.barcode)
+                .bind(unit.selling_price)
+                .execute(&mut *tx)
+                .await
+                .map_err(DbError::map_conflict)?;
+            } else {
+                sqlx::query(
+                    "INSERT INTO item_units (id, company_id, item_id, name, factor_to_base, barcode, selling_price, is_base)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                )
+                .bind(Uuid::now_v7())
+                .bind(company_id)
+                .bind(item_id)
+                .bind(&unit.name)
+                .bind(unit.factor_to_base)
+                .bind(&unit.barcode)
+                .bind(unit.selling_price)
+                .bind(unit.is_base)
+                .execute(&mut *tx)
+                .await
+                .map_err(DbError::map_conflict)?;
+            }
+        }
+        tx.commit().await?;
+        self.get_item(company_id, item_id).await
+    }
+
     pub async fn get_item(&self, company_id: Uuid, item_id: Uuid) -> DbResult<ItemDetail> {
         let item =
             sqlx::query_as::<_, Item>("SELECT * FROM items WHERE company_id = $1 AND id = $2")

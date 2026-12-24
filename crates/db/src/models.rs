@@ -72,6 +72,18 @@ pub struct NewItem {
     pub units: Vec<NewItemUnit>,
 }
 
+/// Edit an existing item. SKU and existing unit names/factors are
+/// immutable (invoice history references them); name, tax settings,
+/// unit barcodes/prices can change and new units can be added.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateItem {
+    pub name: String,
+    pub tax_rate_percent: Decimal,
+    pub price_includes_tax: bool,
+    pub track_stock: bool,
+    pub units: Vec<NewItemUnit>,
+}
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct Item {
     pub id: Uuid,

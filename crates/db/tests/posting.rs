@@ -917,3 +917,72 @@ async fn offline_sync_is_idempotent_and_warns_on_negative_stock() {
 
     test.cleanup().await;
 }
+
+#[tokio::test]
+async fn update_item_edits_price_and_adds_unit_but_locks_factors() {
+    let Some(test) = setup().await else { return };
+    let f = fixture(&test.db).await;
+    let before = test.db.get_item(f.company_id, f.item_id).await.unwrap();
+    let mut units: Vec<NewItemUnit> = before
+        .units
+        .iter()
+        .map(|u| NewItemUnit {
+            name: u.name.clone(),
+            factor_to_base: u.factor_to_base,
+            barcode: u.barcode.clone(),
+            selling_price: Some(d("55")),
+            is_base: u.is_base,
+        })
+        .collect();
+    units.push(NewItemUnit {
+        name: "باليتة".into(),
+        factor_to_base: d("144"),
+        barcode: Some("622999".into()),
+        selling_price: Some(d("600")),
+        is_base: false,
+    });
+    let updated = test
+        .db
+        .update_item(
+            f.company_id,
+            f.item_id,
+            &dokkan_db::models::UpdateItem {
+                name: "سكر أبيض فاخر 1 كجم".into(),
+                tax_rate_percent: d("14"),
+                price_includes_tax: true,
+                track_stock: true,
+                units: units.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.item.name, "سكر أبيض فاخر 1 كجم");
+    assert!(updated.item.price_includes_tax);
+    assert_eq!(updated.units.len(), before.units.len() + 1);
+    assert!(updated
+        .units
+        .iter()
+        .any(|u| u.selling_price == Some(d("600"))));
+
+    // Changing an existing unit's factor must be rejected.
+    let mut bad = units;
+    bad[0].factor_to_base = d("2");
+    bad[0].is_base = false;
+    let err = test
+        .db
+        .update_item(
+            f.company_id,
+            f.item_id,
+            &dokkan_db::models::UpdateItem {
+                name: "x".into(),
+                tax_rate_percent: d("14"),
+                price_includes_tax: false,
+                track_stock: true,
+                units: bad,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, DbError::Validation(_)), "{err:?}");
+    test.cleanup().await;
+}
