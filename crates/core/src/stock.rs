@@ -1,0 +1,416 @@
+//! Append-only stock ledger with moving-average cost.
+//!
+//! A position is never edited directly: it is the result of replaying
+//! movements in chronological order. Corrections are a reversal movement
+//! plus a new movement, never an edit of history.
+//!
+//! Note: replay is deterministic for a given order, but order matters —
+//! buying then selling does not give the same average as selling then
+//! buying. Backdated movements therefore need an explicit policy at the
+//! application layer (recompute from that date, or period lock).
+
+use crate::money::{round_cost, round_money};
+use rust_decimal::Decimal;
+use std::collections::HashMap;
+use std::fmt;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ItemId(pub u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NegativeStockPolicy {
+    /// Reject an outbound movement larger than the available quantity.
+    Reject,
+    /// Allow the quantity to go negative (costed at the current average).
+    Allow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MovementKind {
+    Inbound,
+    Outbound,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StockMovement {
+    pub item_id: ItemId,
+    pub kind: MovementKind,
+    /// Always positive; direction comes from `kind`.
+    pub quantity: Decimal,
+    /// Required for inbound (purchase / return / opening), ignored for
+    /// outbound where the current average is the issue cost.
+    pub unit_cost: Option<Decimal>,
+}
+
+impl StockMovement {
+    pub fn inbound(item_id: ItemId, quantity: Decimal, unit_cost: Decimal) -> Self {
+        Self {
+            item_id,
+            kind: MovementKind::Inbound,
+            quantity,
+            unit_cost: Some(unit_cost),
+        }
+    }
+
+    pub fn outbound(item_id: ItemId, quantity: Decimal) -> Self {
+        Self {
+            item_id,
+            kind: MovementKind::Outbound,
+            quantity,
+            unit_cost: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StockPosition {
+    pub quantity: Decimal,
+    pub average_cost: Decimal,
+}
+
+impl StockPosition {
+    pub fn empty() -> Self {
+        Self {
+            quantity: Decimal::ZERO,
+            average_cost: Decimal::ZERO,
+        }
+    }
+
+    /// Inventory value of this position, rounded to piastres.
+    pub fn value(&self) -> Decimal {
+        round_money(self.quantity * self.average_cost)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MovementOutcome {
+    pub position: StockPosition,
+    /// Unit cost applied to this movement (inbound cost, or the average
+    /// cost at issue time for outbound).
+    pub unit_cost_applied: Decimal,
+    /// `quantity * unit_cost_applied`, rounded to piastres. For a sale
+    /// this is the COGS amount.
+    pub total_cost: Decimal,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StockError {
+    NonPositiveQuantity {
+        quantity: Decimal,
+    },
+    MissingUnitCost,
+    NegativeUnitCost {
+        unit_cost: Decimal,
+    },
+    InsufficientStock {
+        item_id: ItemId,
+        available: Decimal,
+        requested: Decimal,
+    },
+}
+
+impl fmt::Display for StockError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            StockError::NonPositiveQuantity { quantity } => {
+                write!(f, "movement quantity must be positive, got {quantity}")
+            }
+            StockError::MissingUnitCost => write!(f, "inbound movement needs a unit cost"),
+            StockError::NegativeUnitCost { unit_cost } => {
+                write!(f, "unit cost cannot be negative, got {unit_cost}")
+            }
+            StockError::InsufficientStock {
+                item_id,
+                available,
+                requested,
+            } => write!(
+                f,
+                "item {} has {available} available, cannot issue {requested}",
+                item_id.0
+            ),
+        }
+    }
+}
+
+impl std::error::Error for StockError {}
+
+#[derive(Debug, Clone)]
+pub struct StockLedger {
+    policy: NegativeStockPolicy,
+    positions: HashMap<ItemId, StockPosition>,
+    movements: Vec<StockMovement>,
+}
+
+impl StockLedger {
+    pub fn new(policy: NegativeStockPolicy) -> Self {
+        Self {
+            policy,
+            positions: HashMap::new(),
+            movements: Vec::new(),
+        }
+    }
+
+    pub fn position(&self, item_id: ItemId) -> StockPosition {
+        self.positions
+            .get(&item_id)
+            .copied()
+            .unwrap_or_else(StockPosition::empty)
+    }
+
+    pub fn movements(&self) -> &[StockMovement] {
+        &self.movements
+    }
+
+    /// Total inventory value across all items, rounded to piastres.
+    pub fn total_value(&self) -> Decimal {
+        round_money(self.positions.values().map(|p| p.value()).sum())
+    }
+
+    pub fn apply(&mut self, movement: StockMovement) -> Result<MovementOutcome, StockError> {
+        if movement.quantity <= Decimal::ZERO {
+            return Err(StockError::NonPositiveQuantity {
+                quantity: movement.quantity,
+            });
+        }
+        let current = self.position(movement.item_id);
+
+        let outcome = match movement.kind {
+            MovementKind::Inbound => {
+                let unit_cost = movement.unit_cost.ok_or(StockError::MissingUnitCost)?;
+                if unit_cost < Decimal::ZERO {
+                    return Err(StockError::NegativeUnitCost { unit_cost });
+                }
+                let new_quantity = current.quantity + movement.quantity;
+                // Value-based average: preserves total value even when the
+                // position was negative and is being covered.
+                let new_value =
+                    current.quantity * current.average_cost + movement.quantity * unit_cost;
+                let average_cost = if new_quantity == Decimal::ZERO {
+                    Decimal::ZERO
+                } else {
+                    round_cost(new_value / new_quantity)
+                };
+                MovementOutcome {
+                    position: StockPosition {
+                        quantity: new_quantity,
+                        average_cost,
+                    },
+                    unit_cost_applied: unit_cost,
+                    total_cost: round_money(movement.quantity * unit_cost),
+                }
+            }
+            MovementKind::Outbound => {
+                if self.policy == NegativeStockPolicy::Reject
+                    && movement.quantity > current.quantity
+                {
+                    return Err(StockError::InsufficientStock {
+                        item_id: movement.item_id,
+                        available: current.quantity,
+                        requested: movement.quantity,
+                    });
+                }
+                let new_quantity = current.quantity - movement.quantity;
+                let average_cost = if new_quantity == Decimal::ZERO {
+                    Decimal::ZERO
+                } else {
+                    current.average_cost
+                };
+                MovementOutcome {
+                    position: StockPosition {
+                        quantity: new_quantity,
+                        average_cost,
+                    },
+                    unit_cost_applied: current.average_cost,
+                    total_cost: round_money(movement.quantity * current.average_cost),
+                }
+            }
+        };
+
+        self.positions.insert(movement.item_id, outcome.position);
+        self.movements.push(movement);
+        Ok(outcome)
+    }
+
+    /// Rebuild a ledger by replaying movements in the given (chronological)
+    /// order. This is how a position is recovered from stored history.
+    pub fn replay(
+        policy: NegativeStockPolicy,
+        movements: impl IntoIterator<Item = StockMovement>,
+    ) -> Result<Self, StockError> {
+        let mut ledger = Self::new(policy);
+        for movement in movements {
+            ledger.apply(movement)?;
+        }
+        Ok(ledger)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::str::FromStr;
+
+    fn d(s: &str) -> Decimal {
+        Decimal::from_str(s).unwrap()
+    }
+
+    const ITEM: ItemId = ItemId(1);
+
+    #[test]
+    fn moving_average_across_purchases() {
+        let mut ledger = StockLedger::new(NegativeStockPolicy::Reject);
+        ledger
+            .apply(StockMovement::inbound(ITEM, d("10"), d("100")))
+            .unwrap();
+        let out = ledger
+            .apply(StockMovement::inbound(ITEM, d("10"), d("120")))
+            .unwrap();
+        assert_eq!(out.position.quantity, d("20"));
+        assert_eq!(out.position.average_cost, d("110"));
+        assert_eq!(out.position.value(), d("2200.00"));
+    }
+
+    #[test]
+    fn sale_issues_at_average_and_keeps_average() {
+        let mut ledger = StockLedger::new(NegativeStockPolicy::Reject);
+        ledger
+            .apply(StockMovement::inbound(ITEM, d("10"), d("100")))
+            .unwrap();
+        ledger
+            .apply(StockMovement::inbound(ITEM, d("10"), d("120")))
+            .unwrap();
+        let sale = ledger.apply(StockMovement::outbound(ITEM, d("5"))).unwrap();
+        assert_eq!(sale.unit_cost_applied, d("110"));
+        assert_eq!(sale.total_cost, d("550.00")); // COGS
+        assert_eq!(sale.position.quantity, d("15"));
+        assert_eq!(sale.position.average_cost, d("110"));
+        assert_eq!(sale.position.value(), d("1650.00"));
+    }
+
+    #[test]
+    fn selling_everything_zeroes_average() {
+        let mut ledger = StockLedger::new(NegativeStockPolicy::Reject);
+        ledger
+            .apply(StockMovement::inbound(ITEM, d("3"), d("33.3333")))
+            .unwrap();
+        let sale = ledger.apply(StockMovement::outbound(ITEM, d("3"))).unwrap();
+        assert_eq!(sale.position.quantity, Decimal::ZERO);
+        assert_eq!(sale.position.average_cost, Decimal::ZERO);
+        assert_eq!(sale.position.value(), d("0.00"));
+    }
+
+    #[test]
+    fn reject_policy_blocks_overselling() {
+        let mut ledger = StockLedger::new(NegativeStockPolicy::Reject);
+        ledger
+            .apply(StockMovement::inbound(ITEM, d("2"), d("50")))
+            .unwrap();
+        let err = ledger.apply(StockMovement::outbound(ITEM, d("3")));
+        assert!(matches!(err, Err(StockError::InsufficientStock { .. })));
+        // Failed movement is not recorded and position is untouched.
+        assert_eq!(ledger.movements().len(), 1);
+        assert_eq!(ledger.position(ITEM).quantity, d("2"));
+    }
+
+    #[test]
+    fn allow_policy_goes_negative_then_cover_preserves_value() {
+        let mut ledger = StockLedger::new(NegativeStockPolicy::Allow);
+        ledger
+            .apply(StockMovement::inbound(ITEM, d("5"), d("100")))
+            .unwrap();
+        let sale = ledger.apply(StockMovement::outbound(ITEM, d("8"))).unwrap();
+        assert_eq!(sale.position.quantity, d("-3"));
+        assert_eq!(sale.total_cost, d("800.00"));
+        // Cover with a purchase at 120: value was -300, add 10*120=1200,
+        // remaining 7 units carry 900 => average 128.5714.
+        let cover = ledger
+            .apply(StockMovement::inbound(ITEM, d("10"), d("120")))
+            .unwrap();
+        assert_eq!(cover.position.quantity, d("7"));
+        assert_eq!(cover.position.average_cost, d("128.5714"));
+    }
+
+    #[test]
+    fn fractional_quantities_work() {
+        let mut ledger = StockLedger::new(NegativeStockPolicy::Reject);
+        ledger
+            .apply(StockMovement::inbound(ITEM, d("2.5"), d("40")))
+            .unwrap();
+        let sale = ledger
+            .apply(StockMovement::outbound(ITEM, d("0.75")))
+            .unwrap();
+        assert_eq!(sale.position.quantity, d("1.75"));
+        assert_eq!(sale.total_cost, d("30.00"));
+    }
+
+    #[test]
+    fn invalid_movements_are_rejected() {
+        let mut ledger = StockLedger::new(NegativeStockPolicy::Allow);
+        assert!(matches!(
+            ledger.apply(StockMovement::inbound(ITEM, d("0"), d("10"))),
+            Err(StockError::NonPositiveQuantity { .. })
+        ));
+        assert!(matches!(
+            ledger.apply(StockMovement::inbound(ITEM, d("1"), d("-5"))),
+            Err(StockError::NegativeUnitCost { .. })
+        ));
+        let no_cost = StockMovement {
+            item_id: ITEM,
+            kind: MovementKind::Inbound,
+            quantity: d("1"),
+            unit_cost: None,
+        };
+        assert!(matches!(
+            ledger.apply(no_cost),
+            Err(StockError::MissingUnitCost)
+        ));
+        assert!(ledger.movements().is_empty());
+    }
+
+    #[test]
+    fn free_goods_at_zero_cost_are_allowed() {
+        let mut ledger = StockLedger::new(NegativeStockPolicy::Reject);
+        ledger
+            .apply(StockMovement::inbound(ITEM, d("10"), d("100")))
+            .unwrap();
+        let bonus = ledger
+            .apply(StockMovement::inbound(ITEM, d("2"), d("0")))
+            .unwrap();
+        // 1000 spread over 12 units.
+        assert_eq!(bonus.position.average_cost, d("83.3333"));
+    }
+
+    #[test]
+    fn replay_rebuilds_same_position() {
+        let movements = vec![
+            StockMovement::inbound(ITEM, d("10"), d("100")),
+            StockMovement::inbound(ItemId(2), d("4"), d("25")),
+            StockMovement::outbound(ITEM, d("3")),
+            StockMovement::inbound(ITEM, d("5"), d("130")),
+        ];
+        let mut live = StockLedger::new(NegativeStockPolicy::Reject);
+        for m in &movements {
+            live.apply(m.clone()).unwrap();
+        }
+        let replayed = StockLedger::replay(NegativeStockPolicy::Reject, movements).unwrap();
+        assert_eq!(live.position(ITEM), replayed.position(ITEM));
+        assert_eq!(live.position(ItemId(2)), replayed.position(ItemId(2)));
+        assert_eq!(live.total_value(), replayed.total_value());
+    }
+
+    #[test]
+    fn reversal_restores_quantity() {
+        // Correction pattern: outbound then an equal inbound at the issue
+        // cost returns quantity and value to where they were.
+        let mut ledger = StockLedger::new(NegativeStockPolicy::Reject);
+        ledger
+            .apply(StockMovement::inbound(ITEM, d("10"), d("100")))
+            .unwrap();
+        let sale = ledger.apply(StockMovement::outbound(ITEM, d("4"))).unwrap();
+        let back = ledger
+            .apply(StockMovement::inbound(ITEM, d("4"), sale.unit_cost_applied))
+            .unwrap();
+        assert_eq!(back.position.quantity, d("10"));
+        assert_eq!(back.position.value(), d("1000.00"));
+    }
+}

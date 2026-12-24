@@ -1,0 +1,10 @@
+[package]
+name = "dokkan-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Dokkan business logic core: money, stock, invoices, accounting. No I/O."
+
+[dependencies]
+rust_decimal.workspace = true
