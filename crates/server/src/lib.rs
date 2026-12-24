@@ -11,7 +11,8 @@ use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, Salt
 use argon2::Argon2;
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, Method, Request, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
@@ -1706,6 +1707,214 @@ async fn transfer_stock(
     ))
 }
 
+// ---------------------------------------------------------------------------
+// Local-master mirror sync to the cloud copy
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CloudSyncConfig {
+    pub url: String,
+    pub key: String,
+    #[serde(default = "default_sync_interval")]
+    pub interval_minutes: u64,
+}
+
+fn default_sync_interval() -> u64 {
+    5
+}
+
+fn cloud_sync_dir() -> std::path::PathBuf {
+    std::env::var_os("DOKKAN_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+}
+
+pub fn load_cloud_sync_config() -> Option<CloudSyncConfig> {
+    let text = std::fs::read_to_string(cloud_sync_dir().join("cloud-sync.json")).ok()?;
+    let config: CloudSyncConfig = serde_json::from_str(&text).ok()?;
+    if config.url.trim().is_empty() || config.key.trim().is_empty() {
+        return None;
+    }
+    Some(config)
+}
+
+fn save_cloud_sync_status(status: &serde_json::Value) {
+    let _ = std::fs::write(
+        cloud_sync_dir().join("cloud-sync-status.json"),
+        status.to_string(),
+    );
+}
+
+pub fn load_cloud_sync_status() -> serde_json::Value {
+    std::fs::read_to_string(cloud_sync_dir().join("cloud-sync-status.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+/// Push a full snapshot of the local company to the cloud mirror.
+/// The shop PC stays the master; the cloud copy is for viewing.
+pub async fn run_cloud_sync(db: &Db, company_id: Uuid) -> Result<serde_json::Value, String> {
+    let config = load_cloud_sync_config().ok_or("المزامنة مش مظبوطة لسه")?;
+    let attempt = Utc::now().to_rfc3339();
+    let result = async {
+        let snapshot = db
+            .export_mirror(company_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let url = format!("{}/sync/mirror", config.url.trim().trim_end_matches('/'));
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(120))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let response = client
+            .post(&url)
+            .header("x-sync-key", &config.key)
+            .json(&snapshot)
+            .send()
+            .await
+            .map_err(|e| format!("مش قادر أوصل للسيرفر الأونلاين: {e}"))?;
+        let status = response.status();
+        let body: serde_json::Value = response.json().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(body
+                .get("error")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("السيرفر الأونلاين رد بـ {status}")));
+        }
+        Ok::<serde_json::Value, String>(body)
+    }
+    .await;
+    match &result {
+        Ok(body) => save_cloud_sync_status(&serde_json::json!({
+            "last_attempt": attempt,
+            "last_success": Utc::now().to_rfc3339(),
+            "rows": body.get("rows"),
+            "error": null,
+        })),
+        Err(error) => {
+            let previous = load_cloud_sync_status();
+            save_cloud_sync_status(&serde_json::json!({
+                "last_attempt": attempt,
+                "last_success": previous.get("last_success"),
+                "rows": previous.get("rows"),
+                "error": error,
+            }));
+        }
+    }
+    result
+}
+
+async fn receive_mirror(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(snapshot): Json<dokkan_db::mirror::MirrorSnapshot>,
+) -> ApiResult<serde_json::Value> {
+    let expected = std::env::var("DOKKAN_SYNC_KEY").unwrap_or_default();
+    let provided = headers
+        .get("x-sync-key")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    if expected.len() < 16 || provided != expected {
+        return Err(ApiError::forbidden(
+            "مفتاح المزامنة غلط أو مش مظبوط على السيرفر",
+        ));
+    }
+    let rows = state.db.import_mirror(&snapshot).await?;
+    Ok(Json(serde_json::json!({ "ok": true, "rows": rows })))
+}
+
+async fn cloud_sync_status(
+    State(_state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<serde_json::Value> {
+    user.require_permission("users")?;
+    let config = load_cloud_sync_config();
+    Ok(Json(serde_json::json!({
+        "configured": config.is_some(),
+        "url": config.as_ref().map(|c| c.url.clone()),
+        "interval_minutes": config.as_ref().map(|c| c.interval_minutes),
+        "status": load_cloud_sync_status(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct CloudSyncConfigBody {
+    url: String,
+    key: String,
+    interval_minutes: Option<u64>,
+}
+
+async fn save_cloud_sync_config(
+    State(_state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<CloudSyncConfigBody>,
+) -> ApiResult<serde_json::Value> {
+    user.require_permission("users")?;
+    let url = body.url.trim().trim_end_matches('/').to_string();
+    if !url.starts_with("https://")
+        && !url.starts_with("http://127.0.0.1")
+        && !url.starts_with("http://localhost")
+    {
+        return Err(ApiError::bad_request(
+            "رابط الأونلاين لازم يكون https عشان مفتاح المزامنة والبيانات ما يمشوش مكشوفين",
+        ));
+    }
+    if body.key.trim().len() < 16 {
+        return Err(ApiError::bad_request(
+            "مفتاح المزامنة لازم يكون 16 حرف على الأقل",
+        ));
+    }
+    let config = CloudSyncConfig {
+        url,
+        key: body.key.trim().to_string(),
+        interval_minutes: body.interval_minutes.unwrap_or(5).clamp(1, 1440),
+    };
+    let path = cloud_sync_dir().join("cloud-sync.json");
+    std::fs::write(&path, serde_json::to_string(&config).unwrap_or_default()).map_err(|e| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("save sync config: {e}"),
+        )
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn cloud_sync_now(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<serde_json::Value> {
+    user.require_permission("users")?;
+    run_cloud_sync(&state.db, user.company_id)
+        .await
+        .map(Json)
+        .map_err(ApiError::bad_request)
+}
+
+/// Cloud mirror mode: viewing only. Sales and edits happen on the shop
+/// PC and arrive by sync, so the two copies can never diverge.
+async fn mirror_readonly(
+    request: Request<axum::body::Body>,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let readonly = std::env::var("DOKKAN_MIRROR_READONLY").is_ok_and(|v| v == "1");
+    let path = request.uri().path().to_string();
+    let allowed =
+        request.method() == Method::GET || path.starts_with("/auth/") || path == "/sync/mirror";
+    if readonly && !allowed {
+        return Err(ApiError::forbidden(
+            "النسخة الأونلاين للمتابعة بس، البيع والتعديل من جهاز المحل وبيوصلوا هنا بالمزامنة",
+        ));
+    }
+    Ok(next.run(request).await)
+}
+
 pub fn router(state: AppState) -> Router {
     let router = Router::new()
         .route("/health", get(health))
@@ -1769,9 +1978,14 @@ pub fn router(state: AppState) -> Router {
         .route("/stock/adjustments", post(adjust_stock))
         .route("/stock/transfers", post(transfer_stock))
         .route("/sync/push", post(sync_push))
+        .route("/sync/mirror", post(receive_mirror))
+        .route("/sync/cloud-status", get(cloud_sync_status))
+        .route("/sync/cloud-config", post(save_cloud_sync_config))
+        .route("/sync/cloud-now", post(cloud_sync_now))
         .route("/sync/snapshot", get(sync_snapshot))
         // Permissive CORS is for local development; tighten to the real
         // frontend origin before any public deployment.
+        .layer(middleware::from_fn(mirror_readonly))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state);

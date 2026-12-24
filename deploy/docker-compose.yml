@@ -29,6 +29,10 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       # Set to 1 after the owner registers the company once.
       DOKKAN_DISABLE_REGISTRATION: ${DOKKAN_DISABLE_REGISTRATION:-0}
+      # Local-master mirror: shop PC pushes snapshots with this key;
+      # the cloud copy is view-only so the copies never diverge.
+      DOKKAN_SYNC_KEY: ${DOKKAN_SYNC_KEY:?set DOKKAN_SYNC_KEY in .env}
+      DOKKAN_MIRROR_READONLY: ${DOKKAN_MIRROR_READONLY:-1}
     volumes:
       - appdata:/data
     # No host port: only Caddy reaches the app, over the compose network.

@@ -27,6 +27,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     db.migrate().await?;
     tracing::info!("migrations applied");
 
+    // Local-master mirror: push a snapshot to the cloud copy every few
+    // minutes when configured in Settings. Sales never wait for this;
+    // a failed sync just retries next cycle.
+    {
+        let db = db.clone();
+        tokio::spawn(async move {
+            let mut last_attempt: Option<std::time::Instant> = None;
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                let Some(config) = dokkan_server::load_cloud_sync_config() else {
+                    continue;
+                };
+                let due = last_attempt
+                    .map(|t| t.elapsed().as_secs() >= config.interval_minutes * 60)
+                    .unwrap_or(true);
+                if !due {
+                    continue;
+                }
+                last_attempt = Some(std::time::Instant::now());
+                if let Ok(Some(company_id)) = db.first_company_id().await {
+                    match dokkan_server::run_cloud_sync(&db, company_id).await {
+                        Ok(body) => tracing::info!("cloud mirror synced: {body}"),
+                        Err(error) => tracing::warn!("cloud mirror sync failed: {error}"),
+                    }
+                }
+            }
+        });
+    }
+
     let app = router(AppState {
         db,
         jwt_secret,

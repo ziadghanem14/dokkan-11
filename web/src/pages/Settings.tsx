@@ -1,5 +1,5 @@
-import { DatabaseBackup, Lock, Plus, RotateCcw, Smartphone } from 'lucide-react';
-import { useState } from 'react';
+import { CloudUpload, DatabaseBackup, Lock, Plus, RotateCcw, Smartphone } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { get, post, type BackupInfo, type Branch, type Warehouse } from '../api';
 import { Modal, PageHeader } from '../components/ui';
 import { useLoad } from '../hooks';
@@ -182,6 +182,8 @@ export default function Settings() {
             </div>
           </section>
 
+          {canUsers && <CloudSyncSection />}
+
           <BackupSection canManage={canBackup} />
         </div>
       </div>
@@ -291,6 +293,138 @@ function BackupSection({ canManage }: { canManage: boolean }) {
           </div>
         </Modal>
       )}
+    </section>
+  );
+}
+
+interface CloudSyncStatus {
+  configured: boolean;
+  url: string | null;
+  interval_minutes: number | null;
+  status: {
+    last_attempt?: string;
+    last_success?: string;
+    rows?: number;
+    error?: string | null;
+  };
+}
+
+function CloudSyncSection() {
+  const session = useSession();
+  const [url, setUrl] = useState('');
+  const [key, setKey] = useState('');
+  const [interval, setIntervalMinutes] = useState('5');
+  const [busy, setBusy] = useState<string | null>(null);
+  const { state, reload } = useLoad(() => get<CloudSyncStatus>('/sync/cloud-status'), []);
+  useEffect(() => {
+    if (state.status === 'ready' && state.data.url) {
+      setUrl(state.data.url);
+      setIntervalMinutes(String(state.data.interval_minutes ?? 5));
+    }
+  }, [state]);
+
+  async function save() {
+    setBusy('save');
+    try {
+      await post('/sync/cloud-config', {
+        url,
+        key,
+        interval_minutes: Number(interval) || 5,
+      });
+      session.toast('اتحفظت إعدادات المزامنة، هتتزامن لوحدها كل فترة');
+      setKey('');
+      reload();
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'مشكلة في الحفظ', 'error');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function syncNow() {
+    setBusy('sync');
+    try {
+      const result = await post<{ rows: number }>('/sync/cloud-now', {});
+      session.toast(`اتزامن الأونلاين دلوقتي (${result.rows} سجل)`);
+      reload();
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'المزامنة فشلت', 'error');
+      reload();
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const status = state.status === 'ready' ? state.data.status : {};
+  return (
+    <section className="card p-5">
+      <h2 className="mb-1 flex items-center gap-2 font-bold">
+        <CloudUpload className="h-5 w-5 text-brand-700" />
+        المزامنة مع الأونلاين
+      </h2>
+      <p className="mb-4 text-sm leading-relaxed text-stone-500">
+        البيع والشغل كله على جهاز المحل زي ما هو، حتى لو النت قطع. كل فترة
+        البرنامج بيبعت نسخة محدثة للسيرفر الأونلاين عشان تتابع من موبايلك،
+        والنسخة الأونلاين للمتابعة بس.
+      </p>
+      <div className="space-y-3">
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">رابط الأونلاين</span>
+          <input
+            className="input"
+            dir="ltr"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://mvp-dokkan.westeurope.cloudapp.azure.com"
+          />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">
+            مفتاح المزامنة {state.status === 'ready' && state.data.configured ? '(محفوظ، اكتبه تاني بس لو هتغيره)' : ''}
+          </span>
+          <input
+            className="input"
+            dir="ltr"
+            type="password"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            placeholder="نفس المفتاح اللي على السيرفر"
+          />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">تتزامن كل</span>
+          <select
+            className="input !w-auto"
+            value={interval}
+            onChange={(e) => setIntervalMinutes(e.target.value)}
+          >
+            <option value="1">دقيقة</option>
+            <option value="5">5 دقايق</option>
+            <option value="15">15 دقيقة</option>
+            <option value="30">نص ساعة</option>
+            <option value="60">ساعة</option>
+          </select>
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn-primary" onClick={save} disabled={busy !== null || !url || !key}>
+            حفظ الإعدادات
+          </button>
+          <button
+            className="btn-outline"
+            onClick={syncNow}
+            disabled={busy !== null || !(state.status === 'ready' && state.data.configured)}
+          >
+            زامِن دلوقتي
+          </button>
+        </div>
+        {status.last_success && (
+          <p className="text-sm text-emerald-700">
+            آخر مزامنة ناجحة: {new Date(status.last_success).toLocaleString('ar-EG')}
+            {status.rows ? ` (${status.rows} سجل)` : ''}
+          </p>
+        )}
+        {status.error && <p className="text-sm font-semibold text-brick">آخر محاولة فشلت: {status.error}</p>}
+      </div>
     </section>
   );
 }

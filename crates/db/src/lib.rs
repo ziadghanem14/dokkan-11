@@ -5,6 +5,7 @@
 pub mod audit;
 pub mod import;
 pub mod master;
+pub mod mirror;
 pub mod models;
 pub mod payments;
 pub mod permissions;
