@@ -1,5 +1,5 @@
-import { Minus, Plus, Printer, Search, ShoppingCart, Trash2 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { CheckCircle2, Minus, Plus, Search, ShoppingCart, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
   get,
@@ -9,7 +9,7 @@ import {
   type PostedInvoice,
   type StockPosition,
 } from '../api';
-import { Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '../components/ui';
+import { Empty, ErrorBox, Field, Loading, PageHeader } from '../components/ui';
 import { useSession } from '../context';
 import { Decimal, addDaysIso, money, previewTotals, qty, todayIso } from '../format';
 import { useLoad } from '../hooks';
@@ -62,7 +62,14 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
   const [tableTax, setTableTax] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [posted, setPosted] = useState<{ invoice: PostedInvoice; lines: CartLine[]; offline?: boolean } | null>(null);
+  const [success, setSuccess] = useState<{ total: string; number: string; offline?: boolean } | null>(null);
+
+  // Success popup dismisses itself; no button press between sales.
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(() => setSuccess(null), 2000);
+    return () => clearTimeout(timer);
+  }, [success]);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const { state, reload } = useLoad(async () => {
@@ -201,7 +208,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
       })),
     };
     const finish = (invoice: PostedInvoice, offline: boolean) => {
-      setPosted({ invoice, lines: cart, offline });
+      setSuccess({ total: invoice.total, number: invoice.sequence > 0 ? `#${invoice.sequence}` : invoice.document_number, offline });
       setCart([]);
       setInvoiceDiscountType('none');
       setInvoiceDiscountValue('');
@@ -218,7 +225,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
       void reload();
     } catch (err) {
       if (kind === 'sale' && err instanceof ApiError && err.status === 0) {
-        // Offline sale: queue it, print a local receipt, sync later.
+        // Offline sale: queue it, show success, sync later.
         const queued = queueSale(payload);
         finish(
           {
@@ -253,7 +260,6 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
 
   const positionOf = (itemId: string) =>
     state.data.positions.find((p) => p.item_id === itemId);
-  const partyName = state.data.parties.find((p) => p.id === partyId)?.name;
 
   return (
     <div>
@@ -588,73 +594,20 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
         </section>
       </div>
 
-      {posted && (
-        <Modal title="اتسجلت الفاتورة" onClose={() => setPosted(null)}>
-          <div id="receipt" className="mx-auto max-w-[80mm] text-sm">
-            <p className="text-center text-lg font-bold">دكان</p>
-            <p className="text-center text-stone-500">
-              {titles.receipt} — {posted.invoice.document_number}
-            </p>
-            <p className="text-center text-stone-500">{businessDate}</p>
-            {posted.offline && (
-              <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-center text-xs font-semibold text-amber-800">
-                فاتورة أوفلاين — هتتزامن برقم رسمي لما النت يرجع
+      {success && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/15">
+          <div className="animate-pop-in flex flex-col items-center gap-1.5 rounded-3xl bg-white px-12 py-8 text-center shadow-2xl">
+            <CheckCircle2 className="h-16 w-16 text-brand-700" strokeWidth={1.6} />
+            <p className="text-2xl font-extrabold">{kind === 'sale' ? 'تم البيع' : kind === 'purchase' ? 'تم تسجيل الشراء ودخل المخزن' : 'تم تسجيل المرتجع'}</p>
+            <p className="text-3xl font-extrabold tabular-nums text-brand-800">{money(success.total)}</p>
+            <p className="text-sm tabular-nums text-stone-400" dir="ltr">{success.number}</p>
+            {success.offline && (
+              <p className="mt-1 rounded-full bg-amber-50 px-3 py-1 text-[13px] font-semibold text-amber-800">
+                أوفلاين — هتتزامن لما النت يرجع
               </p>
             )}
-            {partyName && <p className="mt-1 text-center">{isSale ? 'العميل' : 'المورد'}: {partyName}</p>}
-            <table className="mt-3 w-full">
-              <tbody>
-                {posted.lines.map((line) => (
-                  <tr key={line.key} className="border-b border-dashed border-stone-200">
-                    <td className="py-1.5">
-                      {line.detail.item.name}
-                      <span className="block text-xs text-stone-500">
-                        {qty(line.quantity)} {line.unitName} × {money(line.unitPrice)}
-                      </span>
-                    </td>
-                    <td className="py-1.5 text-end font-semibold">
-                      {money(new Decimal(line.quantity || '0').times(line.unitPrice || '0'))}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <dl className="mt-3 space-y-1">
-              <div className="flex justify-between">
-                <dt>قبل الضريبة</dt>
-                <dd>{money(posted.invoice.net)}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt>الضريبة</dt>
-                <dd>{money(posted.invoice.tax)}</dd>
-              </div>
-              {new Decimal(posted.invoice.invoice_discount).gt(0) && (
-                <div className="flex justify-between">
-                  <dt>خصم الفاتورة</dt>
-                  <dd>-{money(posted.invoice.invoice_discount)}</dd>
-                </div>
-              )}
-              <div className="flex justify-between border-t border-stone-300 pt-1.5 text-base font-bold">
-                <dt>الإجمالي</dt>
-                <dd>{money(posted.invoice.total)}</dd>
-              </div>
-              <div className="flex justify-between">
-                <dt>طريقة الدفع</dt>
-                <dd>{settlement === 'cash' ? 'نقدي' : 'آجل'}</dd>
-              </div>
-            </dl>
-            <p className="mt-3 text-center text-xs text-stone-500">شكرًا لتعاملكم معنا</p>
           </div>
-          <div className="mt-5 flex gap-2">
-            <button className="btn-primary flex-1" onClick={() => window.print()}>
-              <Printer className="h-4 w-4" />
-              طباعة الريسيت
-            </button>
-            <button className="btn-ghost" onClick={() => setPosted(null)}>
-              فاتورة جديدة
-            </button>
-          </div>
-        </Modal>
+        </div>
       )}
     </div>
   );
