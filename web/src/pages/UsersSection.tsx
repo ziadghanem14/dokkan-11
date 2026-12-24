@@ -156,7 +156,6 @@ export default function UsersSection() {
       {editing && (
         <EditUser
           user={editing}
-          onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
             session.toast('اتحفظت الصلاحيات وبتشتغل فورًا');
@@ -218,12 +217,12 @@ function PermissionCheckboxes({
   );
 }
 
-function overridesFromSelection(role: string, selected: Set<string>): Record<string, boolean> {
-  const defaults = new Set(ROLE_DEFAULTS[role] ?? []);
+function overridesFromSelection(_role: string, selected: Set<string>): Record<string, boolean> {
+  // Send every key explicitly. A diff against role defaults breaks the
+  // moment frontend and backend defaults drift: checking a box the UI
+  // thinks is default sends nothing and the save silently does nothing.
   const overrides: Record<string, boolean> = {};
-  for (const [key] of PERMISSION_LABELS) {
-    if (selected.has(key) !== defaults.has(key)) overrides[key] = selected.has(key);
-  }
+  for (const [key] of PERMISSION_LABELS) overrides[key] = selected.has(key);
   return overrides;
 }
 
@@ -302,48 +301,63 @@ function CreateUser({ onClose, onCreated }: { onClose: () => void; onCreated: ()
 
 function EditUser({
   user,
-  onClose,
   onSaved,
 }: {
   user: ManagedUser;
-  onClose: () => void;
   onSaved: () => void;
 }) {
   const [name, setName] = useState(user.name);
   const [role, setRole] = useState(user.role);
   const [selected, setSelected] = useState<Set<string>>(new Set(user.effective_permissions));
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
 
-  function changeRole(next: string) {
-    setRole(next);
-    setSelected(new Set(ROLE_DEFAULTS[next] ?? []));
-  }
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    setBusy(true);
+  // Every toggle saves immediately and the checkboxes are then set from
+  // the server response, so what is on screen is what is stored. There
+  // is no save button to miss below the fold.
+  async function persist(nextRole: string, nextSelected: Set<string>, nextName: string) {
+    setSaveState('saving');
     setError(null);
     try {
-      await patch(`/users/${user.id}`, {
-        name,
-        role,
-        permissions: overridesFromSelection(role, selected),
+      const updated = await patch<ManagedUser>(`/users/${user.id}`, {
+        name: nextName,
+        role: nextRole,
+        permissions: overridesFromSelection(nextRole, nextSelected),
       });
-      onSaved();
+      setRole(updated.role);
+      setSelected(new Set(updated.effective_permissions));
+      setSaveState('saved');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'مشكلة في الحفظ');
-    } finally {
-      setBusy(false);
+      setSaveState('idle');
     }
   }
 
+  function changeRole(next: string) {
+    const defaults = new Set(ROLE_DEFAULTS[next] ?? []);
+    setRole(next);
+    setSelected(defaults);
+    void persist(next, defaults, name);
+  }
+
+  function changeSelected(next: Set<string>) {
+    setSelected(next);
+    void persist(role, next, name);
+  }
+
   return (
-    <Modal title={`صلاحيات ${user.name || user.email}`} onClose={onClose}>
-      <form onSubmit={submit} className="space-y-4">
+    <Modal title={`صلاحيات ${user.name || user.email}`} onClose={onSaved} wide>
+      <div className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="الاسم">
-            <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
+            <input
+              className="input"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onBlur={() => {
+                if (name !== user.name) void persist(role, selected, name);
+              }}
+            />
           </Field>
           <Field label="الدور (بيغيّر الافتراضي)">
             <select className="input" value={role} onChange={(e) => changeRole(e.target.value)}>
@@ -353,15 +367,24 @@ function EditUser({
             </select>
           </Field>
         </div>
-        <PermissionCheckboxes role={role} selected={selected} onChange={setSelected} />
-        {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
-        <div className="flex gap-2">
-          <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? 'جاري الحفظ…' : 'حفظ الصلاحيات'}
+        <p className="text-sm text-stone-500">
+          كل علامة بتتحفظ في لحظتها، مفيش زرار حفظ تدوسه.
+        </p>
+        <PermissionCheckboxes role={role} selected={selected} onChange={changeSelected} />
+        {error && (
+          <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">
+            {error}
+          </p>
+        )}
+        <div className="sticky bottom-0 flex items-center gap-3 bg-white py-2">
+          <button type="button" className="btn-primary" onClick={onSaved}>
+            إغلاق
           </button>
-          <button type="button" className="btn-ghost" onClick={onClose}>إلغاء</button>
+          <span className="text-sm font-semibold text-brand-700" aria-live="polite">
+            {saveState === 'saving' ? 'بيتحفظ…' : saveState === 'saved' ? 'اتحفظت ✓' : ''}
+          </span>
         </div>
-      </form>
+      </div>
     </Modal>
   );
 }
