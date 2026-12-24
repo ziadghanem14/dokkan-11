@@ -52,6 +52,11 @@ pub fn role_defaults(role: &str) -> BTreeSet<&'static str> {
             "settings",
             "backup",
             "period_lock",
+            "sales_history",
+            "void_invoice",
+            "stock_adjust",
+            "drawer",
+            "below_cost",
         ],
         "cashier" => &[
             "sell",
@@ -62,6 +67,7 @@ pub fn role_defaults(role: &str) -> BTreeSet<&'static str> {
             "installments",
             "shift",
             "stock",
+            "sales_history",
         ],
         "accountant" => &[
             "parties",
@@ -72,6 +78,8 @@ pub fn role_defaults(role: &str) -> BTreeSet<&'static str> {
             "stock",
             "reports",
             "period_lock",
+            "sales_history",
+            "stock_adjust",
         ],
         _ => &[],
     };
@@ -136,6 +144,21 @@ pub fn sanitize_overrides(input: &Value) -> Result<Value, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn role_defaults_cover_new_permissions() {
+        // Frontend ROLE_DEFAULTS mirrors these; drift here makes the
+        // owner's checkbox save silently not take effect for new keys.
+        let admin = role_defaults("admin");
+        for key in ALL_PERMISSIONS {
+            if *key != "users" {
+                assert!(admin.contains(key), "admin missing {key}");
+            }
+        }
+        assert!(role_defaults("cashier").contains("sales_history"));
+        assert!(role_defaults("accountant").contains("sales_history"));
+        assert!(role_defaults("accountant").contains("stock_adjust"));
+    }
 
     #[test]
     fn owner_always_has_everything() {

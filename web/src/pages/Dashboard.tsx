@@ -10,7 +10,7 @@ interface DashboardData {
   items: Item[];
   parties: Party[];
   positions: StockPosition[];
-  aging: Aging;
+  aging: Aging | null;
   shortages: Shortage[];
 }
 
@@ -22,8 +22,8 @@ export default function Dashboard() {
       get<Item[]>('/items'),
       get<Party[]>('/parties'),
       get<StockPosition[]>(`/stock/positions?warehouse_id=${session.warehouseId}`),
-      get<Aging>(`/aging?as_of=${todayIso()}`),
-      get<Shortage[]>(`/stock/shortages?warehouse_id=${session.warehouseId}`),
+      get<Aging>(`/aging?as_of=${todayIso()}`).catch(() => null),
+      get<Shortage[]>(`/stock/shortages?warehouse_id=${session.warehouseId}`).catch(() => []),
     ]);
     return { cashBalance: cash?.balance ?? null, items, parties, positions, aging, shortages };
   }, [session.warehouseId]);
@@ -58,16 +58,20 @@ export default function Dashboard() {
       icon: Boxes,
       accent: 'bg-brand-50 text-brand-700',
     },
-    {
-      label: 'مستحقات عند العملاء',
-      value: money(aging.total),
-      hint:
-        new Decimal(aging.overdue).gt(0)
-          ? `منها ${money(aging.overdue)} متأخرة عن ميعادها`
-          : 'مفيش مبالغ متأخرة',
-      icon: HandCoins,
-      accent: new Decimal(aging.overdue).gt(0) ? 'bg-red-50 text-brick' : 'bg-amber-50 text-amber2',
-    },
+    ...(aging
+      ? [
+          {
+            label: 'مستحقات عند العملاء',
+            value: money(aging.total),
+            hint:
+              new Decimal(aging.overdue).gt(0)
+                ? `منها ${money(aging.overdue)} متأخرة عن ميعادها`
+                : 'مفيش مبالغ متأخرة',
+            icon: HandCoins,
+            accent: new Decimal(aging.overdue).gt(0) ? 'bg-red-50 text-brick' : 'bg-amber-50 text-amber2',
+          },
+        ]
+      : []),
     {
       label: 'الأصناف',
       value: String(items.length),
@@ -179,32 +183,34 @@ export default function Dashboard() {
           )}
         </section>
 
-        <section className="card p-5">
-          <h2 className="mb-4 font-bold">أعمار ديون العملاء</h2>
-          <dl className="space-y-2.5 text-sm">
-            {[
-              ['لسه ما استحققتش', aging.current],
-              ['متأخرة 1–30 يوم', aging.days_1_30],
-              ['متأخرة 31–60 يوم', aging.days_31_60],
-              ['متأخرة 61–90 يوم', aging.days_61_90],
-              ['متأخرة أكتر من 90 يوم', aging.over_90],
-            ].map(([label, value]) => (
-              <div key={label} className="flex items-center justify-between">
-                <dt className="text-stone-500">{label}</dt>
-                <dd className={`font-semibold ${new Decimal(value).gt(0) && label !== 'لسه ما استحققتش' ? 'text-brick' : ''}`}>
-                  {money(value)}
-                </dd>
+        {aging && (
+          <section className="card p-5">
+            <h2 className="mb-4 font-bold">أعمار ديون العملاء</h2>
+            <dl className="space-y-2.5 text-sm">
+              {[
+                ['لسه ما استحققتش', aging.current],
+                ['متأخرة 1–30 يوم', aging.days_1_30],
+                ['متأخرة 31–60 يوم', aging.days_31_60],
+                ['متأخرة 61–90 يوم', aging.days_61_90],
+                ['متأخرة أكتر من 90 يوم', aging.over_90],
+              ].map(([label, value]) => (
+                <div key={label} className="flex items-center justify-between">
+                  <dt className="text-stone-500">{label}</dt>
+                  <dd className={`font-semibold ${new Decimal(value).gt(0) && label !== 'لسه ما استحققتش' ? 'text-brick' : ''}`}>
+                    {money(value)}
+                  </dd>
+                </div>
+              ))}
+              <div className="flex items-center justify-between border-t border-stone-100 pt-2.5">
+                <dt className="font-bold">الإجمالي</dt>
+                <dd className="font-bold">{money(aging.total)}</dd>
               </div>
-            ))}
-            <div className="flex items-center justify-between border-t border-stone-100 pt-2.5">
-              <dt className="font-bold">الإجمالي</dt>
-              <dd className="font-bold">{money(aging.total)}</dd>
-            </div>
-          </dl>
-          <button className="btn-ghost mt-3 !px-2" onClick={() => session.navigate('reports')}>
-            كشف حساب وتفاصيل الديون
-          </button>
-        </section>
+            </dl>
+            <button className="btn-ghost mt-3 !px-2" onClick={() => session.navigate('reports')}>
+              كشف حساب وتفاصيل الديون
+            </button>
+          </section>
+        )}
       </div>
     </div>
   );

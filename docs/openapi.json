@@ -1649,6 +1649,16 @@
           }
         }
       }
+    },
+    "/cash-balance": {
+      "get": {
+        "summary": "Drawer cash balance (account 101)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
     }
   },
   "components": {

@@ -326,12 +326,16 @@ export default function App() {
           </div>
 
           <nav className="flex-1 space-y-1 overflow-y-auto" aria-label="التنقل الرئيسي">
-            {NAV.filter(
-              (item) =>
-                !item.permission ||
-                !session.me.permissions ||
-                session.me.permissions.includes(item.permission),
-            ).map((item) => (
+            {NAV.filter((item) => {
+              const permissions = session.me.permissions;
+              if (!permissions) return true;
+              if (item.page === 'settings') {
+                return ['settings', 'users', 'backup', 'period_lock'].some((key) =>
+                  permissions.includes(key),
+                );
+              }
+              return !item.permission || permissions.includes(item.permission);
+            }).map((item) => (
               <button
                 key={item.page}
                 onClick={() => setPage(item.page)}
