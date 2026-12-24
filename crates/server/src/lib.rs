@@ -407,6 +407,17 @@ async fn create_user(
             &body.permissions,
         )
         .await?;
+    state
+        .db
+        .log_audit(
+            user.company_id,
+            Some(user.user_id),
+            "user.created",
+            "user",
+            Some(created.id),
+            serde_json::json!({ "name": created.name, "email": created.email, "role": created.role }),
+        )
+        .await;
     Ok(Json(user_json(&created)))
 }
 
@@ -430,6 +441,23 @@ async fn update_user(
         .db
         .update_user(user.company_id, user.user_id, target_id, &body)
         .await?;
+    state
+        .db
+        .log_audit(
+            user.company_id,
+            Some(user.user_id),
+            "user.updated",
+            "user",
+            Some(updated.id),
+            serde_json::json!({
+                "name": updated.name,
+                "email": updated.email,
+                "role": updated.role,
+                "is_active": updated.is_active,
+                "permissions": updated.permissions,
+            }),
+        )
+        .await;
     Ok(Json(user_json(&updated)))
 }
 
@@ -453,7 +481,49 @@ async fn reset_user_password(
         .db
         .reset_user_password(user.company_id, target_id, &password_hash)
         .await?;
+    state
+        .db
+        .log_audit(
+            user.company_id,
+            Some(user.user_id),
+            "user.password_reset",
+            "user",
+            Some(target_id),
+            serde_json::json!({}),
+        )
+        .await;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct AuditQuery {
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    user_id: Option<Uuid>,
+    action: Option<String>,
+}
+
+async fn list_audit_log(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<AuditQuery>,
+) -> ApiResult<Vec<dokkan_db::audit::AuditEntry>> {
+    // The users permission is owner-only and never grantable, which
+    // makes this screen owner-only by construction.
+    user.require_permission("users")?;
+    Ok(Json(
+        state
+            .db
+            .list_audit_log(
+                user.company_id,
+                query.from,
+                query.to,
+                query.user_id,
+                query.action.as_deref().filter(|a| !a.is_empty()),
+                300,
+            )
+            .await?,
+    ))
 }
 
 async fn list_reps(State(state): State<AppState>, user: AuthUser) -> ApiResult<Vec<String>> {
@@ -520,7 +590,19 @@ async fn create_party(
     Json(body): Json<NewParty>,
 ) -> ApiResult<dokkan_db::models::Party> {
     user.require_permission("parties")?;
-    Ok(Json(state.db.create_party(user.company_id, &body).await?))
+    let party = state.db.create_party(user.company_id, &body).await?;
+    state
+        .db
+        .log_audit(
+            user.company_id,
+            Some(user.user_id),
+            "party.created",
+            "party",
+            Some(party.id),
+            serde_json::json!({ "name": party.name, "kind": party.kind }),
+        )
+        .await;
+    Ok(Json(party))
 }
 
 #[derive(Deserialize)]
@@ -556,12 +638,22 @@ async fn update_party(
     Json(body): Json<UpdateParty>,
 ) -> ApiResult<dokkan_db::models::Party> {
     user.require_permission("parties")?;
-    Ok(Json(
-        state
-            .db
-            .update_party(user.company_id, party_id, &body)
-            .await?,
-    ))
+    let party = state
+        .db
+        .update_party(user.company_id, party_id, &body)
+        .await?;
+    state
+        .db
+        .log_audit(
+            user.company_id,
+            Some(user.user_id),
+            "party.updated",
+            "party",
+            Some(party.id),
+            serde_json::json!({ "name": party.name, "kind": party.kind, "is_active": party.is_active }),
+        )
+        .await;
+    Ok(Json(party))
 }
 
 async fn create_item(
@@ -570,7 +662,26 @@ async fn create_item(
     Json(body): Json<NewItem>,
 ) -> ApiResult<dokkan_db::models::ItemDetail> {
     user.require_permission("items")?;
-    Ok(Json(state.db.create_item(user.company_id, &body).await?))
+    let detail = state.db.create_item(user.company_id, &body).await?;
+    state
+        .db
+        .log_audit(
+            user.company_id,
+            Some(user.user_id),
+            "item.created",
+            "item",
+            Some(detail.item.id),
+            serde_json::json!({
+                "name": detail.item.name,
+                "sku": detail.item.sku,
+                "prices": detail.units.iter().map(|u| serde_json::json!({
+                    "unit": u.name,
+                    "price": u.selling_price.map(|p| p.to_string()),
+                })).collect::<Vec<_>>(),
+            }),
+        )
+        .await;
+    Ok(Json(detail))
 }
 
 async fn update_item(
@@ -580,12 +691,30 @@ async fn update_item(
     Json(body): Json<UpdateItem>,
 ) -> ApiResult<dokkan_db::models::ItemDetail> {
     user.require_permission("items")?;
-    Ok(Json(
-        state
-            .db
-            .update_item(user.company_id, item_id, &body)
-            .await?,
-    ))
+    let detail = state
+        .db
+        .update_item(user.company_id, item_id, &body)
+        .await?;
+    state
+        .db
+        .log_audit(
+            user.company_id,
+            Some(user.user_id),
+            "item.updated",
+            "item",
+            Some(detail.item.id),
+            serde_json::json!({
+                "name": detail.item.name,
+                "sku": detail.item.sku,
+                "is_active": detail.item.is_active,
+                "prices": detail.units.iter().map(|u| serde_json::json!({
+                    "unit": u.name,
+                    "price": u.selling_price.map(|p| p.to_string()),
+                })).collect::<Vec<_>>(),
+            }),
+        )
+        .await;
+    Ok(Json(detail))
 }
 
 async fn list_items(
@@ -891,9 +1020,20 @@ async fn create_backup(State(state): State<AppState>, user: AuthUser) -> ApiResu
         ],
     )
     .await?;
-    backup_info(&path)
-        .map(Json)
-        .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "backup file missing"))
+    let info = backup_info(&path)
+        .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "backup file missing"))?;
+    state
+        .db
+        .log_audit(
+            user.company_id,
+            Some(user.user_id),
+            "backup.created",
+            "backup",
+            None,
+            serde_json::json!({ "filename": info.filename }),
+        )
+        .await;
+    Ok(Json(info))
 }
 
 async fn list_backups(
@@ -951,6 +1091,17 @@ async fn restore_backup(
     .await?;
     // An older backup may predate newer migrations.
     state.db.migrate().await?;
+    state
+        .db
+        .log_audit(
+            user.company_id,
+            Some(user.user_id),
+            "backup.restored",
+            "backup",
+            None,
+            serde_json::json!({ "filename": name }),
+        )
+        .await;
     Ok(Json(serde_json::json!({ "restored": name })))
 }
 
@@ -1360,12 +1511,22 @@ async fn open_shift(
     Json(body): Json<OpenShift>,
 ) -> ApiResult<dokkan_db::phase7::Shift> {
     user.require_permission("shift")?;
-    Ok(Json(
-        state
-            .db
-            .open_shift(user.company_id, Some(user.user_id), &body)
-            .await?,
-    ))
+    let shift = state
+        .db
+        .open_shift(user.company_id, Some(user.user_id), &body)
+        .await?;
+    state
+        .db
+        .log_audit(
+            user.company_id,
+            Some(user.user_id),
+            "shift.opened",
+            "shift",
+            Some(shift.id),
+            serde_json::json!({ "opening_cash": shift.opening_cash.to_string() }),
+        )
+        .await;
+    Ok(Json(shift))
 }
 
 async fn close_shift(
@@ -1375,12 +1536,26 @@ async fn close_shift(
     Json(body): Json<CloseShift>,
 ) -> ApiResult<dokkan_db::phase7::Shift> {
     user.require_permission("shift")?;
-    Ok(Json(
-        state
-            .db
-            .close_shift(user.company_id, shift_id, Some(user.user_id), &body)
-            .await?,
-    ))
+    let shift = state
+        .db
+        .close_shift(user.company_id, shift_id, Some(user.user_id), &body)
+        .await?;
+    state
+        .db
+        .log_audit(
+            user.company_id,
+            Some(user.user_id),
+            "shift.closed",
+            "shift",
+            Some(shift.id),
+            serde_json::json!({
+                "expected_cash": shift.expected_cash.map(|v| v.to_string()),
+                "counted_cash": shift.counted_cash.map(|v| v.to_string()),
+                "difference": shift.difference.map(|v| v.to_string()),
+            }),
+        )
+        .await;
+    Ok(Json(shift))
 }
 
 async fn list_shifts(
@@ -1539,6 +1714,7 @@ pub fn router(state: AppState) -> Router {
         .route("/users/{user_id}", patch(update_user))
         .route("/users/{user_id}/reset-password", post(reset_user_password))
         .route("/reps", get(list_reps))
+        .route("/audit-log", get(list_audit_log))
         .route(
             "/installments",
             get(list_installment_plans).post(create_installment_plan),

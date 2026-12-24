@@ -18,6 +18,7 @@ export type Page =
   | 'stock'
   | 'reports'
   | 'import'
+  | 'audit_log'
   | 'settings';
 
 export interface Session {

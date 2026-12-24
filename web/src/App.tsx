@@ -22,6 +22,7 @@ import {
   Clock3,
   Receipt,
   XCircle,
+  ScrollText,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -47,6 +48,7 @@ import Cheques from './pages/Cheques';
 import Shift from './pages/Shift';
 import Installments from './pages/Installments';
 import SalesHistory from './pages/SalesHistory';
+import AuditLog from './pages/AuditLog';
 import logo from './assets/logo.png';
 import { BUILD } from './build';
 import ImportPage from './pages/Import';
@@ -72,6 +74,7 @@ const NAV: Array<{ page: Page; label: string; icon: typeof LayoutDashboard; perm
   { page: 'stock', label: 'المخزون', icon: Boxes, permission: 'stock' },
   { page: 'reports', label: 'التقارير', icon: BarChart3, permission: 'reports' },
   { page: 'import', label: 'الاستيراد والترحيل', icon: Upload, permission: 'import' },
+  { page: 'audit_log', label: 'سجل النشاط', icon: ScrollText, permission: 'users' },
   { page: 'settings', label: 'الإعدادات', icon: SettingsIcon },
 ];
 
@@ -452,6 +455,7 @@ export default function App() {
             {page === 'stock' && <Stock />}
             {page === 'reports' && <Reports />}
             {page === 'import' && <ImportPage />}
+            {page === 'audit_log' && <AuditLog />}
             {page === 'settings' && <Settings />}
           </main>
         </div>
