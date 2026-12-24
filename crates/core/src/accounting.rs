@@ -3,9 +3,11 @@
 //! The shop owner never sees these; they exist so trial balance, profit
 //! and VAT reports come out right underneath the simple UI.
 //!
-//! Phase 1A covers sale and purchase invoices. Phase 1B adds returns,
-//! receipts/payments, expenses, stock adjustments and transfers — each
-//! needs accountant sign-off on the 10 written scenarios (roadmap §1).
+//! Covers sale/purchase invoices, returns, receipts/payments, expenses,
+//! other income, stock-count adjustments and cheque movements. Each entry
+//! type still needs accountant sign-off on the 10 written scenarios
+//! (roadmap §1) before commercial release — the shapes here are the
+//! standard textbook ones, not a substitute for that review.
 
 use crate::invoice::InvoiceTotals;
 use rust_decimal::Decimal;
@@ -20,7 +22,14 @@ pub enum Account {
     Payables,
     VatOutput,
     SalesRevenue,
+    SalesReturns,
+    OtherIncome,
     Cogs,
+    OperatingExpenses,
+    InventoryAdjustment,
+    NotesReceivable,
+    NotesPayable,
+    TableTaxPayable,
     RoundingDifference,
 }
 
@@ -34,7 +43,14 @@ impl Account {
             Account::Payables => "201",
             Account::VatOutput => "202",
             Account::SalesRevenue => "401",
+            Account::SalesReturns => "402",
+            Account::OtherIncome => "403",
             Account::Cogs => "501",
+            Account::OperatingExpenses => "503",
+            Account::InventoryAdjustment => "504",
+            Account::NotesReceivable => "105",
+            Account::NotesPayable => "203",
+            Account::TableTaxPayable => "204",
             Account::RoundingDifference => "502",
         }
     }
@@ -48,7 +64,14 @@ impl Account {
             Account::Payables => "الموردين",
             Account::VatOutput => "ضريبة مخرجات",
             Account::SalesRevenue => "إيرادات المبيعات",
+            Account::SalesReturns => "مرتجعات المبيعات",
+            Account::OtherIncome => "إيرادات أخرى",
             Account::Cogs => "تكلفة البضاعة المباعة",
+            Account::OperatingExpenses => "مصروفات تشغيل",
+            Account::InventoryAdjustment => "تسوية جرد",
+            Account::NotesReceivable => "أوراق قبض",
+            Account::NotesPayable => "أوراق دفع",
+            Account::TableTaxPayable => "ضريبة جدول مستحقة",
             Account::RoundingDifference => "فروق تقريب",
         }
     }
@@ -193,13 +216,15 @@ pub fn sales_invoice_entry(
         JournalLine::debit(debit_account, totals.total),
         JournalLine::credit(Account::SalesRevenue, totals.net),
         JournalLine::credit(Account::VatOutput, totals.tax),
+        JournalLine::credit(Account::TableTaxPayable, totals.table_tax),
         JournalLine::debit(Account::Cogs, cogs_total),
         JournalLine::credit(Account::Inventory, cogs_total),
     ])
 }
 
 /// Purchase invoice entry, assuming input VAT is recoverable:
-/// Dr Inventory (net), Dr VatInput (tax), Cr Cash/Payables (total).
+/// Dr Inventory (net + table tax, capitalized into cost), Dr VatInput
+/// (tax), Cr Cash/Payables (total).
 /// If VAT is not recoverable for a given supplier/item, the caller must
 /// pass totals with the tax folded into net — that policy decision is
 /// Phase 1B / accountant territory.
@@ -212,10 +237,137 @@ pub fn purchase_invoice_entry(
         Settlement::Credit => Account::Payables,
     };
     JournalEntry::new(vec![
-        JournalLine::debit(Account::Inventory, totals.net),
+        JournalLine::debit(Account::Inventory, totals.net + totals.table_tax),
         JournalLine::debit(Account::VatInput, totals.tax),
         JournalLine::credit(credit_account, totals.total),
     ])
+}
+
+/// Sales return: reverse revenue and output VAT, refund cash or reduce
+/// receivables, and put goods back into inventory at the cost they left
+/// with (`return_cost`, from the original sale — see roadmap review: this
+/// choice vs current average needs accountant sign-off).
+/// Dr SalesReturns (net), Dr VatOutput (tax), Cr Cash/Receivables (total),
+/// Dr Inventory / Cr COGS (return_cost).
+pub fn sales_return_entry(
+    totals: &InvoiceTotals,
+    settlement: Settlement,
+    return_cost: Decimal,
+) -> Result<JournalEntry, AccountingError> {
+    let credit_account = match settlement {
+        Settlement::Cash => Account::Cash,
+        Settlement::Credit => Account::Receivables,
+    };
+    JournalEntry::new(vec![
+        JournalLine::debit(Account::SalesReturns, totals.net),
+        JournalLine::debit(Account::VatOutput, totals.tax),
+        JournalLine::debit(Account::TableTaxPayable, totals.table_tax),
+        JournalLine::credit(credit_account, totals.total),
+        JournalLine::debit(Account::Inventory, return_cost),
+        JournalLine::credit(Account::Cogs, return_cost),
+    ])
+}
+
+/// Purchase return: Dr Cash/Payables (total), Cr Inventory (net),
+/// Cr VatInput (tax). Assumes the goods leave at the invoiced net value;
+/// if average cost has moved since purchase, the difference belongs in
+/// InventoryAdjustment and is the caller's/accountant's call.
+pub fn purchase_return_entry(
+    totals: &InvoiceTotals,
+    settlement: Settlement,
+) -> Result<JournalEntry, AccountingError> {
+    let debit_account = match settlement {
+        Settlement::Cash => Account::Cash,
+        Settlement::Credit => Account::Payables,
+    };
+    JournalEntry::new(vec![
+        JournalLine::debit(debit_account, totals.total),
+        JournalLine::credit(Account::Inventory, totals.net + totals.table_tax),
+        JournalLine::credit(Account::VatInput, totals.tax),
+    ])
+}
+
+/// Receipt voucher from a customer (سند قبض): Dr Cash, Cr Receivables.
+pub fn customer_receipt_entry(amount: Decimal) -> Result<JournalEntry, AccountingError> {
+    JournalEntry::new(vec![
+        JournalLine::debit(Account::Cash, amount),
+        JournalLine::credit(Account::Receivables, amount),
+    ])
+}
+
+/// Payment voucher to a supplier (سند صرف): Dr Payables, Cr Cash.
+pub fn supplier_payment_entry(amount: Decimal) -> Result<JournalEntry, AccountingError> {
+    JournalEntry::new(vec![
+        JournalLine::debit(Account::Payables, amount),
+        JournalLine::credit(Account::Cash, amount),
+    ])
+}
+
+/// Operating expense paid cash or on credit:
+/// Dr OperatingExpenses, Cr Cash/Payables.
+pub fn expense_entry(
+    amount: Decimal,
+    settlement: Settlement,
+) -> Result<JournalEntry, AccountingError> {
+    let credit_account = match settlement {
+        Settlement::Cash => Account::Cash,
+        Settlement::Credit => Account::Payables,
+    };
+    JournalEntry::new(vec![
+        JournalLine::debit(Account::OperatingExpenses, amount),
+        JournalLine::credit(credit_account, amount),
+    ])
+}
+
+/// Other income received cash or on credit: Dr Cash/Receivables, Cr OtherIncome.
+pub fn other_income_entry(
+    amount: Decimal,
+    settlement: Settlement,
+) -> Result<JournalEntry, AccountingError> {
+    let debit_account = match settlement {
+        Settlement::Cash => Account::Cash,
+        Settlement::Credit => Account::Receivables,
+    };
+    JournalEntry::new(vec![
+        JournalLine::debit(debit_account, amount),
+        JournalLine::credit(Account::OtherIncome, amount),
+    ])
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StockAdjustmentKind {
+    /// Counted less than book (عجز): Dr InventoryAdjustment, Cr Inventory.
+    Shortage,
+    /// Counted more than book (زيادة): Dr Inventory, Cr InventoryAdjustment.
+    Surplus,
+}
+
+/// Stock-count adjustment at moving-average value (`amount` > 0).
+pub fn stock_adjustment_entry(
+    kind: StockAdjustmentKind,
+    amount: Decimal,
+) -> Result<JournalEntry, AccountingError> {
+    match kind {
+        StockAdjustmentKind::Shortage => JournalEntry::new(vec![
+            JournalLine::debit(Account::InventoryAdjustment, amount),
+            JournalLine::credit(Account::Inventory, amount),
+        ]),
+        StockAdjustmentKind::Surplus => JournalEntry::new(vec![
+            JournalLine::debit(Account::Inventory, amount),
+            JournalLine::credit(Account::InventoryAdjustment, amount),
+        ]),
+    }
+}
+
+/// Net VAT position from journal entries: output VAT owed minus input VAT
+/// recoverable. Positive = payable to the tax authority, negative = credit
+/// carried forward. This is arithmetic on posted entries only; filing
+/// rules and periods are ETA/accountant territory.
+pub fn net_vat_position(entries: &[JournalEntry]) -> Decimal {
+    entries
+        .iter()
+        .map(|e| -e.net_for(Account::VatOutput) - e.net_for(Account::VatInput))
+        .sum()
 }
 
 #[cfg(test)]
@@ -231,8 +383,10 @@ mod tests {
         InvoiceTotals {
             gross: d(net),
             discount: Decimal::ZERO,
+            invoice_discount: Decimal::ZERO,
             net: d(net),
             tax: d(tax),
+            table_tax: Decimal::ZERO,
             total: d(net) + d(tax),
         }
     }
@@ -320,5 +474,85 @@ mod tests {
             JournalEntry::new(vec![both]),
             Err(AccountingError::BothSidesOnOneLine { .. })
         ));
+    }
+
+    #[test]
+    fn sales_return_reverses_sale() {
+        let sale = sales_invoice_entry(&totals("200.00", "28.00"), Settlement::Credit, d("110.00"))
+            .unwrap();
+        let ret = sales_return_entry(&totals("200.00", "28.00"), Settlement::Credit, d("110.00"))
+            .unwrap();
+        // Sale + full return nets every account back to zero except the
+        // revenue/returns pair, which offsets in profit.
+        for account in [
+            Account::Receivables,
+            Account::VatOutput,
+            Account::Cogs,
+            Account::Inventory,
+        ] {
+            assert_eq!(
+                sale.net_for(account) + ret.net_for(account),
+                Decimal::ZERO,
+                "{account:?}"
+            );
+        }
+        assert_eq!(
+            sale.net_for(Account::SalesRevenue) + ret.net_for(Account::SalesReturns),
+            Decimal::ZERO
+        );
+    }
+
+    #[test]
+    fn purchase_return_reverses_purchase() {
+        let buy = purchase_invoice_entry(&totals("1000.00", "140.00"), Settlement::Credit).unwrap();
+        let ret = purchase_return_entry(&totals("1000.00", "140.00"), Settlement::Credit).unwrap();
+        for account in [Account::Inventory, Account::VatInput, Account::Payables] {
+            assert_eq!(
+                buy.net_for(account) + ret.net_for(account),
+                Decimal::ZERO,
+                "{account:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn vouchers_expense_and_income_balance() {
+        let receipt = customer_receipt_entry(d("500")).unwrap();
+        assert_eq!(receipt.net_for(Account::Cash), d("500"));
+        assert_eq!(receipt.net_for(Account::Receivables), d("-500"));
+
+        let payment = supplier_payment_entry(d("700")).unwrap();
+        assert_eq!(payment.net_for(Account::Payables), d("700"));
+        assert_eq!(payment.net_for(Account::Cash), d("-700"));
+
+        let rent = expense_entry(d("3000"), Settlement::Cash).unwrap();
+        assert_eq!(rent.net_for(Account::OperatingExpenses), d("3000"));
+        assert_eq!(rent.net_for(Account::Cash), d("-3000"));
+
+        let income = other_income_entry(d("250"), Settlement::Credit).unwrap();
+        assert_eq!(income.net_for(Account::Receivables), d("250"));
+        assert_eq!(income.net_for(Account::OtherIncome), d("-250"));
+
+        assert!(customer_receipt_entry(Decimal::ZERO).is_err());
+        assert!(expense_entry(d("-1"), Settlement::Cash).is_err());
+    }
+
+    #[test]
+    fn stock_adjustment_both_directions() {
+        let shortage = stock_adjustment_entry(StockAdjustmentKind::Shortage, d("120")).unwrap();
+        assert_eq!(shortage.net_for(Account::Inventory), d("-120"));
+        assert_eq!(shortage.net_for(Account::InventoryAdjustment), d("120"));
+
+        let surplus = stock_adjustment_entry(StockAdjustmentKind::Surplus, d("80")).unwrap();
+        assert_eq!(surplus.net_for(Account::Inventory), d("80"));
+        assert_eq!(surplus.net_for(Account::InventoryAdjustment), d("-80"));
+    }
+
+    #[test]
+    fn net_vat_position_sums_entries() {
+        let buy = purchase_invoice_entry(&totals("1000.00", "140.00"), Settlement::Credit).unwrap();
+        let sale = sales_invoice_entry(&totals("2000.00", "280.00"), Settlement::Cash, d("900.00"))
+            .unwrap();
+        assert_eq!(net_vat_position(&[buy, sale]), d("140.00"));
     }
 }

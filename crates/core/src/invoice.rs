@@ -6,15 +6,21 @@
 //! totals are the sum of rounded lines, so the printed invoice always
 //! adds up exactly.
 //!
-//! Not yet (Phase 1B): invoice-level discount, table tax (ضريبة الجدول).
+//! Invoice-level discount is allocated across lines proportionally to
+//! line net, and each line's VAT is recomputed on its discounted net.
+//! Table tax (ضريبة الجدول) is a caller-supplied percent of discounted
+//! net: rates and taxable base vary by goods category in Egyptian law,
+//! so the percent and base assumption must be confirmed per category by
+//! the accountant — the core only does the arithmetic it is told.
 
 use crate::money::round_money;
 use crate::stock::ItemId;
 use rust_decimal::Decimal;
 use std::fmt;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Discount {
+    #[default]
     None,
     /// Percent of the line gross, 0..=100.
     Percent(Decimal),
@@ -49,9 +55,14 @@ pub struct LineTotals {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct InvoiceTotals {
     pub gross: Decimal,
+    /// Sum of line-level discounts.
     pub discount: Decimal,
+    /// Invoice-level discount, already reflected in `net`/`tax`.
+    pub invoice_discount: Decimal,
     pub net: Decimal,
     pub tax: Decimal,
+    /// Table tax (ضريبة الجدول), included in `total`.
+    pub table_tax: Decimal,
     pub total: Decimal,
 }
 
@@ -162,6 +173,83 @@ pub fn invoice_totals(lines: &[InvoiceLine]) -> Result<InvoiceTotals, InvoiceErr
         totals.total += t.total;
     }
     Ok(totals)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct InvoiceAdjustments {
+    /// Discount on the invoice net subtotal (percent or fixed amount).
+    pub invoice_discount: Discount,
+    /// Table-tax percent of discounted net; zero for most goods.
+    pub table_tax_percent: Decimal,
+}
+
+/// Invoice totals with an invoice-level discount and/or table tax.
+/// With no adjustments this returns exactly `invoice_totals(lines)`.
+pub fn invoice_totals_adjusted(
+    lines: &[InvoiceLine],
+    adjustments: &InvoiceAdjustments,
+) -> Result<InvoiceTotals, InvoiceError> {
+    let base = invoice_totals(lines)?;
+    if adjustments.table_tax_percent < Decimal::ZERO {
+        return Err(InvoiceError::NegativeTaxRate {
+            tax_rate_percent: adjustments.table_tax_percent,
+        });
+    }
+    let invoice_discount = match adjustments.invoice_discount {
+        Discount::None => Decimal::ZERO,
+        Discount::Percent(percent) => {
+            if percent < Decimal::ZERO || percent > Decimal::from(100) {
+                return Err(InvoiceError::InvalidDiscountPercent { percent });
+            }
+            round_money(base.net * percent / Decimal::from(100))
+        }
+        Discount::Amount(amount) => {
+            if amount < Decimal::ZERO || amount > base.net {
+                return Err(InvoiceError::DiscountExceedsGross {
+                    discount: amount,
+                    gross: base.net,
+                });
+            }
+            round_money(amount)
+        }
+    };
+    if invoice_discount == Decimal::ZERO && adjustments.table_tax_percent == Decimal::ZERO {
+        return Ok(base);
+    }
+
+    // Allocate the invoice discount across lines proportionally to line
+    // net; the last line absorbs rounding remainder so allocations sum
+    // exactly to the discount.
+    let line_totals: Vec<LineTotals> =
+        lines.iter().map(|l| l.totals()).collect::<Result<_, _>>()?;
+    let mut net = Decimal::ZERO;
+    let mut tax = Decimal::ZERO;
+    let mut allocated = Decimal::ZERO;
+    for (i, (line, totals)) in lines.iter().zip(&line_totals).enumerate() {
+        let allocation = if base.net == Decimal::ZERO {
+            Decimal::ZERO
+        } else if i + 1 == lines.len() {
+            invoice_discount - allocated
+        } else {
+            let share = round_money(invoice_discount * totals.net / base.net);
+            allocated += share;
+            share
+        };
+        let discounted_net = totals.net - allocation;
+        net += discounted_net;
+        tax += round_money(discounted_net * line.tax_rate_percent / Decimal::from(100));
+    }
+
+    let table_tax = round_money(net * adjustments.table_tax_percent / Decimal::from(100));
+    Ok(InvoiceTotals {
+        gross: base.gross,
+        discount: base.discount,
+        invoice_discount,
+        net,
+        tax,
+        table_tax,
+        total: net + tax + table_tax,
+    })
 }
 
 #[cfg(test)]
@@ -289,5 +377,85 @@ mod tests {
             l.totals(),
             Err(InvoiceError::NegativeTaxRate { .. })
         ));
+    }
+
+    #[test]
+    fn invoice_discount_reduces_net_and_tax() {
+        // Two lines net 200 + 100, 10% invoice discount, 14% VAT.
+        let lines = vec![line("2", "100"), line("1", "100")];
+        let totals = invoice_totals_adjusted(
+            &lines,
+            &InvoiceAdjustments {
+                invoice_discount: Discount::Percent(d("10")),
+                table_tax_percent: d("0"),
+            },
+        )
+        .unwrap();
+        assert_eq!(totals.invoice_discount, d("30.00"));
+        assert_eq!(totals.net, d("270.00"));
+        assert_eq!(totals.tax, d("37.80"));
+        assert_eq!(totals.total, d("307.80"));
+        assert_eq!(totals.net + totals.tax + totals.table_tax, totals.total);
+    }
+
+    #[test]
+    fn invoice_discount_amount_with_mixed_tax_rates() {
+        let mut exempt = line("1", "100");
+        exempt.tax_rate_percent = d("0");
+        let lines = vec![line("1", "100"), exempt];
+        // 20 off net 200: allocated 10/10, VAT only on first line's 90.
+        let totals = invoice_totals_adjusted(
+            &lines,
+            &InvoiceAdjustments {
+                invoice_discount: Discount::Amount(d("20")),
+                table_tax_percent: d("0"),
+            },
+        )
+        .unwrap();
+        assert_eq!(totals.net, d("180.00"));
+        assert_eq!(totals.tax, d("12.60"));
+        assert_eq!(totals.total, d("192.60"));
+    }
+
+    #[test]
+    fn table_tax_added_on_discounted_net() {
+        let lines = vec![line("1", "1000")];
+        let totals = invoice_totals_adjusted(
+            &lines,
+            &InvoiceAdjustments {
+                invoice_discount: Discount::None,
+                table_tax_percent: d("5"),
+            },
+        )
+        .unwrap();
+        assert_eq!(totals.net, d("1000.00"));
+        assert_eq!(totals.tax, d("140.00"));
+        assert_eq!(totals.table_tax, d("50.00"));
+        assert_eq!(totals.total, d("1190.00"));
+    }
+
+    #[test]
+    fn no_adjustments_matches_plain_totals_and_validation() {
+        let lines = vec![line("2", "100")];
+        assert_eq!(
+            invoice_totals_adjusted(&lines, &InvoiceAdjustments::default()).unwrap(),
+            invoice_totals(&lines).unwrap()
+        );
+        assert!(invoice_totals_adjusted(
+            &lines,
+            &InvoiceAdjustments {
+                invoice_discount: Discount::Amount(d("201")),
+                table_tax_percent: d("0"),
+            },
+        )
+        .is_err());
+        assert!(invoice_totals_adjusted(
+            &lines,
+            &InvoiceAdjustments {
+                invoice_discount: Discount::None,
+                table_tax_percent: d("-5"),
+            },
+        )
+        .is_err());
     }
 }

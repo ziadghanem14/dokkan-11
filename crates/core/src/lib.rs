@@ -7,6 +7,12 @@
 //! - Every journal entry is balanced by construction.
 
 pub mod accounting;
+pub mod cheques;
+pub mod documents;
 pub mod invoice;
+pub mod lots;
 pub mod money;
+pub mod parties;
+pub mod pricing;
 pub mod stock;
+pub mod units;

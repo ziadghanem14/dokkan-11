@@ -107,6 +107,7 @@ pub enum StockError {
         available: Decimal,
         requested: Decimal,
     },
+    SameWarehouseTransfer,
 }
 
 impl fmt::Display for StockError {
@@ -128,6 +129,9 @@ impl fmt::Display for StockError {
                 "item {} has {available} available, cannot issue {requested}",
                 item_id.0
             ),
+            StockError::SameWarehouseTransfer => {
+                write!(f, "transfer source and destination are the same warehouse")
+            }
         }
     }
 }
@@ -242,6 +246,80 @@ impl StockLedger {
             ledger.apply(movement)?;
         }
         Ok(ledger)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WarehouseId(pub u64);
+
+/// Stock across warehouses: one ledger per warehouse, so each warehouse
+/// keeps its own moving average. A transfer issues from the source at its
+/// average and receives into the destination at that same cost — total
+/// quantity and total value across warehouses do not change, and no
+/// journal entry is needed while both warehouses share one inventory
+/// account (per-warehouse inventory sub-accounts are an accountant call).
+#[derive(Debug, Clone)]
+pub struct WarehouseStock {
+    policy: NegativeStockPolicy,
+    ledgers: HashMap<WarehouseId, StockLedger>,
+}
+
+impl WarehouseStock {
+    pub fn new(policy: NegativeStockPolicy) -> Self {
+        Self {
+            policy,
+            ledgers: HashMap::new(),
+        }
+    }
+
+    fn ledger_mut(&mut self, warehouse_id: WarehouseId) -> &mut StockLedger {
+        let policy = self.policy;
+        self.ledgers
+            .entry(warehouse_id)
+            .or_insert_with(|| StockLedger::new(policy))
+    }
+
+    pub fn apply(
+        &mut self,
+        warehouse_id: WarehouseId,
+        movement: StockMovement,
+    ) -> Result<MovementOutcome, StockError> {
+        self.ledger_mut(warehouse_id).apply(movement)
+    }
+
+    pub fn position(&self, warehouse_id: WarehouseId, item_id: ItemId) -> StockPosition {
+        self.ledgers
+            .get(&warehouse_id)
+            .map(|l| l.position(item_id))
+            .unwrap_or_else(StockPosition::empty)
+    }
+
+    pub fn total_value(&self) -> Decimal {
+        round_money(self.ledgers.values().map(|l| l.total_value()).sum())
+    }
+
+    /// Move quantity between warehouses at the source average cost.
+    /// Fails without changing anything when the source cannot issue
+    /// (under the Reject policy) or the warehouses are the same.
+    pub fn transfer(
+        &mut self,
+        item_id: ItemId,
+        from: WarehouseId,
+        to: WarehouseId,
+        quantity: Decimal,
+    ) -> Result<MovementOutcome, StockError> {
+        if from == to {
+            return Err(StockError::SameWarehouseTransfer);
+        }
+        // Issue first: under Reject this errors before any state changes.
+        // The matching receipt cannot fail for a positive quantity at a
+        // non-negative average cost, so the pair is effectively atomic.
+        let issued = self.apply(from, StockMovement::outbound(item_id, quantity))?;
+        self.apply(
+            to,
+            StockMovement::inbound(item_id, quantity, issued.unit_cost_applied),
+        )?;
+        Ok(issued)
     }
 }
 
@@ -412,5 +490,37 @@ mod tests {
             .unwrap();
         assert_eq!(back.position.quantity, d("10"));
         assert_eq!(back.position.value(), d("1000.00"));
+    }
+
+    #[test]
+    fn warehouse_transfer_preserves_total_value() {
+        let main = WarehouseId(1);
+        let branch = WarehouseId(2);
+        let mut stock = WarehouseStock::new(NegativeStockPolicy::Reject);
+        stock
+            .apply(main, StockMovement::inbound(ITEM, d("10"), d("100")))
+            .unwrap();
+        stock
+            .apply(branch, StockMovement::inbound(ITEM, d("10"), d("140")))
+            .unwrap();
+        assert_eq!(stock.total_value(), d("2400.00"));
+
+        // Move 4 from main (avg 100) to branch: branch average becomes
+        // (1400 + 400) / 14 = 128.5714, totals unchanged.
+        let moved = stock.transfer(ITEM, main, branch, d("4")).unwrap();
+        assert_eq!(moved.unit_cost_applied, d("100"));
+        assert_eq!(stock.position(main, ITEM).quantity, d("6"));
+        assert_eq!(stock.position(branch, ITEM).quantity, d("14"));
+        assert_eq!(stock.position(branch, ITEM).average_cost, d("128.5714"));
+        assert_eq!(stock.total_value(), d("2400.00"));
+
+        // Over-transfer and same-warehouse transfer change nothing.
+        assert!(stock.transfer(ITEM, main, branch, d("99")).is_err());
+        assert!(matches!(
+            stock.transfer(ITEM, main, main, d("1")),
+            Err(StockError::SameWarehouseTransfer)
+        ));
+        assert_eq!(stock.position(main, ITEM).quantity, d("6"));
+        assert_eq!(stock.total_value(), d("2400.00"));
     }
 }
