@@ -745,3 +745,312 @@ impl Db {
         .await?)
     }
 }
+
+// ---------------------------------------------------------------------------
+// Installment plans (تقسيط حساب عميل)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct InstallmentPlan {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub party_id: Uuid,
+    pub party_name: String,
+    pub total: Decimal,
+    pub down_payment: Decimal,
+    pub interest_percent: Decimal,
+    pub interest_amount: Decimal,
+    pub note: String,
+    pub business_date: NaiveDate,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct InstallmentRow {
+    pub id: Uuid,
+    pub plan_id: Uuid,
+    pub sequence: i32,
+    pub due_date: NaiveDate,
+    pub amount: Decimal,
+    pub paid_amount: Decimal,
+    pub paid_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanWithInstallments {
+    pub plan: InstallmentPlan,
+    pub installments: Vec<InstallmentRow>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewInstallmentPlan {
+    pub party_id: Uuid,
+    /// Amount the customer owes that is being scheduled.
+    pub total: Decimal,
+    pub down_payment: Decimal,
+    pub count: u32,
+    pub interest_percent: Decimal,
+    pub first_due_date: NaiveDate,
+    pub business_date: NaiveDate,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PayInstallment {
+    /// Defaults to the remaining amount of the installment.
+    pub amount: Option<Decimal>,
+    pub business_date: NaiveDate,
+}
+
+impl Db {
+    pub async fn create_installment_plan(
+        &self,
+        company_id: Uuid,
+        created_by: Option<Uuid>,
+        new: &NewInstallmentPlan,
+    ) -> DbResult<PlanWithInstallments> {
+        use dokkan_core::accounting::{Account, JournalLine};
+        use dokkan_core::cheques::installment_schedule;
+
+        if new.count == 0 || new.count > 120 {
+            return Err(DbError::Validation(
+                "عدد الأقساط لازم يكون من 1 لـ 120".into(),
+            ));
+        }
+        let first_due_day = new
+            .first_due_date
+            .signed_duration_since(NaiveDate::default())
+            .num_days();
+        let schedule = installment_schedule(
+            new.total,
+            new.down_payment,
+            new.count,
+            new.interest_percent,
+            first_due_day,
+            30,
+        )
+        .map_err(|e| DbError::Validation(e.to_string()))?;
+        let payable: Decimal = schedule.iter().map(|i| i.amount).sum();
+        let interest_amount = payable - (new.total - new.down_payment);
+
+        let mut tx = self.pool.begin().await?;
+        check_period_lock(&mut tx, company_id, new.business_date).await?;
+        let kind: Option<String> =
+            sqlx::query_scalar("SELECT kind FROM parties WHERE company_id = $1 AND id = $2")
+                .bind(company_id)
+                .bind(new.party_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        match kind.as_deref() {
+            Some("customer") => {}
+            Some(_) => return Err(DbError::Validation("التقسيط للعملاء بس".into())),
+            None => return Err(DbError::NotFound("party")),
+        }
+
+        let plan_id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO installment_plans (id, company_id, party_id, total, down_payment,
+                interest_percent, interest_amount, note, business_date, created_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        )
+        .bind(plan_id)
+        .bind(company_id)
+        .bind(new.party_id)
+        .bind(new.total)
+        .bind(new.down_payment)
+        .bind(new.interest_percent)
+        .bind(interest_amount)
+        .bind(&new.note)
+        .bind(new.business_date)
+        .bind(created_by)
+        .execute(&mut *tx)
+        .await
+        .map_err(DbError::map_conflict)?;
+        for installment in &schedule {
+            let due_date = NaiveDate::default() + chrono::Duration::days(installment.due_day);
+            sqlx::query(
+                "INSERT INTO installments (id, company_id, plan_id, sequence, due_date, amount)
+                 VALUES ($1,$2,$3,$4,$5,$6)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(company_id)
+            .bind(plan_id)
+            .bind(installment.sequence as i32)
+            .bind(due_date)
+            .bind(installment.amount)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        // Interest is added to what the customer owes (income), the down
+        // payment is cash received against the receivable now.
+        let mut lines = Vec::new();
+        if interest_amount > Decimal::ZERO {
+            lines.push(JournalLine::debit(Account::Receivables, interest_amount));
+            lines.push(JournalLine::credit(Account::OtherIncome, interest_amount));
+        }
+        if new.down_payment > Decimal::ZERO {
+            lines.push(JournalLine::debit(Account::Cash, new.down_payment));
+            lines.push(JournalLine::credit(Account::Receivables, new.down_payment));
+        }
+        if !lines.is_empty() {
+            let entry = JournalEntry::new(lines).map_err(|e| DbError::Validation(e.to_string()))?;
+            insert_journal(
+                &mut tx,
+                JournalInsert {
+                    company_id,
+                    business_date: new.business_date,
+                    memo: "خطة تقسيط",
+                    document_type: "installment_plan",
+                    document_id: plan_id,
+                    created_by,
+                    entry: &entry,
+                    party_id: Some(new.party_id),
+                },
+            )
+            .await?;
+        }
+        audit(
+            &mut tx,
+            company_id,
+            created_by,
+            "installment_plan.created",
+            "installment_plan",
+            plan_id,
+            serde_json::json!({ "total": new.total.to_string(), "count": new.count }),
+        )
+        .await?;
+        tx.commit().await?;
+        self.get_installment_plan(company_id, plan_id).await
+    }
+
+    pub async fn get_installment_plan(
+        &self,
+        company_id: Uuid,
+        plan_id: Uuid,
+    ) -> DbResult<PlanWithInstallments> {
+        let plan = sqlx::query_as::<_, InstallmentPlan>(
+            "SELECT p.*, pa.name AS party_name FROM installment_plans p
+               JOIN parties pa ON pa.company_id = p.company_id AND pa.id = p.party_id
+              WHERE p.company_id = $1 AND p.id = $2",
+        )
+        .bind(company_id)
+        .bind(plan_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(DbError::NotFound("installment plan"))?;
+        let installments = sqlx::query_as::<_, InstallmentRow>(
+            "SELECT id, plan_id, sequence, due_date, amount, paid_amount, paid_at
+               FROM installments WHERE company_id = $1 AND plan_id = $2 ORDER BY sequence",
+        )
+        .bind(company_id)
+        .bind(plan_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(PlanWithInstallments { plan, installments })
+    }
+
+    pub async fn list_installment_plans(
+        &self,
+        company_id: Uuid,
+    ) -> DbResult<Vec<PlanWithInstallments>> {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM installment_plans WHERE company_id = $1 ORDER BY created_at DESC LIMIT 100",
+        )
+        .bind(company_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut plans = Vec::with_capacity(ids.len());
+        for id in ids {
+            plans.push(self.get_installment_plan(company_id, id).await?);
+        }
+        Ok(plans)
+    }
+
+    pub async fn pay_installment(
+        &self,
+        company_id: Uuid,
+        installment_id: Uuid,
+        created_by: Option<Uuid>,
+        pay: &PayInstallment,
+    ) -> DbResult<InstallmentRow> {
+        use dokkan_core::accounting::{Account, JournalLine};
+        let mut tx = self.pool.begin().await?;
+        check_period_lock(&mut tx, company_id, pay.business_date).await?;
+        #[derive(FromRow)]
+        struct Row {
+            plan_id: Uuid,
+            party_id: Uuid,
+            amount: Decimal,
+            paid_amount: Decimal,
+        }
+        let row = sqlx::query_as::<_, Row>(
+            "SELECT i.plan_id, p.party_id, i.amount, i.paid_amount
+               FROM installments i
+               JOIN installment_plans p ON p.company_id = i.company_id AND p.id = i.plan_id
+              WHERE i.company_id = $1 AND i.id = $2 FOR UPDATE OF i",
+        )
+        .bind(company_id)
+        .bind(installment_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(DbError::NotFound("installment"))?;
+        let remaining = row.amount - row.paid_amount;
+        if remaining <= Decimal::ZERO {
+            return Err(DbError::Validation("القسط ده مدفوع بالكامل أصلًا".into()));
+        }
+        let amount = pay.amount.unwrap_or(remaining);
+        if amount <= Decimal::ZERO || amount > remaining {
+            return Err(DbError::Validation(format!(
+                "المبلغ لازم يكون أكبر من صفر ومايزيدش عن الباقي {remaining}"
+            )));
+        }
+        let fully_paid = row.paid_amount + amount >= row.amount;
+        let updated = sqlx::query_as::<_, InstallmentRow>(
+            "UPDATE installments
+                SET paid_amount = paid_amount + $3,
+                    paid_at = CASE WHEN $4 THEN now() ELSE paid_at END
+              WHERE company_id = $1 AND id = $2
+              RETURNING id, plan_id, sequence, due_date, amount, paid_amount, paid_at",
+        )
+        .bind(company_id)
+        .bind(installment_id)
+        .bind(amount)
+        .bind(fully_paid)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let entry = JournalEntry::new(vec![
+            JournalLine::debit(Account::Cash, amount),
+            JournalLine::credit(Account::Receivables, amount),
+        ])
+        .map_err(|e| DbError::Validation(e.to_string()))?;
+        insert_journal(
+            &mut tx,
+            JournalInsert {
+                company_id,
+                business_date: pay.business_date,
+                memo: "سداد قسط",
+                document_type: "installment_payment",
+                document_id: row.plan_id,
+                created_by,
+                entry: &entry,
+                party_id: Some(row.party_id),
+            },
+        )
+        .await?;
+        audit(
+            &mut tx,
+            company_id,
+            created_by,
+            "installment.paid",
+            "installment",
+            installment_id,
+            serde_json::json!({ "amount": amount.to_string() }),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(updated)
+    }
+}

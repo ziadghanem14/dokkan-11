@@ -325,9 +325,10 @@ impl Db {
             "day" => "i.business_date::text",
             "item" => "COALESCE(it.name, l.description)",
             "party" => "COALESCE(p.name, 'نقدي بدون طرف')",
+            "rep" => "COALESCE(i.sales_rep, 'بدون مندوب')",
             _ => {
                 return Err(DbError::Validation(
-                    "group_by must be day, item, or party".into(),
+                    "group_by must be day, item, party, or rep".into(),
                 ))
             }
         };

@@ -18,6 +18,7 @@ import {
   Users,
   Wallet,
   Landmark,
+  CalendarClock,
   Clock3,
   Receipt,
   XCircle,
@@ -44,27 +45,29 @@ import Payments from './pages/Payments';
 import Expenses from './pages/Expenses';
 import Cheques from './pages/Cheques';
 import Shift from './pages/Shift';
+import Installments from './pages/Installments';
 import ImportPage from './pages/Import';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
 import Stock from './pages/Stock';
 import { pendingOperations, syncOutbox } from './offline';
 
-const NAV: Array<{ page: Page; label: string; icon: typeof LayoutDashboard }> = [
+const NAV: Array<{ page: Page; label: string; icon: typeof LayoutDashboard; permission?: string }> = [
   { page: 'dashboard', label: 'لوحة المتابعة', icon: LayoutDashboard },
-  { page: 'pos', label: 'نقطة البيع', icon: ShoppingCart },
-  { page: 'purchase', label: 'المشتريات', icon: Truck },
-  { page: 'sale_return', label: 'مرتجع بيع', icon: Undo2 },
-  { page: 'purchase_return', label: 'مرتجع شراء', icon: Redo2 },
-  { page: 'items', label: 'الأصناف', icon: Package },
-  { page: 'parties', label: 'العملاء والموردين', icon: Users },
-  { page: 'payments', label: 'سندات قبض وصرف', icon: Wallet },
-  { page: 'expenses', label: 'المصروفات', icon: Receipt },
-  { page: 'cheques', label: 'الشيكات', icon: Landmark },
-  { page: 'shift', label: 'الوردية وإقفال الدرج', icon: Clock3 },
-  { page: 'stock', label: 'المخزون', icon: Boxes },
-  { page: 'reports', label: 'التقارير', icon: BarChart3 },
-  { page: 'import', label: 'الاستيراد والترحيل', icon: Upload },
+  { page: 'pos', label: 'نقطة البيع', icon: ShoppingCart, permission: 'sell' },
+  { page: 'purchase', label: 'المشتريات', icon: Truck, permission: 'purchase' },
+  { page: 'sale_return', label: 'مرتجع بيع', icon: Undo2, permission: 'returns' },
+  { page: 'purchase_return', label: 'مرتجع شراء', icon: Redo2, permission: 'returns' },
+  { page: 'items', label: 'الأصناف', icon: Package, permission: 'items' },
+  { page: 'parties', label: 'العملاء والموردين', icon: Users, permission: 'parties' },
+  { page: 'payments', label: 'سندات قبض وصرف', icon: Wallet, permission: 'payments' },
+  { page: 'expenses', label: 'المصروفات', icon: Receipt, permission: 'expenses' },
+  { page: 'cheques', label: 'الشيكات', icon: Landmark, permission: 'cheques' },
+  { page: 'installments', label: 'الأقساط', icon: CalendarClock, permission: 'installments' },
+  { page: 'shift', label: 'الوردية وإقفال الدرج', icon: Clock3, permission: 'shift' },
+  { page: 'stock', label: 'المخزون', icon: Boxes, permission: 'stock' },
+  { page: 'reports', label: 'التقارير', icon: BarChart3, permission: 'reports' },
+  { page: 'import', label: 'الاستيراد والترحيل', icon: Upload, permission: 'import' },
   { page: 'settings', label: 'الإعدادات', icon: SettingsIcon },
 ];
 
@@ -279,7 +282,12 @@ export default function App() {
           </div>
 
           <nav className="flex-1 space-y-1 overflow-y-auto" aria-label="التنقل الرئيسي">
-            {NAV.map((item) => (
+            {NAV.filter(
+              (item) =>
+                !item.permission ||
+                !session.me.permissions ||
+                session.me.permissions.includes(item.permission),
+            ).map((item) => (
               <button
                 key={item.page}
                 onClick={() => setPage(item.page)}
@@ -370,6 +378,7 @@ export default function App() {
             {page === 'expenses' && <Expenses />}
             {page === 'cheques' && <Cheques />}
             {page === 'shift' && <Shift />}
+            {page === 'installments' && <Installments />}
             {page === 'stock' && <Stock />}
             {page === 'reports' && <Reports />}
             {page === 'import' && <ImportPage />}

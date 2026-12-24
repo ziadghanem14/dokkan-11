@@ -364,7 +364,7 @@ function AnalysisTab() {
   const [from, setFrom] = useState(monthStartIso());
   const [to, setTo] = useState(todayIso());
   const [type, setType] = useState<'sale' | 'purchase'>('sale');
-  const [groupBy, setGroupBy] = useState<'day' | 'item' | 'party'>('item');
+  const [groupBy, setGroupBy] = useState<'day' | 'item' | 'party' | 'rep'>('item');
   const { state, reload } = useLoad(
     () =>
       get<AnalysisRow[]>(
@@ -413,6 +413,7 @@ function AnalysisTab() {
           <option value="item">حسب الصنف</option>
           <option value="party">{type === 'sale' ? 'حسب العميل' : 'حسب المورد'}</option>
           <option value="day">حسب اليوم</option>
+          {type === 'sale' && <option value="rep">حسب المندوب</option>}
         </select>
       </div>
       {state.status === 'loading' && <Loading />}
@@ -425,7 +426,7 @@ function AnalysisTab() {
             <table className="w-full min-w-[640px]">
               <thead className="border-b border-stone-100 bg-stone-50/70">
                 <tr>
-                  <th className="th">{groupBy === 'day' ? 'اليوم' : groupBy === 'item' ? 'الصنف' : type === 'sale' ? 'العميل' : 'المورد'}</th>
+                  <th className="th">{groupBy === 'day' ? 'اليوم' : groupBy === 'item' ? 'الصنف' : groupBy === 'rep' ? 'المندوب' : type === 'sale' ? 'العميل' : 'المورد'}</th>
                   <th className="th">فواتير</th>
                   <th className="th">الكمية</th>
                   <th className="th">الصافي</th>

@@ -182,6 +182,7 @@ fn invoice(
             price_includes_tax: None,
         }],
         created_by: None,
+        sales_rep: None,
         allow_negative_stock: false,
         client_uuid: None,
     }
@@ -1233,87 +1234,139 @@ async fn phase7_expenses_cheques_and_shift_close() {
 
     // Stock in on credit before the shift: must not count as shift cash.
     test.db
-        .post_invoice(&invoice(&f, InvoiceKind::Purchase, Some(f.supplier_id), "credit", "قطعة", "10", "200"))
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::Purchase,
+            Some(f.supplier_id),
+            "credit",
+            "قطعة",
+            "10",
+            "200",
+        ))
         .await
         .unwrap();
 
     let shift = test
         .db
-        .open_shift(f.company_id, None, &OpenShift { branch_id: f.branch_id, opening_cash: d("100") })
+        .open_shift(
+            f.company_id,
+            None,
+            &OpenShift {
+                branch_id: f.branch_id,
+                opening_cash: d("100"),
+            },
+        )
         .await
         .unwrap();
     // Second open shift on same branch is rejected.
     assert!(test
         .db
-        .open_shift(f.company_id, None, &OpenShift { branch_id: f.branch_id, opening_cash: d("0") })
+        .open_shift(
+            f.company_id,
+            None,
+            &OpenShift {
+                branch_id: f.branch_id,
+                opening_cash: d("0")
+            }
+        )
         .await
         .is_err());
 
     // Cash sale 2 @ 300 + 14% tax = 684 into the drawer.
     test.db
-        .post_invoice(&invoice(&f, InvoiceKind::Sale, None, "cash", "قطعة", "2", "300"))
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::Sale,
+            None,
+            "cash",
+            "قطعة",
+            "2",
+            "300",
+        ))
         .await
         .unwrap();
 
     // Cash expense 50, credit expense 300 to supplier.
     test.db
-        .create_expense(f.company_id, None, &NewExpense {
-            branch_id: f.branch_id,
-            category: "كهرباء".into(),
-            amount: d("50"),
-            settlement: "cash".into(),
-            party_id: None,
-            business_date: date("2026-12-24"),
-            note: String::new(),
-        })
+        .create_expense(
+            f.company_id,
+            None,
+            &NewExpense {
+                branch_id: f.branch_id,
+                category: "كهرباء".into(),
+                amount: d("50"),
+                settlement: "cash".into(),
+                party_id: None,
+                business_date: date("2026-12-24"),
+                note: String::new(),
+            },
+        )
         .await
         .unwrap();
     test.db
-        .create_expense(f.company_id, None, &NewExpense {
-            branch_id: f.branch_id,
-            category: "إيجار".into(),
-            amount: d("300"),
-            settlement: "credit".into(),
-            party_id: Some(f.supplier_id),
-            business_date: date("2026-12-24"),
-            note: String::new(),
-        })
+        .create_expense(
+            f.company_id,
+            None,
+            &NewExpense {
+                branch_id: f.branch_id,
+                category: "إيجار".into(),
+                amount: d("300"),
+                settlement: "credit".into(),
+                party_id: Some(f.supplier_id),
+                business_date: date("2026-12-24"),
+                note: String::new(),
+            },
+        )
         .await
         .unwrap();
 
     // Incoming cheque 200: receive -> deposit -> clear (+200 cash).
     let cheque_in = test
         .db
-        .create_cheque(f.company_id, None, &NewCheque {
-            direction: "in".into(),
-            party_id: f.customer_id,
-            cheque_number: "1001".into(),
-            bank: "الأهلي".into(),
-            amount: d("200"),
-            due_date: date("2027-01-15"),
-            business_date: date("2026-12-24"),
-            note: String::new(),
-        })
+        .create_cheque(
+            f.company_id,
+            None,
+            &NewCheque {
+                direction: "in".into(),
+                party_id: f.customer_id,
+                cheque_number: "1001".into(),
+                bank: "الأهلي".into(),
+                amount: d("200"),
+                due_date: date("2027-01-15"),
+                business_date: date("2026-12-24"),
+                note: String::new(),
+            },
+        )
         .await
         .unwrap();
     assert_eq!(cheque_in.state, "received");
     // Clearing before deposit is an invalid transition.
     assert!(test
         .db
-        .transition_cheque(f.company_id, cheque_in.id, None, &ChequeTransition {
-            action: "clear".into(),
-            due_date: None,
-            business_date: date("2026-12-24"),
-        })
+        .transition_cheque(
+            f.company_id,
+            cheque_in.id,
+            None,
+            &ChequeTransition {
+                action: "clear".into(),
+                due_date: None,
+                business_date: date("2026-12-24"),
+            }
+        )
         .await
         .is_err());
     for action in ["deposit", "clear"] {
         test.db
-            .transition_cheque(f.company_id, cheque_in.id, None, &ChequeTransition {
-                action: action.into(),
-                due_date: None,
-                business_date: date("2026-12-24"),
-            })
+            .transition_cheque(
+                f.company_id,
+                cheque_in.id,
+                None,
+                &ChequeTransition {
+                    action: action.into(),
+                    due_date: None,
+                    business_date: date("2026-12-24"),
+                },
+            )
             .await
             .unwrap();
     }
@@ -1321,30 +1374,42 @@ async fn phase7_expenses_cheques_and_shift_close() {
     // Outgoing cheque 150 to supplier: issue -> pay (-150 cash).
     let cheque_out = test
         .db
-        .create_cheque(f.company_id, None, &NewCheque {
-            direction: "out".into(),
-            party_id: f.supplier_id,
-            cheque_number: "55".into(),
-            bank: "مصر".into(),
-            amount: d("150"),
-            due_date: date("2027-01-20"),
-            business_date: date("2026-12-24"),
-            note: String::new(),
-        })
+        .create_cheque(
+            f.company_id,
+            None,
+            &NewCheque {
+                direction: "out".into(),
+                party_id: f.supplier_id,
+                cheque_number: "55".into(),
+                bank: "مصر".into(),
+                amount: d("150"),
+                due_date: date("2027-01-20"),
+                business_date: date("2026-12-24"),
+                note: String::new(),
+            },
+        )
         .await
         .unwrap();
     test.db
-        .transition_cheque(f.company_id, cheque_out.id, None, &ChequeTransition {
-            action: "pay".into(),
-            due_date: None,
-            business_date: date("2026-12-24"),
-        })
+        .transition_cheque(
+            f.company_id,
+            cheque_out.id,
+            None,
+            &ChequeTransition {
+                action: "pay".into(),
+                due_date: None,
+                business_date: date("2026-12-24"),
+            },
+        )
         .await
         .unwrap();
 
     // Supplier owed: purchase 2280 + rent 300 - cheque issued 150 = 2430.
     assert_eq!(
-        test.db.party_balance(f.company_id, f.supplier_id).await.unwrap(),
+        test.db
+            .party_balance(f.company_id, f.supplier_id)
+            .await
+            .unwrap(),
         d("2430.00")
     );
     // P&L carries both expenses.
@@ -1357,19 +1422,236 @@ async fn phase7_expenses_cheques_and_shift_close() {
 
     // Expected drawer: 100 opening + 684 sale - 50 expense + 200 cheque
     // cleared - 150 cheque paid = 784. Counted 780 -> shortage 4.
-    let current = test.db.current_shift(f.company_id, f.branch_id).await.unwrap().unwrap();
-    assert_eq!(current.expected_cash, d("784.00"), "movements: {:?}", current.movements);
+    let current = test
+        .db
+        .current_shift(f.company_id, f.branch_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        current.expected_cash,
+        d("784.00"),
+        "movements: {:?}",
+        current.movements
+    );
     let closed = test
         .db
-        .close_shift(f.company_id, shift.id, None, &CloseShift {
-            counted_cash: d("780"),
-            note: String::new(),
-        })
+        .close_shift(
+            f.company_id,
+            shift.id,
+            None,
+            &CloseShift {
+                counted_cash: d("780"),
+                note: String::new(),
+            },
+        )
         .await
         .unwrap();
     assert_eq!(closed.expected_cash, Some(d("784.00")));
     assert_eq!(closed.difference, Some(d("-4.00")));
-    assert!(test.db.current_shift(f.company_id, f.branch_id).await.unwrap().is_none());
+    assert!(test
+        .db
+        .current_shift(f.company_id, f.branch_id)
+        .await
+        .unwrap()
+        .is_none());
+
+    test.cleanup().await;
+}
+
+#[tokio::test]
+async fn installments_and_user_permissions() {
+    use dokkan_db::phase7::{NewInstallmentPlan, PayInstallment};
+    use dokkan_db::users::UpdateUser;
+    let Some(test) = setup().await else { return };
+    let f = fixture(&test.db).await;
+
+    // Customer owes 1000 from a credit sale of stock bought first.
+    test.db
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::Purchase,
+            Some(f.supplier_id),
+            "credit",
+            "قطعة",
+            "10",
+            "50",
+        ))
+        .await
+        .unwrap();
+    // Sell 4 @ 219.30 +14% = 1000.01 approx; simpler: assert from balance.
+    test.db
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::Sale,
+            Some(f.customer_id),
+            "credit",
+            "قطعة",
+            "4",
+            "219.30",
+        ))
+        .await
+        .unwrap();
+    let owed = test
+        .db
+        .party_balance(f.company_id, f.customer_id)
+        .await
+        .unwrap();
+    assert_eq!(owed, d("1000.01"));
+
+    // Plan: total 1000, down 200 cash, 4 monthly, 10% flat on 800 = 80.
+    let plan = test
+        .db
+        .create_installment_plan(
+            f.company_id,
+            None,
+            &NewInstallmentPlan {
+                party_id: f.customer_id,
+                total: d("1000"),
+                down_payment: d("200"),
+                count: 4,
+                interest_percent: d("10"),
+                first_due_date: date("2027-01-24"),
+                business_date: date("2026-12-24"),
+                note: String::new(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(plan.plan.interest_amount, d("80.00"));
+    assert_eq!(plan.installments.len(), 4);
+    assert!(plan.installments.iter().all(|i| i.amount == d("220.00")));
+    // Balance: 1000.01 + 80 interest - 200 down = 880.01
+    assert_eq!(
+        test.db
+            .party_balance(f.company_id, f.customer_id)
+            .await
+            .unwrap(),
+        d("880.01")
+    );
+    // Pay first installment fully, second partially.
+    let first = plan.installments[0].id;
+    let paid = test
+        .db
+        .pay_installment(
+            f.company_id,
+            first,
+            None,
+            &PayInstallment {
+                amount: None,
+                business_date: date("2027-01-24"),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(paid.paid_amount, d("220.00"));
+    assert!(paid.paid_at.is_some());
+    // Paying again is rejected.
+    assert!(test
+        .db
+        .pay_installment(
+            f.company_id,
+            first,
+            None,
+            &PayInstallment {
+                amount: None,
+                business_date: date("2027-01-25"),
+            }
+        )
+        .await
+        .is_err());
+    assert_eq!(
+        test.db
+            .party_balance(f.company_id, f.customer_id)
+            .await
+            .unwrap(),
+        d("660.01")
+    );
+
+    // Users: owner creates cashier with reports granted, expenses revoked.
+    let owner = test
+        .db
+        .create_user_full(
+            f.company_id,
+            "المالك",
+            "owner@example.com",
+            "hash",
+            "owner",
+            &serde_json::json!({}),
+        )
+        .await
+        .unwrap();
+    let cashier = test
+        .db
+        .create_user_full(
+            f.company_id,
+            "كاشير أحمد",
+            "cashier@example.com",
+            "hash",
+            "cashier",
+            &serde_json::json!({"reports": true, "expenses": false}),
+        )
+        .await
+        .unwrap();
+    let effective =
+        dokkan_db::permissions::effective_permissions(&cashier.role, &cashier.permissions);
+    assert!(effective.contains("sell") && effective.contains("reports"));
+    assert!(!effective.contains("expenses") && !effective.contains("users"));
+
+    // Granting the users permission is refused.
+    assert!(test
+        .db
+        .update_user(
+            f.company_id,
+            owner.id,
+            cashier.id,
+            &UpdateUser {
+                name: None,
+                role: None,
+                is_active: None,
+                permissions: Some(serde_json::json!({"users": true})),
+            }
+        )
+        .await
+        .is_err());
+    // Last owner cannot be demoted or deactivated; owner cannot self-deactivate.
+    for update in [
+        UpdateUser {
+            name: None,
+            role: Some("admin".into()),
+            is_active: None,
+            permissions: None,
+        },
+        UpdateUser {
+            name: None,
+            role: None,
+            is_active: Some(false),
+            permissions: None,
+        },
+    ] {
+        assert!(test
+            .db
+            .update_user(f.company_id, owner.id, owner.id, &update)
+            .await
+            .is_err());
+    }
+    // Deactivate cashier works.
+    let updated = test
+        .db
+        .update_user(
+            f.company_id,
+            owner.id,
+            cashier.id,
+            &UpdateUser {
+                name: None,
+                role: None,
+                is_active: Some(false),
+                permissions: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!updated.is_active);
 
     test.cleanup().await;
 }

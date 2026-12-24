@@ -126,3 +126,15 @@ export function previewTotals(
     total: net.plus(tax).plus(tableTax),
   };
 }
+
+/** wa.me deep link; Egyptian local numbers (01xxxxxxxxx) become 20... */
+export function whatsappLink(phone: string | null | undefined, message: string): string {
+  const digits = (phone ?? '').replace(/\D/g, '');
+  const international = digits.startsWith('20')
+    ? digits
+    : digits.startsWith('0')
+      ? `2${digits}`
+      : digits;
+  const base = international ? `https://wa.me/${international}` : 'https://wa.me/';
+  return `${base}?text=${encodeURIComponent(message)}`;
+}

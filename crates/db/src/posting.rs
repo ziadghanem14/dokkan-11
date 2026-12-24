@@ -107,6 +107,9 @@ pub struct PostInvoice {
     pub table_tax_percent: Decimal,
     pub lines: Vec<PostInvoiceLine>,
     pub created_by: Option<Uuid>,
+    /// Optional sales rep display name (مندوب) for rep analysis.
+    #[serde(default)]
+    pub sales_rep: Option<String>,
     /// Company setting later; default false = reject overselling.
     #[serde(default)]
     pub allow_negative_stock: bool,
@@ -691,8 +694,8 @@ impl Db {
             "INSERT INTO invoices (id, company_id, branch_id, warehouse_id, party_id, invoice_type,
                 device_id, sequence, document_number, business_date, due_date, settlement,
                 gross, discount, invoice_discount, net, tax, table_tax, total, cogs_total,
-                remaining_amount, created_by, client_uuid)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)",
+                remaining_amount, created_by, client_uuid, sales_rep)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)",
         )
         .bind(invoice_id)
         .bind(input.company_id)
@@ -717,6 +720,7 @@ impl Db {
         .bind(remaining)
         .bind(input.created_by)
         .bind(input.client_uuid)
+        .bind(input.sales_rep.as_deref().map(str::trim).filter(|v| !v.is_empty()))
         .execute(&mut *tx)
         .await
         .map_err(DbError::map_conflict)?;

@@ -1,9 +1,9 @@
-import { FileText, Pencil, Plus, Search } from 'lucide-react';
+import { FileText, MessageCircle, Pencil, Plus, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { get, patch, post, type Party } from '../api';
 import { Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '../components/ui';
 import { useSession } from '../context';
-import { Decimal, money } from '../format';
+import { Decimal, money, whatsappLink } from '../format';
 import { useLoad } from '../hooks';
 
 type Kind = 'customer' | 'supplier';
@@ -138,6 +138,24 @@ export default function Parties() {
                             <FileText className="h-4 w-4" />
                             كشف حساب
                           </button>
+                          {party.phone && (
+                            <a
+                              className="btn-ghost !py-1.5 text-[13px] !text-brand-700"
+                              href={whatsappLink(
+                                party.phone,
+                                balance.gt(0)
+                                  ? kind === 'customer'
+                                    ? `أهلًا ${party.name}، بنفكرك إن باقي حسابك عندنا ${money(balance)}. شكرًا لتعاملك معنا.`
+                                    : `أهلًا ${party.name}، بنأكد إن باقي حسابكم عندنا ${money(balance)}.`
+                                  : `أهلًا ${party.name}، حسابك عندنا مظبوط ومفيش باقي. شكرًا لتعاملك معنا.`,
+                              )}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              <MessageCircle className="h-4 w-4" />
+                              واتساب
+                            </a>
+                          )}
                         </div>
                       </td>
                     </tr>

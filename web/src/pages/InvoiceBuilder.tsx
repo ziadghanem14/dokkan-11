@@ -55,6 +55,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [settlement, setSettlement] = useState<'cash' | 'credit'>('cash');
   const [partyId, setPartyId] = useState('');
+  const [salesRep, setSalesRep] = useState('');
   const [businessDate, setBusinessDate] = useState(todayIso());
   const [dueDate, setDueDate] = useState(addDaysIso(todayIso(), 30));
   const [invoiceDiscountType, setInvoiceDiscountType] = useState<'none' | 'percent' | 'amount'>('none');
@@ -73,14 +74,15 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
   const searchRef = useRef<HTMLInputElement>(null);
 
   const { state, reload } = useLoad(async () => {
-    const [items, parties, positions] = await Promise.all([
+    const [items, parties, positions, reps] = await Promise.all([
       get<Array<{ id: string }>>('/items'),
       get<Party[]>(`/parties?kind=${isSale ? 'customer' : 'supplier'}`),
       get<StockPosition[]>(`/stock/positions?warehouse_id=${session.warehouseId}`),
+      get<string[]>('/reps').catch(() => [] as string[]),
     ]);
     const all = await Promise.all(items.map((item) => get<ItemDetail>(`/items/${item.id}`)));
     const details = isReturn ? all : all.filter((d) => d.item.is_active);
-    return { details, parties: parties.filter((party) => party.is_active), positions };
+    return { details, parties: parties.filter((party) => party.is_active), positions, reps };
   }, [kind, session.warehouseId]);
 
   const filtered = useMemo(() => {
@@ -189,6 +191,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
       branch_id: session.branchId,
       warehouse_id: session.warehouseId,
       party_id: partyId || null,
+      sales_rep: kind === 'sale' && salesRep ? salesRep : null,
       invoice_type: kind,
       device_id: deviceId(),
       business_date: businessDate,
@@ -522,6 +525,19 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                 ))}
               </select>
             </Field>
+
+            {kind === 'sale' && state.data.reps.length > 0 && (
+              <Field label="المندوب (اختياري)">
+                <select className="input" value={salesRep} onChange={(e) => setSalesRep(e.target.value)}>
+                  <option value="">بدون مندوب</option>
+                  {state.data.reps.map((rep) => (
+                    <option key={rep} value={rep}>
+                      {rep}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
 
             {settlement === 'credit' && !isReturn && (
               <Field label="تاريخ الاستحقاق">

@@ -144,6 +144,9 @@ export interface Me {
   user_id: string;
   company_id: string;
   role: 'owner' | 'admin' | 'cashier' | 'accountant';
+  name?: string;
+  email?: string;
+  permissions?: string[];
 }
 
 export interface Branch {

@@ -224,6 +224,8 @@ pub struct User {
     pub id: Uuid,
     pub company_id: Uuid,
     pub email: String,
+    pub name: String,
+    pub permissions: serde_json::Value,
     #[serde(skip_serializing)]
     pub password_hash: String,
     pub role: String,

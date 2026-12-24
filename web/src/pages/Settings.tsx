@@ -1,10 +1,11 @@
 import { DatabaseBackup, Lock, Plus, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
 import { get, post, type BackupInfo, type Branch, type Warehouse } from '../api';
-import { Field, Modal, PageHeader } from '../components/ui';
+import { Modal, PageHeader } from '../components/ui';
 import { useLoad } from '../hooks';
 import { useSession } from '../context';
 import { todayIso } from '../format';
+import UsersSection from './UsersSection';
 
 const roleLabel: Record<string, string> = {
   owner: 'مالك',
@@ -18,14 +19,14 @@ export default function Settings() {
   const [branchName, setBranchName] = useState('');
   const [warehouseName, setWarehouseName] = useState('');
   const [warehouseBranch, setWarehouseBranch] = useState(session.branchId);
-  const [userEmail, setUserEmail] = useState('');
-  const [userPassword, setUserPassword] = useState('');
-  const [userRole, setUserRole] = useState('cashier');
   const [lockDate, setLockDate] = useState(todayIso());
   const [busy, setBusy] = useState<string | null>(null);
 
-  const canManage = session.me.role === 'owner' || session.me.role === 'admin';
-  const canLock = canManage || session.me.role === 'accountant';
+  const permissions = session.me.permissions ?? [];
+  const canManage = permissions.includes('settings');
+  const canLock = permissions.includes('period_lock');
+  const canUsers = permissions.includes('users');
+  const canBackup = permissions.includes('backup');
 
   async function run(key: string, action: () => Promise<void>, success: string) {
     setBusy(key);
@@ -114,50 +115,12 @@ export default function Settings() {
               </form>
             </div>
           ) : (
-            <p className="text-sm text-stone-400">إضافة الفروع والمخازن للمالك والمدير بس</p>
+            <p className="text-sm text-stone-400">إضافة الفروع والمخازن محتاجة صلاحية الإعدادات من المالك</p>
           )}
         </section>
 
         <div className="space-y-4">
-          {session.me.role === 'owner' && (
-            <section className="card p-5">
-              <h2 className="mb-4 font-bold">مستخدم جديد</h2>
-              <form
-                className="space-y-3"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void run(
-                    'user',
-                    async () => {
-                      await post('/users', { email: userEmail, password: userPassword, role: userRole });
-                      setUserEmail('');
-                      setUserPassword('');
-                    },
-                    'اتعمل حساب المستخدم',
-                  );
-                }}
-              >
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="البريد الإلكتروني">
-                    <input className="input" type="email" dir="ltr" value={userEmail} onChange={(e) => setUserEmail(e.target.value)} required />
-                  </Field>
-                  <Field label="كلمة السر">
-                    <input className="input" type="password" dir="ltr" value={userPassword} onChange={(e) => setUserPassword(e.target.value)} required minLength={8} />
-                  </Field>
-                </div>
-                <Field label="الدور">
-                  <select className="input" value={userRole} onChange={(e) => setUserRole(e.target.value)}>
-                    <option value="cashier">كاشير — بيع وسندات</option>
-                    <option value="accountant">محاسب — تقارير وقفل فترة</option>
-                    <option value="admin">مدير — إدارة كاملة ما عدا المستخدمين</option>
-                  </select>
-                </Field>
-                <button className="btn-primary" disabled={busy === 'user'}>
-                  إنشاء المستخدم
-                </button>
-              </form>
-            </section>
-          )}
+          {canUsers && <UsersSection />}
 
           <section className="card p-5">
             <h2 className="mb-1 flex items-center gap-2 font-bold">
@@ -188,11 +151,11 @@ export default function Settings() {
                 </button>
               </form>
             ) : (
-              <p className="text-sm text-stone-400">قفل الفترة للمالك والمدير والمحاسب</p>
+              <p className="text-sm text-stone-400">قفل الفترة محتاج صلاحية قفل الفترة من المالك</p>
             )}
           </section>
 
-          <BackupSection canManage={canManage} />
+          <BackupSection canManage={canBackup} />
         </div>
       </div>
     </div>
@@ -251,7 +214,7 @@ function BackupSection({ canManage }: { canManage: boolean }) {
         وانسخها على فلاشة أو هارد تاني، لأن نسخة على نفس الهارد مش هتنفع لو الهارد وقع.
       </p>
       {!canManage ? (
-        <p className="text-sm text-stone-400">النسخ الاحتياطي والاسترجاع للمالك والمدير</p>
+        <p className="text-sm text-stone-400">النسخ الاحتياطي والاسترجاع محتاج صلاحية النسخ الاحتياطي من المالك</p>
       ) : (
         <>
           <button className="btn-primary" onClick={() => void create()} disabled={busy !== null}>

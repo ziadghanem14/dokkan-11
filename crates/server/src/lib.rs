@@ -13,12 +13,15 @@ use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use chrono::{NaiveDate, Utc};
 use dokkan_db::models::{NewItem, NewParty, UpdateItem, UpdateParty};
 use dokkan_db::payments::PostPayment;
-use dokkan_db::phase7::{ChequeTransition, CloseShift, NewCheque, NewExpense, OpenShift};
+use dokkan_db::phase7::{
+    ChequeTransition, CloseShift, NewCheque, NewExpense, NewInstallmentPlan, OpenShift,
+    PayInstallment,
+};
 use dokkan_db::posting::PostInvoice;
 use dokkan_db::{Db, DbError};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
@@ -52,24 +55,23 @@ pub struct AuthUser {
     pub user_id: Uuid,
     pub company_id: Uuid,
     pub role: String,
+    pub name: String,
+    pub email: String,
+    pub permissions: std::collections::BTreeSet<String>,
 }
 
 impl AuthUser {
-    fn require(&self, roles: &[&str]) -> Result<(), ApiError> {
-        if roles.contains(&self.role.as_str()) {
+    /// Permission check against the owner's live configuration: role
+    /// defaults plus per-user overrides, loaded fresh on every request
+    /// so revoking a permission takes effect immediately.
+    fn require_permission(&self, permission: &str) -> Result<(), ApiError> {
+        if self.permissions.contains(permission) {
             Ok(())
         } else {
-            Err(ApiError::forbidden(format!(
-                "role {} cannot perform this action",
-                self.role
-            )))
+            Err(ApiError::forbidden(
+                "ماعندكش صلاحية تعمل العملية دي، كلم المالك يفعّلهالك",
+            ))
         }
-    }
-    fn require_master_data(&self) -> Result<(), ApiError> {
-        self.require(&["owner", "admin"])
-    }
-    fn require_posting(&self) -> Result<(), ApiError> {
-        self.require(&["owner", "admin", "cashier"])
     }
 }
 
@@ -94,12 +96,27 @@ impl FromRequestParts<AppState> for AuthUser {
             &Validation::default(),
         )
         .map_err(|_| ApiError::unauthorized("invalid or expired token"))?;
+        let user_id = Uuid::parse_str(&data.claims.sub)
+            .map_err(|_| ApiError::unauthorized("invalid token subject"))?;
+        let company_id = Uuid::parse_str(&data.claims.company_id)
+            .map_err(|_| ApiError::unauthorized("invalid token company"))?;
+        let record = state
+            .db
+            .get_user(user_id)
+            .await
+            .map_err(|_| ApiError::unauthorized("cannot load user"))?
+            .filter(|u| u.is_active && u.company_id == company_id)
+            .ok_or_else(|| ApiError::unauthorized("user is inactive or unknown"))?;
         Ok(AuthUser {
-            user_id: Uuid::parse_str(&data.claims.sub)
-                .map_err(|_| ApiError::unauthorized("invalid token subject"))?,
-            company_id: Uuid::parse_str(&data.claims.company_id)
-                .map_err(|_| ApiError::unauthorized("invalid token company"))?,
-            role: data.claims.role,
+            user_id,
+            company_id,
+            permissions: dokkan_db::permissions::effective_permissions(
+                &record.role,
+                &record.permissions,
+            ),
+            role: record.role,
+            name: record.name,
+            email: record.email,
         })
     }
 }
@@ -334,14 +351,39 @@ async fn me(user: AuthUser) -> ApiResult<serde_json::Value> {
         "user_id": user.user_id,
         "company_id": user.company_id,
         "role": user.role,
+        "name": user.name,
+        "email": user.email,
+        "permissions": user.permissions.iter().collect::<Vec<_>>(),
     })))
 }
 
 #[derive(Deserialize)]
 struct CreateUser {
+    #[serde(default)]
+    name: String,
     email: String,
     password: String,
     role: String,
+    #[serde(default)]
+    permissions: serde_json::Value,
+}
+
+fn user_json(user: &dokkan_db::models::User) -> serde_json::Value {
+    serde_json::json!({
+        "id": user.id,
+        "name": user.name,
+        "email": user.email,
+        "role": user.role,
+        "is_active": user.is_active,
+        "permissions": user.permissions,
+        "effective_permissions": dokkan_db::permissions::effective_permissions(
+            &user.role,
+            &user.permissions,
+        )
+        .into_iter()
+        .collect::<Vec<_>>(),
+        "created_at": user.created_at,
+    })
 }
 
 async fn create_user(
@@ -349,17 +391,73 @@ async fn create_user(
     user: AuthUser,
     Json(body): Json<CreateUser>,
 ) -> ApiResult<serde_json::Value> {
-    user.require(&["owner"])?;
+    user.require_permission("users")?;
+    if body.password.chars().count() < 8 {
+        return Err(ApiError::bad_request("كلمة السر لازم تكون 8 حروف على الأقل"));
+    }
     let password_hash = hash_password(&body.password)?;
     let created = state
         .db
-        .create_user(user.company_id, &body.email, &password_hash, &body.role)
+        .create_user_full(
+            user.company_id,
+            &body.name,
+            &body.email,
+            &password_hash,
+            &body.role,
+            &body.permissions,
+        )
         .await?;
-    Ok(Json(serde_json::json!({
-        "id": created.id,
-        "email": created.email,
-        "role": created.role,
-    })))
+    Ok(Json(user_json(&created)))
+}
+
+async fn list_users(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Vec<serde_json::Value>> {
+    user.require_permission("users")?;
+    let users = state.db.list_users(user.company_id).await?;
+    Ok(Json(users.iter().map(user_json).collect()))
+}
+
+async fn update_user(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(target_id): Path<Uuid>,
+    Json(body): Json<dokkan_db::users::UpdateUser>,
+) -> ApiResult<serde_json::Value> {
+    user.require_permission("users")?;
+    let updated = state
+        .db
+        .update_user(user.company_id, user.user_id, target_id, &body)
+        .await?;
+    Ok(Json(user_json(&updated)))
+}
+
+#[derive(Deserialize)]
+struct ResetPassword {
+    password: String,
+}
+
+async fn reset_user_password(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(target_id): Path<Uuid>,
+    Json(body): Json<ResetPassword>,
+) -> ApiResult<serde_json::Value> {
+    user.require_permission("users")?;
+    if body.password.chars().count() < 8 {
+        return Err(ApiError::bad_request("كلمة السر لازم تكون 8 حروف على الأقل"));
+    }
+    let password_hash = hash_password(&body.password)?;
+    state
+        .db
+        .reset_user_password(user.company_id, target_id, &password_hash)
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn list_reps(State(state): State<AppState>, user: AuthUser) -> ApiResult<Vec<String>> {
+    Ok(Json(state.db.list_rep_names(user.company_id).await?))
 }
 
 // ---------------------------------------------------------------------------
@@ -376,7 +474,7 @@ async fn create_branch(
     user: AuthUser,
     Json(body): Json<Named>,
 ) -> ApiResult<dokkan_db::models::Branch> {
-    user.require_master_data()?;
+    user.require_permission("settings")?;
     Ok(Json(
         state.db.create_branch(user.company_id, &body.name).await?,
     ))
@@ -400,7 +498,7 @@ async fn create_warehouse(
     user: AuthUser,
     Json(body): Json<NewWarehouse>,
 ) -> ApiResult<dokkan_db::models::Warehouse> {
-    user.require_master_data()?;
+    user.require_permission("settings")?;
     Ok(Json(
         state
             .db
@@ -421,7 +519,7 @@ async fn create_party(
     user: AuthUser,
     Json(body): Json<NewParty>,
 ) -> ApiResult<dokkan_db::models::Party> {
-    user.require_master_data()?;
+    user.require_permission("parties")?;
     Ok(Json(state.db.create_party(user.company_id, &body).await?))
 }
 
@@ -457,7 +555,7 @@ async fn update_party(
     Path(party_id): Path<Uuid>,
     Json(body): Json<UpdateParty>,
 ) -> ApiResult<dokkan_db::models::Party> {
-    user.require_master_data()?;
+    user.require_permission("parties")?;
     Ok(Json(
         state
             .db
@@ -471,7 +569,7 @@ async fn create_item(
     user: AuthUser,
     Json(body): Json<NewItem>,
 ) -> ApiResult<dokkan_db::models::ItemDetail> {
-    user.require_master_data()?;
+    user.require_permission("items")?;
     Ok(Json(state.db.create_item(user.company_id, &body).await?))
 }
 
@@ -481,7 +579,7 @@ async fn update_item(
     Path(item_id): Path<Uuid>,
     Json(body): Json<UpdateItem>,
 ) -> ApiResult<dokkan_db::models::ItemDetail> {
-    user.require_master_data()?;
+    user.require_permission("items")?;
     Ok(Json(
         state
             .db
@@ -517,7 +615,7 @@ async fn set_item_price(
     Path(item_id): Path<Uuid>,
     Json(body): Json<SetPrice>,
 ) -> ApiResult<serde_json::Value> {
-    user.require_master_data()?;
+    user.require_permission("items")?;
     state
         .db
         .set_item_price(user.company_id, item_id, &body.list_type, body.price)
@@ -537,7 +635,7 @@ async fn set_customer_price(
     Path(item_id): Path<Uuid>,
     Json(body): Json<SetCustomerPrice>,
 ) -> ApiResult<serde_json::Value> {
-    user.require_master_data()?;
+    user.require_permission("items")?;
     state
         .db
         .set_customer_price(user.company_id, item_id, body.party_id, body.price)
@@ -554,7 +652,12 @@ async fn post_invoice(
     user: AuthUser,
     Json(mut body): Json<PostInvoice>,
 ) -> ApiResult<dokkan_db::posting::PostedInvoice> {
-    user.require_posting()?;
+    user.require_permission(match body.invoice_type {
+        dokkan_db::posting::InvoiceKind::Sale => "sell",
+        dokkan_db::posting::InvoiceKind::Purchase => "purchase",
+        dokkan_db::posting::InvoiceKind::SaleReturn
+        | dokkan_db::posting::InvoiceKind::PurchaseReturn => "returns",
+    })?;
     // Company and creator always come from the token, never the body.
     body.company_id = user.company_id;
     body.created_by = Some(user.user_id);
@@ -595,7 +698,7 @@ async fn post_payment(
     user: AuthUser,
     Json(mut body): Json<PostPayment>,
 ) -> ApiResult<dokkan_db::payments::PostedPayment> {
-    user.require_posting()?;
+    user.require_permission("payments")?;
     body.company_id = user.company_id;
     body.created_by = Some(user.user_id);
     Ok(Json(state.db.post_payment(&body).await?))
@@ -718,7 +821,7 @@ async fn run_pg_tool(tool: &str, args: Vec<String>) -> Result<(), ApiError> {
 }
 
 async fn create_backup(State(state): State<AppState>, user: AuthUser) -> ApiResult<BackupInfo> {
-    user.require_master_data()?;
+    user.require_permission("backup")?;
     let dir = backup_dir();
     std::fs::create_dir_all(&dir).map_err(|e| {
         ApiError::new(
@@ -748,7 +851,7 @@ async fn list_backups(
     State(_state): State<AppState>,
     user: AuthUser,
 ) -> ApiResult<Vec<BackupInfo>> {
-    user.require_master_data()?;
+    user.require_permission("backup")?;
     let dir = backup_dir();
     let mut backups: Vec<BackupInfo> = std::fs::read_dir(&dir)
         .map(|entries| {
@@ -774,7 +877,7 @@ async fn restore_backup(
     user: AuthUser,
     Json(body): Json<RestoreBackup>,
 ) -> ApiResult<serde_json::Value> {
-    user.require_master_data()?;
+    user.require_permission("backup")?;
     // Only a plain file name inside the backup folder is ever restored.
     let name = std::path::Path::new(&body.filename)
         .file_name()
@@ -814,6 +917,7 @@ async fn party_statement(
     Path(party_id): Path<Uuid>,
     Query(query): Query<StatementQuery>,
 ) -> ApiResult<dokkan_db::reports::StatementReport> {
+    user.require_permission("parties")?;
     Ok(Json(
         state
             .db
@@ -827,6 +931,7 @@ async fn party_balance(
     user: AuthUser,
     Path(party_id): Path<Uuid>,
 ) -> ApiResult<serde_json::Value> {
+    user.require_permission("parties")?;
     let balance = state.db.party_balance(user.company_id, party_id).await?;
     Ok(Json(serde_json::json!({
         "party_id": party_id,
@@ -845,6 +950,7 @@ async fn aging(
     user: AuthUser,
     Query(query): Query<AgingQuery>,
 ) -> ApiResult<dokkan_db::reports::AgingReport> {
+    user.require_permission("reports")?;
     Ok(Json(
         state
             .db
@@ -857,6 +963,7 @@ async fn trial_balance(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> ApiResult<serde_json::Value> {
+    user.require_permission("reports")?;
     let rows = state.db.trial_balance(user.company_id).await?;
     let accounts: Vec<_> = rows
         .into_iter()
@@ -882,7 +989,7 @@ async fn lock_period(
     user: AuthUser,
     Json(body): Json<LockPeriod>,
 ) -> ApiResult<serde_json::Value> {
-    user.require(&["owner", "admin", "accountant"])?;
+    user.require_permission("period_lock")?;
     state
         .db
         .lock_period(user.company_id, body.locked_through)
@@ -903,6 +1010,7 @@ async fn profit_loss(
     user: AuthUser,
     Query(query): Query<PeriodQuery>,
 ) -> ApiResult<dokkan_db::reports::ProfitLoss> {
+    user.require_permission("reports")?;
     Ok(Json(
         state
             .db
@@ -925,6 +1033,7 @@ async fn invoice_analysis(
     user: AuthUser,
     Query(query): Query<AnalysisQuery>,
 ) -> ApiResult<Vec<dokkan_db::reports::AnalysisRow>> {
+    user.require_permission("reports")?;
     Ok(Json(
         state
             .db
@@ -944,6 +1053,7 @@ async fn vat_report(
     user: AuthUser,
     Query(query): Query<PeriodQuery>,
 ) -> ApiResult<dokkan_db::reports::VatReport> {
+    user.require_permission("reports")?;
     Ok(Json(
         state
             .db
@@ -962,7 +1072,7 @@ async fn import_items(
     user: AuthUser,
     Json(body): Json<ImportItems>,
 ) -> ApiResult<dokkan_db::import::ImportResult> {
-    user.require_master_data()?;
+    user.require_permission("import")?;
     Ok(Json(
         state.db.import_items(user.company_id, body.rows).await?,
     ))
@@ -978,7 +1088,7 @@ async fn import_parties(
     user: AuthUser,
     Json(body): Json<ImportParties>,
 ) -> ApiResult<dokkan_db::import::ImportResult> {
-    user.require_master_data()?;
+    user.require_permission("import")?;
     Ok(Json(
         state.db.import_parties(user.company_id, body.rows).await?,
     ))
@@ -996,7 +1106,7 @@ async fn import_opening_stock(
     user: AuthUser,
     Json(body): Json<ImportOpeningStock>,
 ) -> ApiResult<dokkan_db::import::ImportResult> {
-    user.require_master_data()?;
+    user.require_permission("import")?;
     Ok(Json(
         state
             .db
@@ -1024,7 +1134,7 @@ async fn import_opening_balances(
     user: AuthUser,
     Json(body): Json<ImportOpeningBalances>,
 ) -> ApiResult<dokkan_db::import::ImportResult> {
-    user.require_master_data()?;
+    user.require_permission("import")?;
     Ok(Json(
         state
             .db
@@ -1050,7 +1160,7 @@ async fn sync_push(
     user: AuthUser,
     Json(body): Json<SyncPush>,
 ) -> ApiResult<Vec<dokkan_db::sync::SyncOperationResult>> {
-    user.require_posting()?;
+    user.require_permission("sell")?;
     Ok(Json(
         state
             .db
@@ -1107,7 +1217,7 @@ async fn create_expense(
     user: AuthUser,
     Json(body): Json<NewExpense>,
 ) -> ApiResult<dokkan_db::phase7::Expense> {
-    user.require_posting()?;
+    user.require_permission("expenses")?;
     Ok(Json(
         state
             .db
@@ -1139,7 +1249,7 @@ async fn create_cheque(
     user: AuthUser,
     Json(body): Json<NewCheque>,
 ) -> ApiResult<dokkan_db::phase7::Cheque> {
-    user.require_posting()?;
+    user.require_permission("cheques")?;
     Ok(Json(
         state
             .db
@@ -1154,7 +1264,7 @@ async fn transition_cheque(
     Path(cheque_id): Path<Uuid>,
     Json(body): Json<ChequeTransition>,
 ) -> ApiResult<dokkan_db::phase7::Cheque> {
-    user.require_posting()?;
+    user.require_permission("cheques")?;
     Ok(Json(
         state
             .db
@@ -1186,7 +1296,7 @@ async fn open_shift(
     user: AuthUser,
     Json(body): Json<OpenShift>,
 ) -> ApiResult<dokkan_db::phase7::Shift> {
-    user.require_posting()?;
+    user.require_permission("shift")?;
     Ok(Json(
         state
             .db
@@ -1201,7 +1311,7 @@ async fn close_shift(
     Path(shift_id): Path<Uuid>,
     Json(body): Json<CloseShift>,
 ) -> ApiResult<dokkan_db::phase7::Shift> {
-    user.require_posting()?;
+    user.require_permission("shift")?;
     Ok(Json(
         state
             .db
@@ -1223,6 +1333,45 @@ async fn list_shifts(
     ))
 }
 
+async fn list_installment_plans(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Vec<dokkan_db::phase7::PlanWithInstallments>> {
+    user.require_permission("installments")?;
+    Ok(Json(
+        state.db.list_installment_plans(user.company_id).await?,
+    ))
+}
+
+async fn create_installment_plan(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<NewInstallmentPlan>,
+) -> ApiResult<dokkan_db::phase7::PlanWithInstallments> {
+    user.require_permission("installments")?;
+    Ok(Json(
+        state
+            .db
+            .create_installment_plan(user.company_id, Some(user.user_id), &body)
+            .await?,
+    ))
+}
+
+async fn pay_installment(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(installment_id): Path<Uuid>,
+    Json(body): Json<PayInstallment>,
+) -> ApiResult<dokkan_db::phase7::InstallmentRow> {
+    user.require_permission("installments")?;
+    Ok(Json(
+        state
+            .db
+            .pay_installment(user.company_id, installment_id, Some(user.user_id), &body)
+            .await?,
+    ))
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -1232,7 +1381,6 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/refresh", post(refresh))
         .route("/auth/logout", post(logout))
         .route("/me", get(me))
-        .route("/users", post(create_user))
         .route("/branches", get(list_branches).post(create_branch))
         .route("/warehouses", get(list_warehouses).post(create_warehouse))
         .route("/parties", get(list_parties).post(create_party))
@@ -1267,6 +1415,15 @@ pub fn router(state: AppState) -> Router {
         .route("/shifts/current", get(current_shift))
         .route("/shifts/open", post(open_shift))
         .route("/shifts/{shift_id}/close", post(close_shift))
+        .route("/users", get(list_users).post(create_user))
+        .route("/users/{user_id}", patch(update_user))
+        .route("/users/{user_id}/reset-password", post(reset_user_password))
+        .route("/reps", get(list_reps))
+        .route(
+            "/installments",
+            get(list_installment_plans).post(create_installment_plan),
+        )
+        .route("/installments/{installment_id}/pay", post(pay_installment))
         .route("/sync/push", post(sync_push))
         .route("/sync/snapshot", get(sync_snapshot))
         // Permissive CORS is for local development; tighten to the real

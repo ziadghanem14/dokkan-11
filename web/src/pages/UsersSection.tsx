@@ -1,0 +1,408 @@
+import { KeyRound, Plus, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import { get, patch, post } from '../api';
+import { Empty, ErrorBox, Field, Loading, Modal } from '../components/ui';
+import { useSession } from '../context';
+import { useLoad } from '../hooks';
+
+export const PERMISSION_LABELS: Array<[string, string]> = [
+  ['sell', 'نقطة البيع'],
+  ['purchase', 'المشتريات'],
+  ['returns', 'المرتجعات'],
+  ['items', 'إدارة الأصناف والأسعار'],
+  ['parties', 'العملاء والموردين وكشوفهم'],
+  ['payments', 'سندات قبض وصرف'],
+  ['expenses', 'المصروفات'],
+  ['cheques', 'الشيكات'],
+  ['installments', 'الأقساط'],
+  ['shift', 'الوردية وإقفال الدرج'],
+  ['stock', 'المخزون والنواقص'],
+  ['reports', 'التقارير والأرباح'],
+  ['import', 'الاستيراد والترحيل'],
+  ['settings', 'الفروع والمخازن'],
+  ['backup', 'النسخ الاحتياطي والاسترجاع'],
+  ['period_lock', 'قفل الفترة المحاسبية'],
+];
+
+const ROLE_DEFAULTS: Record<string, string[]> = {
+  admin: PERMISSION_LABELS.map(([key]) => key),
+  cashier: ['sell', 'returns', 'parties', 'payments', 'expenses', 'installments', 'shift', 'stock'],
+  accountant: ['parties', 'payments', 'expenses', 'cheques', 'installments', 'stock', 'reports', 'period_lock'],
+};
+
+const ROLE_LABEL: Record<string, string> = {
+  owner: 'مالك',
+  admin: 'مدير',
+  cashier: 'كاشير',
+  accountant: 'محاسب',
+};
+
+interface ManagedUser {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  is_active: boolean;
+  permissions: Record<string, boolean>;
+  effective_permissions: string[];
+}
+
+export default function UsersSection() {
+  const session = useSession();
+  const [showCreate, setShowCreate] = useState(false);
+  const [editing, setEditing] = useState<ManagedUser | null>(null);
+  const [resetting, setResetting] = useState<ManagedUser | null>(null);
+  const { state, reload } = useLoad(() => get<ManagedUser[]>('/users'), []);
+
+  async function toggleActive(user: ManagedUser) {
+    try {
+      await patch(`/users/${user.id}`, { is_active: !user.is_active });
+      session.toast(user.is_active ? `اتعطّل حساب ${user.name || user.email}` : `اتفعّل حساب ${user.name || user.email}`);
+      void reload();
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'حصلت مشكلة', 'error');
+    }
+  }
+
+  return (
+    <section className="card p-5">
+      <div className="mb-1 flex items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 font-bold">
+          <ShieldCheck className="h-5 w-5 text-brand-700" />
+          المستخدمين والصلاحيات
+        </h2>
+        <button className="btn-primary !py-2" onClick={() => setShowCreate(true)}>
+          <Plus className="h-4 w-4" />
+          مستخدم جديد
+        </button>
+      </div>
+      <p className="mb-4 text-sm leading-relaxed text-stone-500">
+        أنت المالك وتتحكم في كل واحد يقدر يعمل إيه بالظبط. أي تغيير في الصلاحيات بيشتغل
+        فورًا، حتى لو المستخدم مسجل دخول دلوقتي.
+      </p>
+
+      {state.status === 'loading' && <Loading />}
+      {state.status === 'error' && <ErrorBox message={state.message} onRetry={reload} />}
+      {state.status === 'ready' &&
+        (state.data.length === 0 ? (
+          <Empty title="مفيش مستخدمين" />
+        ) : (
+          <ul className="divide-y divide-stone-100">
+            {state.data.map((user) => (
+              <li key={user.id} className="py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-bold">
+                      {user.name || user.email}
+                      <span className="ms-2 rounded-full bg-brand-50 px-2 py-0.5 text-[12px] font-bold text-brand-700">
+                        {ROLE_LABEL[user.role] ?? user.role}
+                      </span>
+                      {!user.is_active && (
+                        <span className="ms-1.5 rounded-full bg-red-50 px-2 py-0.5 text-[12px] font-bold text-brick">
+                          معطّل
+                        </span>
+                      )}
+                    </span>
+                    <span className="block text-[13px] text-stone-400" dir="ltr">
+                      {user.email}
+                    </span>
+                    <span className="mt-0.5 block text-[13px] text-stone-500">
+                      {user.role === 'owner'
+                        ? 'صلاحيات كاملة دايمًا'
+                        : `${user.effective_permissions.length} صلاحية مفعّلة`}
+                    </span>
+                  </span>
+                  {user.role !== 'owner' && (
+                    <>
+                      <button className="btn-outline !py-1.5 text-[13px]" onClick={() => setEditing(user)}>
+                        الصلاحيات والدور
+                      </button>
+                      <button
+                        className="btn-ghost !py-1.5 text-[13px]"
+                        onClick={() => setResetting(user)}
+                        title="تغيير كلمة السر"
+                      >
+                        <KeyRound className="h-4 w-4" />
+                      </button>
+                      <button
+                        className={`btn-ghost !py-1.5 text-[13px] ${user.is_active ? '!text-brick' : '!text-brand-700'}`}
+                        onClick={() => void toggleActive(user)}
+                      >
+                        {user.is_active ? 'تعطيل' : 'تفعيل'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        ))}
+
+      {showCreate && (
+        <CreateUser
+          onClose={() => setShowCreate(false)}
+          onCreated={() => {
+            setShowCreate(false);
+            session.toast('اتعمل حساب المستخدم');
+            void reload();
+          }}
+        />
+      )}
+      {editing && (
+        <EditUser
+          user={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            session.toast('اتحفظت الصلاحيات وبتشتغل فورًا');
+            void reload();
+          }}
+        />
+      )}
+      {resetting && (
+        <ResetPassword
+          user={resetting}
+          onClose={() => setResetting(null)}
+          onSaved={() => {
+            setResetting(null);
+            session.toast('اتغيرت كلمة السر واتقفلت جلساته القديمة');
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function PermissionCheckboxes({
+  role,
+  selected,
+  onChange,
+}: {
+  role: string;
+  selected: Set<string>;
+  onChange: (next: Set<string>) => void;
+}) {
+  return (
+    <div className="grid gap-1.5 sm:grid-cols-2">
+      {PERMISSION_LABELS.map(([key, label]) => {
+        const isDefault = (ROLE_DEFAULTS[role] ?? []).includes(key);
+        return (
+          <label
+            key={key}
+            className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium transition-colors ${
+              selected.has(key) ? 'border-brand-700 bg-brand-50' : 'border-stone-200 bg-white'
+            }`}
+          >
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-brand-700"
+              checked={selected.has(key)}
+              onChange={(e) => {
+                const next = new Set(selected);
+                if (e.target.checked) next.add(key);
+                else next.delete(key);
+                onChange(next);
+              }}
+            />
+            <span className="flex-1">{label}</span>
+            {isDefault && <span className="text-[11px] text-stone-400">افتراضي للدور</span>}
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+function overridesFromSelection(role: string, selected: Set<string>): Record<string, boolean> {
+  const defaults = new Set(ROLE_DEFAULTS[role] ?? []);
+  const overrides: Record<string, boolean> = {};
+  for (const [key] of PERMISSION_LABELS) {
+    if (selected.has(key) !== defaults.has(key)) overrides[key] = selected.has(key);
+  }
+  return overrides;
+}
+
+function CreateUser({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [role, setRole] = useState('cashier');
+  const [selected, setSelected] = useState<Set<string>>(new Set(ROLE_DEFAULTS.cashier));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  function changeRole(next: string) {
+    setRole(next);
+    setSelected(new Set(ROLE_DEFAULTS[next] ?? []));
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await post('/users', {
+        name,
+        email,
+        password,
+        role,
+        permissions: overridesFromSelection(role, selected),
+      });
+      onCreated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'مشكلة في إنشاء المستخدم');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title="مستخدم جديد" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="الاسم">
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: أحمد الكاشير" required />
+          </Field>
+          <Field label="الدور">
+            <select className="input" value={role} onChange={(e) => changeRole(e.target.value)}>
+              <option value="cashier">كاشير</option>
+              <option value="accountant">محاسب</option>
+              <option value="admin">مدير</option>
+            </select>
+          </Field>
+          <Field label="البريد الإلكتروني (للدخول)">
+            <input className="input" type="email" dir="ltr" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          </Field>
+          <Field label="كلمة السر">
+            <input className="input" type="password" dir="ltr" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} />
+          </Field>
+        </div>
+        <div>
+          <span className="mb-1.5 block text-sm font-semibold text-stone-600">
+            الصلاحيات — علّم على اللي يقدر يعمله بس
+          </span>
+          <PermissionCheckboxes role={role} selected={selected} onChange={setSelected} />
+        </div>
+        {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
+        <div className="flex gap-2">
+          <button type="submit" className="btn-primary" disabled={busy}>
+            {busy ? 'جاري الإنشاء…' : 'إنشاء المستخدم'}
+          </button>
+          <button type="button" className="btn-ghost" onClick={onClose}>إلغاء</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function EditUser({
+  user,
+  onClose,
+  onSaved,
+}: {
+  user: ManagedUser;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [name, setName] = useState(user.name);
+  const [role, setRole] = useState(user.role);
+  const [selected, setSelected] = useState<Set<string>>(new Set(user.effective_permissions));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  function changeRole(next: string) {
+    setRole(next);
+    setSelected(new Set(ROLE_DEFAULTS[next] ?? []));
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await patch(`/users/${user.id}`, {
+        name,
+        role,
+        permissions: overridesFromSelection(role, selected),
+      });
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'مشكلة في الحفظ');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={`صلاحيات ${user.name || user.email}`} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="الاسم">
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Field label="الدور (بيغيّر الافتراضي)">
+            <select className="input" value={role} onChange={(e) => changeRole(e.target.value)}>
+              <option value="cashier">كاشير</option>
+              <option value="accountant">محاسب</option>
+              <option value="admin">مدير</option>
+            </select>
+          </Field>
+        </div>
+        <PermissionCheckboxes role={role} selected={selected} onChange={setSelected} />
+        {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
+        <div className="flex gap-2">
+          <button type="submit" className="btn-primary" disabled={busy}>
+            {busy ? 'جاري الحفظ…' : 'حفظ الصلاحيات'}
+          </button>
+          <button type="button" className="btn-ghost" onClick={onClose}>إلغاء</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function ResetPassword({
+  user,
+  onClose,
+  onSaved,
+}: {
+  user: ManagedUser;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await post(`/users/${user.id}/reset-password`, { password });
+      onSaved();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'مشكلة في تغيير كلمة السر');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title={`كلمة سر جديدة لـ ${user.name || user.email}`} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="كلمة السر الجديدة (8 حروف على الأقل)">
+          <input className="input" type="password" dir="ltr" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} />
+        </Field>
+        <p className="text-[13px] text-stone-500">جلساته المفتوحة هتتقفل وهيحتاج يدخل بالكلمة الجديدة.</p>
+        {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
+        <div className="flex gap-2">
+          <button type="submit" className="btn-primary" disabled={busy}>
+            {busy ? 'جاري الحفظ…' : 'تغيير كلمة السر'}
+          </button>
+          <button type="button" className="btn-ghost" onClick={onClose}>إلغاء</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

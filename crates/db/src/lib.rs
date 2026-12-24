@@ -6,6 +6,7 @@ pub mod import;
 pub mod master;
 pub mod models;
 pub mod payments;
+pub mod permissions;
 pub mod phase7;
 pub mod posting;
 pub mod reports;

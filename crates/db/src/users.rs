@@ -158,3 +158,177 @@ impl Db {
         Ok(())
     }
 }
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct UpdateUser {
+    pub name: Option<String>,
+    pub role: Option<String>,
+    pub is_active: Option<bool>,
+    /// Full overrides object (replaces the stored one).
+    pub permissions: Option<serde_json::Value>,
+}
+
+impl Db {
+    pub async fn list_users(&self, company_id: Uuid) -> DbResult<Vec<User>> {
+        Ok(sqlx::query_as::<_, User>(
+            "SELECT * FROM users WHERE company_id = $1
+              ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1
+                                  WHEN 'cashier' THEN 2 ELSE 3 END, created_at",
+        )
+        .bind(company_id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Active users' display names for the sales-rep picker (any role may
+    /// read names; managing users stays owner-only).
+    pub async fn list_rep_names(&self, company_id: Uuid) -> DbResult<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT CASE WHEN name = '' THEN email ELSE name END FROM users
+              WHERE company_id = $1 AND is_active ORDER BY name, email",
+        )
+        .bind(company_id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn create_user_full(
+        &self,
+        company_id: Uuid,
+        name: &str,
+        email: &str,
+        password_hash: &str,
+        role: &str,
+        permissions: &serde_json::Value,
+    ) -> DbResult<User> {
+        if !["owner", "admin", "cashier", "accountant"].contains(&role) {
+            return Err(DbError::Validation(format!("unknown role {role}")));
+        }
+        let clean =
+            crate::permissions::sanitize_overrides(permissions).map_err(DbError::Validation)?;
+        sqlx::query_as::<_, User>(
+            "INSERT INTO users (id, company_id, email, name, permissions, password_hash, role)
+             VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *",
+        )
+        .bind(Uuid::now_v7())
+        .bind(company_id)
+        .bind(email.to_lowercase())
+        .bind(name.trim())
+        .bind(clean)
+        .bind(password_hash)
+        .bind(role)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(DbError::map_conflict)
+    }
+
+    /// Owner edits another user. Guards: the last active owner cannot be
+    /// demoted/deactivated, owners' permissions cannot be restricted,
+    /// and nobody deactivates themselves through here.
+    pub async fn update_user(
+        &self,
+        company_id: Uuid,
+        actor_id: Uuid,
+        user_id: Uuid,
+        update: &UpdateUser,
+    ) -> DbResult<User> {
+        let target =
+            sqlx::query_as::<_, User>("SELECT * FROM users WHERE company_id = $1 AND id = $2")
+                .bind(company_id)
+                .bind(user_id)
+                .fetch_optional(&self.pool)
+                .await?
+                .ok_or(DbError::NotFound("user"))?;
+
+        if let Some(role) = &update.role {
+            if !["owner", "admin", "cashier", "accountant"].contains(&role.as_str()) {
+                return Err(DbError::Validation(format!("unknown role {role}")));
+            }
+        }
+        let demoting_owner =
+            target.role == "owner" && update.role.as_deref().is_some_and(|r| r != "owner");
+        let deactivating = update.is_active == Some(false);
+        if deactivating && user_id == actor_id {
+            return Err(DbError::Validation("ماينفعش تعطّل حسابك بنفسك".into()));
+        }
+        if target.role == "owner" && (demoting_owner || deactivating) {
+            let owners: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM users
+                  WHERE company_id = $1 AND role = 'owner' AND is_active",
+            )
+            .bind(company_id)
+            .fetch_one(&self.pool)
+            .await?;
+            if owners <= 1 {
+                return Err(DbError::Validation(
+                    "ده آخر مالك نشط، ماينفعش يتعطّل أو تنزل صلاحياته".into(),
+                ));
+            }
+        }
+        let permissions = match &update.permissions {
+            Some(value) => {
+                Some(crate::permissions::sanitize_overrides(value).map_err(DbError::Validation)?)
+            }
+            None => None,
+        };
+        if target.role == "owner" && permissions.is_some() {
+            return Err(DbError::Validation(
+                "صلاحيات المالك كاملة دايمًا ومش بتتقيّد".into(),
+            ));
+        }
+
+        let user = sqlx::query_as::<_, User>(
+            "UPDATE users SET
+                name = COALESCE($3, name),
+                role = COALESCE($4, role),
+                is_active = COALESCE($5, is_active),
+                permissions = COALESCE($6, permissions)
+              WHERE company_id = $1 AND id = $2 RETURNING *",
+        )
+        .bind(company_id)
+        .bind(user_id)
+        .bind(update.name.as_deref().map(str::trim))
+        .bind(&update.role)
+        .bind(update.is_active)
+        .bind(&permissions)
+        .fetch_one(&self.pool)
+        .await?;
+        if deactivating {
+            // Kill live sessions of the deactivated user.
+            sqlx::query(
+                "UPDATE refresh_tokens SET revoked_at = now()
+                  WHERE user_id = $1 AND revoked_at IS NULL",
+            )
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(user)
+    }
+
+    pub async fn reset_user_password(
+        &self,
+        company_id: Uuid,
+        user_id: Uuid,
+        password_hash: &str,
+    ) -> DbResult<()> {
+        let result =
+            sqlx::query("UPDATE users SET password_hash = $3 WHERE company_id = $1 AND id = $2")
+                .bind(company_id)
+                .bind(user_id)
+                .bind(password_hash)
+                .execute(&self.pool)
+                .await?;
+        if result.rows_affected() == 0 {
+            return Err(DbError::NotFound("user"));
+        }
+        sqlx::query(
+            "UPDATE refresh_tokens SET revoked_at = now()
+              WHERE user_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}

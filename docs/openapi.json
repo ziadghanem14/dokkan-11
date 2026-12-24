@@ -225,44 +225,19 @@
       }
     },
     "/users": {
-      "post": {
-        "summary": "Create user (owner only)",
+      "get": {
+        "summary": "List users with effective permissions (owner only)",
         "responses": {
           "200": {
             "description": "OK"
-          },
-          "400": {
-            "description": "Validation error"
-          },
-          "401": {
-            "description": "Unauthorized"
-          },
-          "403": {
-            "description": "Forbidden role"
-          },
-          "404": {
-            "description": "Not found"
-          },
-          "409": {
-            "description": "Conflict"
-          },
-          "422": {
-            "description": "Business rule rejected"
           }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
+        }
+      },
+      "post": {
+        "summary": "Create user with role + permission overrides (owner only)",
+        "responses": {
+          "200": {
+            "description": "OK"
           }
         }
       }
@@ -1562,6 +1537,64 @@
     "/shifts/{shift_id}/close": {
       "post": {
         "summary": "Close shift with counted cash; stores expected + difference",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/users/{user_id}": {
+      "patch": {
+        "summary": "Update user name/role/active/permissions (owner only)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/users/{user_id}/reset-password": {
+      "post": {
+        "summary": "Reset user password, revokes sessions (owner only)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/reps": {
+      "get": {
+        "summary": "Active user names for sales-rep picker",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/installments": {
+      "get": {
+        "summary": "List installment plans with schedule",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create installment plan (down payment + interest journal)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/installments/{installment_id}/pay": {
+      "post": {
+        "summary": "Pay an installment (full or partial), cash journal",
         "responses": {
           "200": {
             "description": "OK"

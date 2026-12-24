@@ -2,7 +2,7 @@ import { AlertTriangle, Boxes, HandCoins, Package, ShoppingCart, Truck, Users } 
 import { get, type Aging, type Item, type Party, type Shortage, type StockPosition } from '../api';
 import { Empty, ErrorBox, Loading, PageHeader } from '../components/ui';
 import { useSession } from '../context';
-import { Decimal, money, qty, todayIso } from '../format';
+import { Decimal, money, qty, todayIso, whatsappLink } from '../format';
 import { useLoad } from '../hooks';
 
 interface DashboardData {
@@ -135,18 +135,33 @@ export default function Dashboard() {
                   </li>
                 ))}
               </ul>
-              <button
-                className="btn-ghost mt-3 !px-2"
-                onClick={() => {
-                  const text = shortages
-                    .map((x) => `${x.sku} - ${x.name}: موجود ${qty(x.quantity)} ${x.base_unit_name}`)
-                    .join('\n');
-                  void navigator.clipboard.writeText(`قائمة نواقص:\n${text}`);
-                  session.toast('اتنسخت قائمة النواقص، الصقها في واتساب للمورد');
-                }}
-              >
-                نسخ قائمة النواقص للمورد
-              </button>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  className="btn-ghost !px-2"
+                  onClick={() => {
+                    const text = shortages
+                      .map((x) => `${x.sku} - ${x.name}: موجود ${qty(x.quantity)} ${x.base_unit_name}`)
+                      .join('\n');
+                    void navigator.clipboard.writeText(`قائمة نواقص:\n${text}`);
+                    session.toast('اتنسخت قائمة النواقص، الصقها في واتساب للمورد');
+                  }}
+                >
+                  نسخ قائمة النواقص
+                </button>
+                <a
+                  className="btn-ghost !px-2 !text-brand-700"
+                  href={whatsappLink(
+                    null,
+                    `قائمة نواقص:\n${shortages
+                      .map((x) => `${x.sku} - ${x.name}: موجود ${qty(x.quantity)} ${x.base_unit_name}`)
+                      .join('\n')}`,
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  إرسال واتساب للمورد
+                </a>
+              </div>
             </>
           )}
         </section>
