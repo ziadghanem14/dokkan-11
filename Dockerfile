@@ -12,8 +12,12 @@ WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
 COPY migrations/ migrations/
+COPY docs/ docs/
 # One job keeps the build inside small free/student VMs (1-2 GiB RAM + swap).
-RUN CARGO_BUILD_JOBS=1 cargo build --release -p dokkan-server
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/build/target \
+    CARGO_BUILD_JOBS=1 cargo build --release -p dokkan-server \
+ && cp target/release/dokkan-server /build/dokkan-server
 
 FROM debian:bookworm-slim
 # postgresql-client gives pg_dump/pg_restore for in-app backup.
@@ -21,7 +25,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends postgresql-client ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY --from=server /build/target/release/dokkan-server /app/dokkan-server
+COPY --from=server /build/dokkan-server /app/dokkan-server
 COPY --from=web /build/web/dist /app/web
 ENV BIND_ADDR=0.0.0.0:8080 \
     DOKKAN_WEB_DIR=/app/web \
