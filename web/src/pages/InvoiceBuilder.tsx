@@ -27,8 +27,12 @@ interface CartLine {
 
 let nextKey = 1;
 
-function defaultPrice(detail: ItemDetail, unitName: string): string {
+function defaultPrice(detail: ItemDetail, unitName: string, priceList = 'retail'): string {
   const unit = detail.units.find((u) => u.name === unitName);
+  if (priceList !== 'retail' && unit) {
+    const listed = detail.prices?.find((price) => price.list_type === priceList);
+    if (listed) return new Decimal(listed.price).times(unit.factor_to_base).toString();
+  }
   if (unit?.selling_price) return unit.selling_price;
   const base = detail.units.find((u) => u.is_base);
   if (base?.selling_price && unit) {
@@ -56,6 +60,9 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
   const [settlement, setSettlement] = useState<'cash' | 'credit'>('cash');
   const [partyId, setPartyId] = useState('');
   const [salesRep, setSalesRep] = useState('');
+  const [category, setCategory] = useState('');
+  const [priceList, setPriceList] = useState<'retail' | 'wholesale' | 'half_wholesale'>('retail');
+  const [tendered, setTendered] = useState('');
   const [businessDate, setBusinessDate] = useState(todayIso());
   const [dueDate, setDueDate] = useState(addDaysIso(todayIso(), 30));
   const [invoiceDiscountType, setInvoiceDiscountType] = useState<'none' | 'percent' | 'amount'>('none');
@@ -63,12 +70,12 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
   const [tableTax, setTableTax] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [success, setSuccess] = useState<{ total: string; number: string; offline?: boolean } | null>(null);
+  const [success, setSuccess] = useState<{ total: string; number: string; offline?: boolean; change?: string } | null>(null);
 
   // Success popup dismisses itself; no button press between sales.
   useEffect(() => {
     if (!success) return;
-    const timer = setTimeout(() => setSuccess(null), 2000);
+    const timer = setTimeout(() => setSuccess(null), success.change && new Decimal(success.change).gt(0) ? 4000 : 2000);
     return () => clearTimeout(timer);
   }, [success]);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -85,17 +92,23 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
     return { details, parties: parties.filter((party) => party.is_active), positions, reps };
   }, [kind, session.warehouseId]);
 
+  const categories = useMemo(() => {
+    if (state.status !== 'ready') return [];
+    return [...new Set(state.data.details.map((d) => d.item.category).filter(Boolean))].sort();
+  }, [state]);
+
   const filtered = useMemo(() => {
     if (state.status !== 'ready') return [];
     const term = search.trim().toLowerCase();
-    if (!term) return state.data.details;
     return state.data.details.filter(
       (detail) =>
-        detail.item.name.toLowerCase().includes(term) ||
-        detail.item.sku.toLowerCase().includes(term) ||
-        detail.units.some((u) => u.barcode === term),
+        (!category || detail.item.category === category) &&
+        (!term ||
+          detail.item.name.toLowerCase().includes(term) ||
+          detail.item.sku.toLowerCase().includes(term) ||
+          detail.units.some((u) => u.barcode === term)),
     );
-  }, [state, search]);
+  }, [state, search, category]);
 
   const totals = useMemo(
     () =>
@@ -133,7 +146,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
           detail,
           unitName: unit,
           quantity: '1',
-          unitPrice: isSale ? defaultPrice(detail, unit) : '',
+          unitPrice: isSale ? defaultPrice(detail, unit, priceList) : '',
           discountType: 'none',
           discountValue: '',
         },
@@ -154,6 +167,14 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
         return;
       }
     }
+    const bySku = state.data.details.find(
+      (detail) => detail.item.sku.toLowerCase() === term.toLowerCase(),
+    );
+    if (bySku) {
+      addToCart(bySku);
+      setSearch('');
+      return;
+    }
     if (filtered.length === 1) {
       addToCart(filtered[0]);
       setSearch('');
@@ -168,6 +189,10 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
     setError(null);
     if (cart.length === 0) {
       setError('ضيف صنف واحد على الأقل');
+      return;
+    }
+    if (kind === 'sale' && settlement === 'cash' && tendered && new Decimal(tendered).lt(totals.total)) {
+      setError(`العميل دفع ${money(tendered)} والإجمالي ${money(totals.total)}، ناقص ${money(totals.total.minus(tendered))}`);
       return;
     }
     if (settlement === 'credit' && !partyId) {
@@ -211,7 +236,16 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
       })),
     };
     const finish = (invoice: PostedInvoice, offline: boolean) => {
-      setSuccess({ total: invoice.total, number: invoice.sequence > 0 ? `#${invoice.sequence}` : invoice.document_number, offline });
+      setSuccess({
+        total: invoice.total,
+        number: invoice.sequence > 0 ? `#${invoice.sequence}` : invoice.document_number,
+        offline,
+        change:
+          kind === 'sale' && settlement === 'cash' && tendered
+            ? new Decimal(tendered).minus(invoice.total).toString()
+            : undefined,
+      });
+      setTendered('');
       setCart([]);
       setInvoiceDiscountType('none');
       setInvoiceDiscountValue('');
@@ -286,6 +320,48 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
               onKeyDown={onSearchEnter}
             />
           </div>
+          {(categories.length > 0 || kind === 'sale') && (
+            <div className="mb-3 flex flex-wrap items-center gap-1.5">
+              {categories.length > 0 && (
+                <>
+                  <button
+                    onClick={() => setCategory('')}
+                    className={`rounded-full px-3 py-1.5 text-sm font-semibold ${!category ? 'bg-brand-700 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'}`}
+                  >
+                    الكل
+                  </button>
+                  {categories.map((name) => (
+                    <button
+                      key={name}
+                      onClick={() => setCategory(name)}
+                      className={`rounded-full px-3 py-1.5 text-sm font-semibold ${category === name ? 'bg-brand-700 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'}`}
+                    >
+                      {name}
+                    </button>
+                  ))}
+                </>
+              )}
+              {kind === 'sale' && (
+                <span className="ms-auto flex rounded-full bg-stone-200/60 p-0.5 text-[13px] font-semibold">
+                  {(
+                    [
+                      ['retail', 'قطاعي'],
+                      ['half_wholesale', 'نص جملة'],
+                      ['wholesale', 'جملة'],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      onClick={() => setPriceList(value)}
+                      className={`rounded-full px-3 py-1 ${priceList === value ? 'bg-white shadow-card' : 'text-stone-500'}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </span>
+              )}
+            </div>
+          )}
           {filtered.length === 0 ? (
             <Empty
               title={state.data.details.length === 0 ? 'لسه مفيش أصناف' : 'مفيش صنف مطابق'}
@@ -295,7 +371,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
             <div className="grid max-h-[560px] grid-cols-2 gap-2 overflow-y-auto pe-1 sm:grid-cols-3 2xl:grid-cols-4">
               {filtered.map((detail) => {
                 const position = positionOf(detail.item.id);
-                const basePrice = defaultPrice(detail, detail.item.base_unit_name);
+                const basePrice = defaultPrice(detail, detail.item.base_unit_name, priceList);
                 const stockQty = new Decimal(position?.quantity ?? '0');
                 const inCartQty = cart
                   .filter((l) => l.detail.item.id === detail.item.id)
@@ -590,6 +666,50 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
               </div>
             </dl>
 
+            {kind === 'sale' && settlement === 'cash' && (
+              <div className="rounded-2xl border border-stone-200 p-3.5">
+                <Field label="العميل دفع كام؟">
+                  <input
+                    className="input text-center text-lg font-bold"
+                    dir="ltr"
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={tendered}
+                    onChange={(e) => setTendered(e.target.value)}
+                    placeholder="0.00"
+                  />
+                </Field>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {[50, 100, 200, 500].map((amount) => (
+                    <button
+                      key={amount}
+                      type="button"
+                      className="rounded-full bg-stone-100 px-3 py-1 text-sm font-bold tabular-nums text-stone-600 hover:bg-stone-200"
+                      onClick={() => setTendered(String(amount))}
+                    >
+                      {amount}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="rounded-full bg-brand-50 px-3 py-1 text-sm font-bold text-brand-700 hover:bg-brand-100"
+                    onClick={() => setTendered(totals.total.toString())}
+                  >
+                    بالظبط
+                  </button>
+                </div>
+                {tendered && new Decimal(tendered).gte(totals.total) && (
+                  <p className="mt-2.5 flex items-center justify-between text-base font-extrabold">
+                    <span>الباقي للعميل</span>
+                    <span className="tabular-nums text-brand-800">
+                      {money(new Decimal(tendered).minus(totals.total))}
+                    </span>
+                  </p>
+                )}
+              </div>
+            )}
+
             {error && (
               <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">
                 {error}
@@ -617,6 +737,11 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
             <p className="text-2xl font-extrabold">{kind === 'sale' ? 'تم البيع' : kind === 'purchase' ? 'تم تسجيل الشراء ودخل المخزن' : 'تم تسجيل المرتجع'}</p>
             <p className="text-3xl font-extrabold tabular-nums text-brand-800">{money(success.total)}</p>
             <p className="text-sm tabular-nums text-stone-400" dir="ltr">{success.number}</p>
+            {success.change !== undefined && new Decimal(success.change).gt(0) && (
+              <p className="mt-1 rounded-full bg-amber-50 px-4 py-1.5 text-lg font-extrabold tabular-nums text-amber-800">
+                الباقي للعميل {money(success.change)}
+              </p>
+            )}
             {success.offline && (
               <p className="mt-1 rounded-full bg-amber-50 px-3 py-1 text-[13px] font-semibold text-amber-800">
                 أوفلاين — هتتزامن لما النت يرجع

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { get, post } from '../api';
 import { Empty, ErrorBox, Field, Loading, PageHeader } from '../components/ui';
 import { useSession } from '../context';
-import { Decimal, money } from '../format';
+import { Decimal, money, todayIso } from '../format';
 import { useLoad } from '../hooks';
 
 interface ShiftRow {
@@ -32,6 +32,9 @@ const MOVEMENT_LABEL: Record<string, string> = {
   cheque: 'شيكات اتحصلت/اتصرفت',
   receipt: 'سندات قبض من عملاء',
   payment: 'سندات صرف لموردين',
+  drawer_movement: 'سحب وإيداع خزنة',
+  installment_plan: 'مقدم أقساط',
+  installment_payment: 'سداد أقساط',
   other: 'حركات تانية',
 };
 
@@ -238,6 +241,122 @@ export default function Shift() {
           )}
         </section>
       </div>
+
+      {(session.me.permissions ?? []).includes('drawer') && <DrawerMovements />}
     </div>
+  );
+}
+
+interface DrawerMovement {
+  id: string;
+  direction: 'in' | 'out';
+  amount: string;
+  reason: string;
+  note: string;
+  business_date: string;
+  created_at: string;
+}
+
+function DrawerMovements() {
+  const session = useSession();
+  const [direction, setDirection] = useState<'out' | 'in'>('out');
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('توريد للمالك');
+  const [busy, setBusy] = useState(false);
+  const { state, reload } = useLoad(
+    () => get<DrawerMovement[]>(`/drawer-movements?branch_id=${session.branchId}`),
+    [session.branchId],
+  );
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!amount || new Decimal(amount).lte(0)) return;
+    setBusy(true);
+    try {
+      await post('/drawer-movements', {
+        branch_id: session.branchId,
+        direction,
+        amount,
+        reason,
+        note: '',
+        business_date: todayIso(),
+      });
+      session.toast(direction === 'out' ? 'اتسجل السحب من الخزنة' : 'اتسجل الإيداع في الخزنة');
+      setAmount('');
+      void reload();
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'مشكلة في التسجيل', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card mt-4 p-5">
+      <h2 className="mb-1 font-bold">سحب وإيداع خزنة</h2>
+      <p className="mb-4 text-sm leading-relaxed text-stone-500">
+        فلوس بتخرج أو تدخل الدرج مش بيع ولا مصروف: توريد للمالك، عهدة، أو المالك بيحط فلوس
+        في الدرج. بتتحسب في إقفال الوردية ومش بتأثر على الربح.
+      </p>
+      <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
+        <div className="grid grid-cols-2 rounded-xl bg-stone-200/60 p-1 text-sm font-semibold">
+          {(
+            [
+              ['out', 'سحب من الدرج'],
+              ['in', 'إيداع في الدرج'],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setDirection(value)}
+              className={`rounded-lg px-4 py-2 ${direction === value ? 'bg-white shadow-card' : 'text-stone-500'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <Field label="المبلغ">
+          <input className="input !w-40 text-center font-bold" dir="ltr" type="number" min="0" step="any" required value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
+        </Field>
+        <Field label="السبب">
+          <select className="input !w-48" value={reason} onChange={(e) => setReason(e.target.value)}>
+            <option>توريد للمالك</option>
+            <option>عهدة</option>
+            <option>إيداع من المالك</option>
+            <option>فكة للدرج</option>
+            <option>أخرى</option>
+          </select>
+        </Field>
+        <button type="submit" className="btn-primary" disabled={busy}>
+          {busy ? 'جاري التسجيل…' : 'تسجيل'}
+        </button>
+      </form>
+      {state.status === 'ready' && state.data.length > 0 && (
+        <ul className="mt-4 divide-y divide-stone-100">
+          {state.data.slice(0, 10).map((movement) => (
+            <li key={movement.id} className="flex items-center gap-3 py-2.5 text-sm">
+              <span
+                className={`rounded-full px-2.5 py-1 text-[13px] font-bold ${
+                  movement.direction === 'out' ? 'bg-red-50 text-brick' : 'bg-brand-50 text-brand-700'
+                }`}
+              >
+                {movement.direction === 'out' ? 'سحب' : 'إيداع'}
+              </span>
+              <span className="flex-1">
+                {movement.reason || 'بدون سبب'}
+                <span className="block text-[13px] text-stone-400">
+                  {movement.business_date} · {new Date(movement.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                </span>
+              </span>
+              <span className="font-bold tabular-nums">
+                {movement.direction === 'out' ? '-' : '+'}
+                {money(movement.amount)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

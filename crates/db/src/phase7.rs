@@ -1054,3 +1054,462 @@ impl Db {
         Ok(updated)
     }
 }
+
+// ---------------------------------------------------------------------------
+// Drawer cash in/out (سحب وإيداع خزنة) — owner drawings, not expenses
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct DrawerMovement {
+    pub id: Uuid,
+    pub company_id: Uuid,
+    pub branch_id: Uuid,
+    pub direction: String,
+    pub amount: Decimal,
+    pub reason: String,
+    pub note: String,
+    pub business_date: NaiveDate,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewDrawerMovement {
+    pub branch_id: Uuid,
+    /// "out" money leaves the drawer to the owner, "in" owner deposits.
+    pub direction: String,
+    pub amount: Decimal,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub note: String,
+    pub business_date: NaiveDate,
+}
+
+// ---------------------------------------------------------------------------
+// Stock count adjustment + warehouse transfer
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct StockAdjustment {
+    pub warehouse_id: Uuid,
+    pub item_id: Uuid,
+    pub counted_quantity: Decimal,
+    pub business_date: NaiveDate,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AdjustmentResult {
+    pub item_id: Uuid,
+    pub before: Decimal,
+    pub counted: Decimal,
+    pub difference: Decimal,
+    pub value: Decimal,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct StockTransfer {
+    pub from_warehouse_id: Uuid,
+    pub to_warehouse_id: Uuid,
+    pub item_id: Uuid,
+    pub quantity: Decimal,
+    pub business_date: NaiveDate,
+}
+
+impl Db {
+    pub async fn create_drawer_movement(
+        &self,
+        company_id: Uuid,
+        created_by: Option<Uuid>,
+        new: &NewDrawerMovement,
+    ) -> DbResult<DrawerMovement> {
+        use dokkan_core::accounting::{Account, JournalLine};
+        if new.amount <= Decimal::ZERO {
+            return Err(DbError::Validation("المبلغ لازم يكون أكبر من صفر".into()));
+        }
+        if !matches!(new.direction.as_str(), "in" | "out") {
+            return Err(DbError::Validation("direction must be in or out".into()));
+        }
+        let mut tx = self.pool.begin().await?;
+        check_period_lock(&mut tx, company_id, new.business_date).await?;
+        let movement_id = Uuid::now_v7();
+        let movement = sqlx::query_as::<_, DrawerMovement>(
+            "INSERT INTO drawer_movements (id, company_id, branch_id, direction, amount,
+                reason, note, business_date, created_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *",
+        )
+        .bind(movement_id)
+        .bind(company_id)
+        .bind(new.branch_id)
+        .bind(&new.direction)
+        .bind(new.amount)
+        .bind(new.reason.trim())
+        .bind(&new.note)
+        .bind(new.business_date)
+        .bind(created_by)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(DbError::map_conflict)?;
+
+        let entry = if new.direction == "out" {
+            JournalEntry::new(vec![
+                JournalLine::debit(Account::OwnerDrawings, new.amount),
+                JournalLine::credit(Account::Cash, new.amount),
+            ])
+        } else {
+            JournalEntry::new(vec![
+                JournalLine::debit(Account::Cash, new.amount),
+                JournalLine::credit(Account::OwnerDrawings, new.amount),
+            ])
+        }
+        .map_err(|e| DbError::Validation(e.to_string()))?;
+        insert_journal(
+            &mut tx,
+            JournalInsert {
+                company_id,
+                business_date: new.business_date,
+                memo: if new.direction == "out" {
+                    "سحب من الخزنة"
+                } else {
+                    "إيداع في الخزنة"
+                },
+                document_type: "drawer_movement",
+                document_id: movement_id,
+                created_by,
+                entry: &entry,
+                party_id: None,
+            },
+        )
+        .await?;
+        audit(
+            &mut tx,
+            company_id,
+            created_by,
+            "drawer_movement.created",
+            "drawer_movement",
+            movement_id,
+            serde_json::json!({
+                "direction": new.direction,
+                "amount": new.amount.to_string(),
+                "reason": new.reason,
+            }),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(movement)
+    }
+
+    pub async fn list_drawer_movements(
+        &self,
+        company_id: Uuid,
+        branch_id: Uuid,
+    ) -> DbResult<Vec<DrawerMovement>> {
+        Ok(sqlx::query_as::<_, DrawerMovement>(
+            "SELECT * FROM drawer_movements
+              WHERE company_id = $1 AND branch_id = $2
+              ORDER BY business_date DESC, created_at DESC LIMIT 100",
+        )
+        .bind(company_id)
+        .bind(branch_id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Physical count: set the position to the counted quantity and book
+    /// the difference to the inventory-adjustment account at average cost.
+    pub async fn adjust_stock(
+        &self,
+        company_id: Uuid,
+        created_by: Option<Uuid>,
+        adjustment: &StockAdjustment,
+    ) -> DbResult<AdjustmentResult> {
+        use dokkan_core::accounting::{Account, JournalLine};
+        use dokkan_core::stock::ItemId;
+        use dokkan_core::stock::{NegativeStockPolicy, StockLedger, StockMovement, StockPosition};
+
+        if adjustment.counted_quantity < Decimal::ZERO {
+            return Err(DbError::Validation(
+                "الكمية المعدودة ماينفعش تكون سالبة".into(),
+            ));
+        }
+        let mut tx = self.pool.begin().await?;
+        check_period_lock(&mut tx, company_id, adjustment.business_date).await?;
+        let item_name: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM items WHERE company_id = $1 AND id = $2 AND track_stock",
+        )
+        .bind(company_id)
+        .bind(adjustment.item_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let item_name = item_name.ok_or(DbError::NotFound("tracked item"))?;
+
+        sqlx::query(
+            "INSERT INTO stock_positions (company_id, warehouse_id, item_id)
+             VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        )
+        .bind(company_id)
+        .bind(adjustment.warehouse_id)
+        .bind(adjustment.item_id)
+        .execute(&mut *tx)
+        .await?;
+        let (before, average_cost): (Decimal, Decimal) = sqlx::query_as(
+            "SELECT quantity, average_cost FROM stock_positions
+              WHERE company_id = $1 AND warehouse_id = $2 AND item_id = $3 FOR UPDATE",
+        )
+        .bind(company_id)
+        .bind(adjustment.warehouse_id)
+        .bind(adjustment.item_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let difference = adjustment.counted_quantity - before;
+        if difference == Decimal::ZERO {
+            return Err(DbError::Validation(format!(
+                "العد مطابق للرصيد ({before})، مفيش تسوية تتعمل"
+            )));
+        }
+
+        let mut ledger = StockLedger::seeded(
+            NegativeStockPolicy::Allow,
+            [(
+                ItemId(adjustment.item_id.as_u128()),
+                StockPosition {
+                    quantity: before,
+                    average_cost,
+                },
+            )],
+        );
+        let movement = if difference > Decimal::ZERO {
+            StockMovement::inbound(
+                ItemId(adjustment.item_id.as_u128()),
+                difference,
+                average_cost,
+            )
+        } else {
+            StockMovement::outbound(ItemId(adjustment.item_id.as_u128()), -difference)
+        };
+        ledger.apply(movement)?;
+        let position = ledger.position(ItemId(adjustment.item_id.as_u128()));
+        sqlx::query(
+            "UPDATE stock_positions SET quantity = $4, average_cost = $5, updated_at = now()
+              WHERE company_id = $1 AND warehouse_id = $2 AND item_id = $3",
+        )
+        .bind(company_id)
+        .bind(adjustment.warehouse_id)
+        .bind(adjustment.item_id)
+        .bind(position.quantity)
+        .bind(position.average_cost)
+        .execute(&mut *tx)
+        .await?;
+
+        let document_id = Uuid::now_v7();
+        let value = (difference.abs() * average_cost).round_dp(2);
+        sqlx::query(
+            "INSERT INTO stock_movements (id, company_id, warehouse_id, item_id, kind,
+                quantity, unit_cost, total_cost, document_type, document_id,
+                business_date, created_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'stock_adjustment',$9,$10,$11)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(company_id)
+        .bind(adjustment.warehouse_id)
+        .bind(adjustment.item_id)
+        .bind(if difference > Decimal::ZERO {
+            "inbound"
+        } else {
+            "outbound"
+        })
+        .bind(difference.abs())
+        .bind(average_cost)
+        .bind(value)
+        .bind(document_id)
+        .bind(adjustment.business_date)
+        .bind(created_by)
+        .execute(&mut *tx)
+        .await?;
+
+        if value > Decimal::ZERO {
+            let entry = if difference > Decimal::ZERO {
+                JournalEntry::new(vec![
+                    JournalLine::debit(Account::Inventory, value),
+                    JournalLine::credit(Account::InventoryAdjustment, value),
+                ])
+            } else {
+                JournalEntry::new(vec![
+                    JournalLine::debit(Account::InventoryAdjustment, value),
+                    JournalLine::credit(Account::Inventory, value),
+                ])
+            }
+            .map_err(|e| DbError::Validation(e.to_string()))?;
+            insert_journal(
+                &mut tx,
+                JournalInsert {
+                    company_id,
+                    business_date: adjustment.business_date,
+                    memo: &format!("تسوية جرد {item_name}"),
+                    document_type: "stock_adjustment",
+                    document_id,
+                    created_by,
+                    entry: &entry,
+                    party_id: None,
+                },
+            )
+            .await?;
+        }
+        audit(
+            &mut tx,
+            company_id,
+            created_by,
+            "stock.adjusted",
+            "item",
+            adjustment.item_id,
+            serde_json::json!({
+                "before": before.to_string(),
+                "counted": adjustment.counted_quantity.to_string(),
+                "note": adjustment.note,
+            }),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(AdjustmentResult {
+            item_id: adjustment.item_id,
+            before,
+            counted: adjustment.counted_quantity,
+            difference,
+            value,
+        })
+    }
+
+    /// Move stock between warehouses at the source average cost; no
+    /// journal (same inventory account), movements on both sides.
+    pub async fn transfer_stock(
+        &self,
+        company_id: Uuid,
+        created_by: Option<Uuid>,
+        transfer: &StockTransfer,
+    ) -> DbResult<AdjustmentResult> {
+        use dokkan_core::stock::ItemId;
+        use dokkan_core::stock::{NegativeStockPolicy, StockLedger, StockMovement, StockPosition};
+
+        if transfer.quantity <= Decimal::ZERO {
+            return Err(DbError::Validation(
+                "كمية التحويل لازم تكون أكبر من صفر".into(),
+            ));
+        }
+        if transfer.from_warehouse_id == transfer.to_warehouse_id {
+            return Err(DbError::Validation("اختار مخزن تاني للتحويل ليه".into()));
+        }
+        let mut tx = self.pool.begin().await?;
+        check_period_lock(&mut tx, company_id, transfer.business_date).await?;
+        for warehouse_id in [transfer.from_warehouse_id, transfer.to_warehouse_id] {
+            sqlx::query(
+                "INSERT INTO stock_positions (company_id, warehouse_id, item_id)
+                 VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+            )
+            .bind(company_id)
+            .bind(warehouse_id)
+            .bind(transfer.item_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        // Lock in deterministic warehouse order.
+        let mut warehouses = [transfer.from_warehouse_id, transfer.to_warehouse_id];
+        warehouses.sort();
+        let mut positions = std::collections::HashMap::new();
+        for warehouse_id in warehouses {
+            let position: (Decimal, Decimal) = sqlx::query_as(
+                "SELECT quantity, average_cost FROM stock_positions
+                  WHERE company_id = $1 AND warehouse_id = $2 AND item_id = $3 FOR UPDATE",
+            )
+            .bind(company_id)
+            .bind(warehouse_id)
+            .bind(transfer.item_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            positions.insert(warehouse_id, position);
+        }
+        let (from_quantity, from_cost) = positions[&transfer.from_warehouse_id];
+        if from_quantity < transfer.quantity {
+            return Err(DbError::Validation(format!(
+                "المتاح في المخزن {from_quantity} بس، ماينفعش تحوّل {}",
+                transfer.quantity
+            )));
+        }
+        let document_id = Uuid::now_v7();
+        for (warehouse_id, inbound) in [
+            (transfer.from_warehouse_id, false),
+            (transfer.to_warehouse_id, true),
+        ] {
+            let (quantity, average_cost) = positions[&warehouse_id];
+            let mut ledger = StockLedger::seeded(
+                NegativeStockPolicy::Reject,
+                [(
+                    ItemId(transfer.item_id.as_u128()),
+                    StockPosition {
+                        quantity,
+                        average_cost,
+                    },
+                )],
+            );
+            let movement = if inbound {
+                StockMovement::inbound(
+                    ItemId(transfer.item_id.as_u128()),
+                    transfer.quantity,
+                    from_cost,
+                )
+            } else {
+                StockMovement::outbound(ItemId(transfer.item_id.as_u128()), transfer.quantity)
+            };
+            ledger.apply(movement)?;
+            let position = ledger.position(ItemId(transfer.item_id.as_u128()));
+            sqlx::query(
+                "UPDATE stock_positions SET quantity = $4, average_cost = $5, updated_at = now()
+                  WHERE company_id = $1 AND warehouse_id = $2 AND item_id = $3",
+            )
+            .bind(company_id)
+            .bind(warehouse_id)
+            .bind(transfer.item_id)
+            .bind(position.quantity)
+            .bind(position.average_cost)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO stock_movements (id, company_id, warehouse_id, item_id, kind,
+                    quantity, unit_cost, total_cost, document_type, document_id,
+                    business_date, created_by)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'stock_transfer',$9,$10,$11)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(company_id)
+            .bind(warehouse_id)
+            .bind(transfer.item_id)
+            .bind(if inbound { "inbound" } else { "outbound" })
+            .bind(transfer.quantity)
+            .bind(from_cost)
+            .bind((transfer.quantity * from_cost).round_dp(2))
+            .bind(document_id)
+            .bind(transfer.business_date)
+            .bind(created_by)
+            .execute(&mut *tx)
+            .await?;
+        }
+        audit(
+            &mut tx,
+            company_id,
+            created_by,
+            "stock.transferred",
+            "item",
+            transfer.item_id,
+            serde_json::json!({ "quantity": transfer.quantity.to_string() }),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(AdjustmentResult {
+            item_id: transfer.item_id,
+            before: from_quantity,
+            counted: from_quantity - transfer.quantity,
+            difference: -transfer.quantity,
+            value: (transfer.quantity * from_cost).round_dp(2),
+        })
+    }
+}

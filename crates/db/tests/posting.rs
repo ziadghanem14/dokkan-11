@@ -120,6 +120,7 @@ async fn fixture(db: &Db) -> Fixture {
                 price_includes_tax: Some(false),
                 track_stock: Some(true),
                 min_stock: None,
+                category: String::new(),
                 units: vec![
                     NewItemUnit {
                         name: "قطعة".into(),
@@ -183,6 +184,7 @@ fn invoice(
         }],
         created_by: None,
         sales_rep: None,
+        allow_below_cost: false,
         allow_negative_stock: false,
         client_uuid: None,
     }
@@ -955,6 +957,7 @@ async fn update_item_edits_price_and_adds_unit_but_locks_factors() {
                 track_stock: true,
                 is_active: true,
                 min_stock: d("0"),
+                category: String::new(),
                 units: units.clone(),
             },
         )
@@ -984,6 +987,7 @@ async fn update_item_edits_price_and_adds_unit_but_locks_factors() {
                 track_stock: true,
                 is_active: true,
                 min_stock: d("0"),
+                category: String::new(),
                 units: bad,
             },
         )
@@ -1137,6 +1141,7 @@ async fn returns_party_edit_disable_and_shortages() {
                 track_stock: true,
                 is_active: true,
                 min_stock: d("10"),
+                category: String::new(),
                 units: units.clone(),
             },
         )
@@ -1163,6 +1168,7 @@ async fn returns_party_edit_disable_and_shortages() {
                 track_stock: true,
                 is_active: false,
                 min_stock: d("10"),
+                category: String::new(),
                 units,
             },
         )
@@ -1652,6 +1658,193 @@ async fn installments_and_user_permissions() {
         .await
         .unwrap();
     assert!(!updated.is_active);
+
+    test.cleanup().await;
+}
+
+#[tokio::test]
+async fn void_below_cost_drawer_adjustment_transfer() {
+    use dokkan_db::phase7::{NewDrawerMovement, StockAdjustment, StockTransfer};
+    let Some(test) = setup().await else { return };
+    let f = fixture(&test.db).await;
+
+    // Buy 10 @ 200 (tax 14%): stock 10 @ avg 200.
+    test.db
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::Purchase,
+            Some(f.supplier_id),
+            "credit",
+            "قطعة",
+            "10",
+            "200",
+        ))
+        .await
+        .unwrap();
+
+    // Below cost: sell @ 150 net < 200 cost is rejected...
+    let err = test
+        .db
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::Sale,
+            None,
+            "cash",
+            "قطعة",
+            "1",
+            "150",
+        ))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, DbError::Validation(_)), "{err:?}");
+    // ...unless allowed.
+    let mut allowed = invoice(&f, InvoiceKind::Sale, None, "cash", "قطعة", "1", "150");
+    allowed.allow_below_cost = true;
+    let cheap_sale = test.db.post_invoice(&allowed).await.unwrap();
+
+    // Normal cash sale 2 @ 300.
+    let sale = test
+        .db
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::Sale,
+            None,
+            "cash",
+            "قطعة",
+            "2",
+            "300",
+        ))
+        .await
+        .unwrap();
+    let position = test
+        .db
+        .stock_positions(f.company_id, Some(f.warehouse_id))
+        .await
+        .unwrap();
+    assert_eq!(position[0].quantity, d("7"));
+
+    // Void the normal sale: stock and cash journal come back.
+    let voided = test
+        .db
+        .void_invoice(
+            f.company_id,
+            sale.invoice_id,
+            None,
+            "اتسجلت غلط",
+            date("2026-12-24"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(voided.status, "void");
+    let position = test
+        .db
+        .stock_positions(f.company_id, Some(f.warehouse_id))
+        .await
+        .unwrap();
+    assert_eq!(position[0].quantity, d("9"));
+    // Double void rejected.
+    assert!(test
+        .db
+        .void_invoice(
+            f.company_id,
+            sale.invoice_id,
+            None,
+            "تاني",
+            date("2026-12-24")
+        )
+        .await
+        .is_err());
+    let _ = cheap_sale;
+
+    // Drawer: owner takes 500 out, deposits 200 back.
+    for (direction, amount) in [("out", "500"), ("in", "200")] {
+        test.db
+            .create_drawer_movement(
+                f.company_id,
+                None,
+                &NewDrawerMovement {
+                    branch_id: f.branch_id,
+                    direction: direction.into(),
+                    amount: d(amount),
+                    reason: "توريد للمالك".into(),
+                    note: String::new(),
+                    business_date: date("2026-12-24"),
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let trial = test.db.trial_balance(f.company_id).await.unwrap();
+    let drawings = trial.iter().find(|row| row.0 == "302").unwrap();
+    assert_eq!(drawings.1 - drawings.2, d("300.00"));
+
+    // Stock count: counted 8 vs system 9 -> shortage 1 @ 200.
+    let adjustment = test
+        .db
+        .adjust_stock(
+            f.company_id,
+            None,
+            &StockAdjustment {
+                warehouse_id: f.warehouse_id,
+                item_id: f.item_id,
+                counted_quantity: d("8"),
+                business_date: date("2026-12-24"),
+                note: "جرد آخر اليوم".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(adjustment.difference, d("-1"));
+    assert_eq!(adjustment.value, d("200.00"));
+
+    // Transfer 3 to a second warehouse.
+    let warehouse2 = test
+        .db
+        .create_warehouse(f.company_id, f.branch_id, "مخزن تاني")
+        .await
+        .unwrap();
+    test.db
+        .transfer_stock(
+            f.company_id,
+            None,
+            &StockTransfer {
+                from_warehouse_id: f.warehouse_id,
+                to_warehouse_id: warehouse2.id,
+                item_id: f.item_id,
+                quantity: d("3"),
+                business_date: date("2026-12-24"),
+            },
+        )
+        .await
+        .unwrap();
+    let positions = test.db.stock_positions(f.company_id, None).await.unwrap();
+    let main = positions
+        .iter()
+        .find(|p| p.warehouse_id == f.warehouse_id)
+        .unwrap();
+    let second = positions
+        .iter()
+        .find(|p| p.warehouse_id == warehouse2.id)
+        .unwrap();
+    assert_eq!(main.quantity, d("5"));
+    assert_eq!(second.quantity, d("3"));
+    assert_eq!(second.average_cost, d("200.0000"));
+    // Transfer more than available rejected.
+    assert!(test
+        .db
+        .transfer_stock(
+            f.company_id,
+            None,
+            &StockTransfer {
+                from_warehouse_id: f.warehouse_id,
+                to_warehouse_id: warehouse2.id,
+                item_id: f.item_id,
+                quantity: d("99"),
+                business_date: date("2026-12-24"),
+            }
+        )
+        .await
+        .is_err());
 
     test.cleanup().await;
 }

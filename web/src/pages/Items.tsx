@@ -168,6 +168,10 @@ export default function Items() {
               </dd>
             </div>
             <div>
+              <dt className="text-stone-400">التصنيف</dt>
+              <dd className="font-semibold">{detail.item.category || 'بدون تصنيف'}</dd>
+            </div>
+            <div>
               <dt className="text-stone-400">الضريبة</dt>
               <dd className="font-semibold">
                 {qty(detail.item.tax_rate_percent)}%
@@ -192,6 +196,7 @@ export default function Items() {
               void reload();
             }}
           />
+          <WholesalePrices detail={detail} onSaved={() => void reload()} />
           <h3 className="mb-2 mt-5 font-bold">الوحدات</h3>
           <table className="w-full">
             <thead className="border-b border-stone-100">
@@ -236,6 +241,7 @@ function CreateItem({
   const existingUnitNames = new Set(existing?.units.map((u) => u.name) ?? []);
   const [sku, setSku] = useState(existing?.item.sku ?? '');
   const [name, setName] = useState(existing?.item.name ?? '');
+  const [category, setCategory] = useState(existing?.item.category ?? '');
   const [taxRate, setTaxRate] = useState(existing?.item.tax_rate_percent ?? '14');
   const [includesTax, setIncludesTax] = useState(existing?.item.price_includes_tax ?? false);
   const [trackStock, setTrackStock] = useState(existing?.item.track_stock ?? true);
@@ -282,6 +288,7 @@ function CreateItem({
           track_stock: trackStock,
           is_active: isActive,
           min_stock: minStock || '0',
+          category,
           units: unitRows,
         });
       } else {
@@ -293,6 +300,7 @@ function CreateItem({
           price_includes_tax: includesTax,
           track_stock: trackStock,
           min_stock: minStock || '0',
+          category,
           units: unitRows,
         });
       }
@@ -313,6 +321,14 @@ function CreateItem({
           </Field>
           <Field label="الكود (SKU)">
             <input className="input disabled:opacity-60" dir="ltr" value={sku} onChange={(e) => setSku(e.target.value)} required placeholder="SUG-1KG" disabled={!!existing} />
+          </Field>
+          <Field label="التصنيف (مشروبات، سناكس…)">
+            <input className="input" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="اختياري — لفلترة مربعات البيع" list="dokkan-categories" />
+            <datalist id="dokkan-categories">
+              {['مشروبات', 'سناكس', 'حلويات', 'سجاير ومعسل', 'بقالة', 'ألبان', 'مجمدات', 'منظفات'].map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
           </Field>
           <Field label="الحد الأدنى للمخزون (تنبيه نواقص)">
             <input className="input" type="number" min="0" step="any" value={minStock} onChange={(e) => setMinStock(e.target.value)} placeholder="بدون تنبيه" />
@@ -464,5 +480,53 @@ function OpeningStockForm({ detail, onDone }: { detail: ItemDetail; onDone: () =
         </button>
       </div>
     </form>
+  );
+}
+
+
+function WholesalePrices({ detail, onSaved }: { detail: ItemDetail; onSaved: () => void }) {
+  const session = useSession();
+  const priceOf = (listType: string) =>
+    detail.prices?.find((price) => price.list_type === listType)?.price ?? '';
+  const [halfWholesale, setHalfWholesale] = useState(priceOf('half_wholesale'));
+  const [wholesale, setWholesale] = useState(priceOf('wholesale'));
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    setBusy(true);
+    try {
+      if (halfWholesale) {
+        await post(`/items/${detail.item.id}/prices`, { list_type: 'half_wholesale', price: halfWholesale });
+      }
+      if (wholesale) {
+        await post(`/items/${detail.item.id}/prices`, { list_type: 'wholesale', price: wholesale });
+      }
+      session.toast('اتحفظت أسعار الجملة، هتظهر في نقطة البيع لما تختار نوع السعر');
+      onSaved();
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'مشكلة في حفظ الأسعار', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-5 rounded-2xl bg-paper p-4">
+      <h3 className="mb-1 font-bold">أسعار جملة ونص جملة</h3>
+      <p className="mb-3 text-[13px] text-stone-500">
+        سعر {detail.item.base_unit_name} الواحدة. في نقطة البيع تقدر تبدّل بين قطاعي ونص جملة وجملة.
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="نص جملة">
+          <input className="input !w-32 text-center" dir="ltr" type="number" min="0" step="any" value={halfWholesale} onChange={(e) => setHalfWholesale(e.target.value)} placeholder="—" />
+        </Field>
+        <Field label="جملة">
+          <input className="input !w-32 text-center" dir="ltr" type="number" min="0" step="any" value={wholesale} onChange={(e) => setWholesale(e.target.value)} placeholder="—" />
+        </Field>
+        <button className="btn-outline" onClick={() => void save()} disabled={busy}>
+          {busy ? 'جاري الحفظ…' : 'حفظ الأسعار'}
+        </button>
+      </div>
+    </div>
   );
 }

@@ -185,6 +185,7 @@ export interface Item {
   track_stock: boolean;
   is_active: boolean;
   min_stock: string;
+  category: string;
 }
 
 export interface Shortage {
@@ -215,6 +216,7 @@ export interface ItemUnit {
 export interface ItemDetail {
   item: Item;
   units: ItemUnit[];
+  prices: Array<{ list_type: string; price: string }>;
 }
 
 export interface StockPosition {

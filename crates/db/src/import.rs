@@ -136,6 +136,7 @@ impl Db {
                 price_includes_tax: row.price_includes_tax,
                 track_stock: Some(true),
                 min_stock: None,
+                category: String::new(),
                 units,
             };
             match self.create_item(company_id, &new).await {

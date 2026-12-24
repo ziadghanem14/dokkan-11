@@ -22,12 +22,17 @@ export const PERMISSION_LABELS: Array<[string, string]> = [
   ['settings', 'الفروع والمخازن'],
   ['backup', 'النسخ الاحتياطي والاسترجاع'],
   ['period_lock', 'قفل الفترة المحاسبية'],
+  ['sales_history', 'سجل المبيعات والفواتير'],
+  ['void_invoice', 'إلغاء الفواتير'],
+  ['stock_adjust', 'جرد وتسوية وتحويل مخزون'],
+  ['drawer', 'سحب وإيداع خزنة'],
+  ['below_cost', 'البيع تحت التكلفة'],
 ];
 
 const ROLE_DEFAULTS: Record<string, string[]> = {
   admin: PERMISSION_LABELS.map(([key]) => key),
-  cashier: ['sell', 'returns', 'parties', 'payments', 'expenses', 'installments', 'shift', 'stock'],
-  accountant: ['parties', 'payments', 'expenses', 'cheques', 'installments', 'stock', 'reports', 'period_lock'],
+  cashier: ['sell', 'returns', 'parties', 'payments', 'expenses', 'installments', 'shift', 'stock', 'sales_history'],
+  accountant: ['parties', 'payments', 'expenses', 'cheques', 'installments', 'stock', 'reports', 'period_lock', 'sales_history', 'stock_adjust'],
 };
 
 const ROLE_LABEL: Record<string, string> = {

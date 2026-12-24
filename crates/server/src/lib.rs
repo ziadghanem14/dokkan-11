@@ -19,8 +19,8 @@ use chrono::{NaiveDate, Utc};
 use dokkan_db::models::{NewItem, NewParty, UpdateItem, UpdateParty};
 use dokkan_db::payments::PostPayment;
 use dokkan_db::phase7::{
-    ChequeTransition, CloseShift, NewCheque, NewExpense, NewInstallmentPlan, OpenShift,
-    PayInstallment,
+    ChequeTransition, CloseShift, NewCheque, NewDrawerMovement, NewExpense, NewInstallmentPlan,
+    OpenShift, PayInstallment, StockAdjustment, StockTransfer,
 };
 use dokkan_db::posting::PostInvoice;
 use dokkan_db::{Db, DbError};
@@ -661,6 +661,7 @@ async fn post_invoice(
     // Company and creator always come from the token, never the body.
     body.company_id = user.company_id;
     body.created_by = Some(user.user_id);
+    body.allow_below_cost = user.permissions.contains("below_cost");
     Ok(Json(state.db.post_invoice(&body).await?))
 }
 
@@ -668,17 +669,64 @@ async fn post_invoice(
 struct InvoiceQuery {
     party_id: Option<Uuid>,
     open: Option<bool>,
+    #[serde(rename = "type")]
+    invoice_type: Option<String>,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    search: Option<String>,
 }
 
 async fn list_invoices(
     State(state): State<AppState>,
     user: AuthUser,
     Query(query): Query<InvoiceQuery>,
-) -> ApiResult<Vec<dokkan_db::models::Invoice>> {
+) -> ApiResult<Vec<dokkan_db::posting::InvoiceListRow>> {
+    // Open-invoice lookup for payment allocation stays available to
+    // anyone who can take payments; full history needs its permission.
+    if !(query.open.unwrap_or(false) && user.permissions.contains("payments")) {
+        user.require_permission("sales_history")?;
+    }
     Ok(Json(
         state
             .db
-            .list_invoices(user.company_id, query.party_id, query.open.unwrap_or(false))
+            .list_invoices_filtered(
+                user.company_id,
+                &dokkan_db::posting::InvoiceFilter {
+                    party_id: query.party_id,
+                    open_only: query.open.unwrap_or(false),
+                    invoice_type: query.invoice_type,
+                    from: query.from,
+                    to: query.to,
+                    search: query.search.filter(|value| !value.trim().is_empty()),
+                },
+            )
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct VoidInvoice {
+    reason: String,
+    business_date: NaiveDate,
+}
+
+async fn void_invoice(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(invoice_id): Path<Uuid>,
+    Json(body): Json<VoidInvoice>,
+) -> ApiResult<dokkan_db::models::Invoice> {
+    user.require_permission("void_invoice")?;
+    Ok(Json(
+        state
+            .db
+            .void_invoice(
+                user.company_id,
+                invoice_id,
+                Some(user.user_id),
+                &body.reason,
+                body.business_date,
+            )
             .await?,
     ))
 }
@@ -1372,6 +1420,62 @@ async fn pay_installment(
     ))
 }
 
+async fn list_drawer_movements(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<BranchQuery>,
+) -> ApiResult<Vec<dokkan_db::phase7::DrawerMovement>> {
+    user.require_permission("drawer")?;
+    Ok(Json(
+        state
+            .db
+            .list_drawer_movements(user.company_id, query.branch_id)
+            .await?,
+    ))
+}
+
+async fn create_drawer_movement(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<NewDrawerMovement>,
+) -> ApiResult<dokkan_db::phase7::DrawerMovement> {
+    user.require_permission("drawer")?;
+    Ok(Json(
+        state
+            .db
+            .create_drawer_movement(user.company_id, Some(user.user_id), &body)
+            .await?,
+    ))
+}
+
+async fn adjust_stock(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<StockAdjustment>,
+) -> ApiResult<dokkan_db::phase7::AdjustmentResult> {
+    user.require_permission("stock_adjust")?;
+    Ok(Json(
+        state
+            .db
+            .adjust_stock(user.company_id, Some(user.user_id), &body)
+            .await?,
+    ))
+}
+
+async fn transfer_stock(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<StockTransfer>,
+) -> ApiResult<dokkan_db::phase7::AdjustmentResult> {
+    user.require_permission("stock_adjust")?;
+    Ok(Json(
+        state
+            .db
+            .transfer_stock(user.company_id, Some(user.user_id), &body)
+            .await?,
+    ))
+}
+
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
@@ -1424,6 +1528,13 @@ pub fn router(state: AppState) -> Router {
             get(list_installment_plans).post(create_installment_plan),
         )
         .route("/installments/{installment_id}/pay", post(pay_installment))
+        .route("/invoices/{invoice_id}/void", post(void_invoice))
+        .route(
+            "/drawer-movements",
+            get(list_drawer_movements).post(create_drawer_movement),
+        )
+        .route("/stock/adjustments", post(adjust_stock))
+        .route("/stock/transfers", post(transfer_stock))
         .route("/sync/push", post(sync_push))
         .route("/sync/snapshot", get(sync_snapshot))
         // Permissive CORS is for local development; tighten to the real

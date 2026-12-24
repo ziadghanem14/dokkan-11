@@ -110,6 +110,10 @@ pub struct PostInvoice {
     /// Optional sales rep display name (مندوب) for rep analysis.
     #[serde(default)]
     pub sales_rep: Option<String>,
+    /// Set by the server from the user's below_cost permission; any
+    /// client-sent value is overwritten there.
+    #[serde(default)]
+    pub allow_below_cost: bool,
     /// Company setting later; default false = reject overselling.
     #[serde(default)]
     pub allow_negative_stock: bool,
@@ -285,6 +289,23 @@ struct PreparedLine {
     factor_to_base: Decimal,
     quantity_base: Decimal,
     core_line: InvoiceLine,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct InvoiceFilter {
+    pub party_id: Option<Uuid>,
+    pub open_only: bool,
+    pub invoice_type: Option<String>,
+    pub from: Option<NaiveDate>,
+    pub to: Option<NaiveDate>,
+    pub search: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct InvoiceListRow {
+    #[serde(flatten)]
+    pub invoice: Invoice,
+    pub party_name: Option<String>,
 }
 
 impl Db {
@@ -476,6 +497,39 @@ impl Db {
             return Err(DbError::Validation(
                 "الإجمالي صفر: دخل سعر الوحدة قبل التسجيل".into(),
             ));
+        }
+
+        // Below-cost guard: selling under moving-average cost loses money
+        // silently; only users with the below_cost permission may do it.
+        if input.invoice_type == InvoiceKind::Sale && !input.allow_below_cost {
+            for (line, adjusted) in prepared.iter().zip(adjusted_lines.iter()) {
+                let Some(item) = &line.item else { continue };
+                if !item.track_stock || line.quantity_base <= Decimal::ZERO {
+                    continue;
+                }
+                let average_cost: Option<Decimal> = sqlx::query_scalar(
+                    "SELECT average_cost FROM stock_positions
+                      WHERE company_id = $1 AND warehouse_id = $2 AND item_id = $3",
+                )
+                .bind(input.company_id)
+                .bind(input.warehouse_id)
+                .bind(item.id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                let average_cost = average_cost.unwrap_or(Decimal::ZERO);
+                if average_cost <= Decimal::ZERO {
+                    continue;
+                }
+                let net_per_base = adjusted.net / line.quantity_base;
+                if net_per_base < average_cost {
+                    return Err(DbError::Validation(format!(
+                        "سعر بيع {} ({}) أقل من تكلفته ({}). ارفع السعر أو كلم المالك يديك صلاحية البيع تحت التكلفة",
+                        item.name,
+                        net_per_base.round_dp(2),
+                        average_cost.round_dp(2)
+                    )));
+                }
+            }
         }
 
         // Credit limit check for credit sales, balance from the journal.
@@ -864,19 +918,285 @@ impl Db {
         party_id: Option<Uuid>,
         open_only: bool,
     ) -> DbResult<Vec<Invoice>> {
-        Ok(sqlx::query_as::<_, Invoice>(
+        self.list_invoices_filtered(
+            company_id,
+            &InvoiceFilter {
+                party_id,
+                open_only,
+                ..Default::default()
+            },
+        )
+        .await
+        .map(|rows| rows.into_iter().map(|row| row.invoice).collect())
+    }
+
+    pub async fn list_invoices_filtered(
+        &self,
+        company_id: Uuid,
+        filter: &InvoiceFilter,
+    ) -> DbResult<Vec<InvoiceListRow>> {
+        let rows = sqlx::query_as::<_, Invoice>(
             "SELECT * FROM invoices
               WHERE company_id = $1
                 AND ($2::uuid IS NULL OR party_id = $2)
                 AND (NOT $3 OR remaining_amount > 0)
+                AND ($4::text IS NULL OR invoice_type = $4)
+                AND ($5::date IS NULL OR business_date >= $5)
+                AND ($6::date IS NULL OR business_date <= $6)
+                AND ($7::text IS NULL OR document_number ILIKE '%' || $7 || '%')
               ORDER BY business_date DESC, created_at DESC
-              LIMIT 200",
+              LIMIT 300",
         )
         .bind(company_id)
-        .bind(party_id)
-        .bind(open_only)
+        .bind(filter.party_id)
+        .bind(filter.open_only)
+        .bind(&filter.invoice_type)
+        .bind(filter.from)
+        .bind(filter.to)
+        .bind(&filter.search)
         .fetch_all(&self.pool)
-        .await?)
+        .await?;
+        let mut result = Vec::with_capacity(rows.len());
+        for invoice in rows {
+            let party_name = match invoice.party_id {
+                Some(party_id) => {
+                    sqlx::query_scalar::<_, String>(
+                        "SELECT name FROM parties WHERE company_id = $1 AND id = $2",
+                    )
+                    .bind(company_id)
+                    .bind(party_id)
+                    .fetch_optional(&self.pool)
+                    .await?
+                }
+                None => None,
+            };
+            result.push(InvoiceListRow {
+                invoice,
+                party_name,
+            });
+        }
+        Ok(result)
+    }
+
+    /// Void a posted invoice: reverse its stock movements and journal,
+    /// keep the document visible as void with the reason. Refused when
+    /// payments were allocated against it (unallocate via a return or
+    /// voucher correction first) or the period is locked.
+    pub async fn void_invoice(
+        &self,
+        company_id: Uuid,
+        invoice_id: Uuid,
+        voided_by: Option<Uuid>,
+        reason: &str,
+        business_date: NaiveDate,
+    ) -> DbResult<Invoice> {
+        if reason.trim().is_empty() {
+            return Err(DbError::Validation("اكتب سبب إلغاء الفاتورة".into()));
+        }
+        let mut tx = self.pool.begin().await?;
+        check_period_lock(&mut tx, company_id, business_date).await?;
+        let invoice = sqlx::query_as::<_, Invoice>(
+            "SELECT * FROM invoices WHERE company_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(company_id)
+        .bind(invoice_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(DbError::NotFound("invoice"))?;
+        if invoice.status != "posted" {
+            return Err(DbError::Validation("الفاتورة دي ملغية أصلًا".into()));
+        }
+        if invoice.invoice_type == "opening_balance" {
+            return Err(DbError::Validation(
+                "رصيد افتتاحي مايتلغيش من هنا، عدّله من الاستيراد".into(),
+            ));
+        }
+        let allocated: Decimal = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(amount), 0) FROM payment_allocations
+              WHERE company_id = $1 AND invoice_id = $2",
+        )
+        .bind(company_id)
+        .bind(invoice_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if allocated > Decimal::ZERO {
+            return Err(DbError::Validation(
+                "في سندات مخصصة على الفاتورة دي، ماينفعش تتلغي قبل ما تتفك".into(),
+            ));
+        }
+
+        // Reverse stock movements at their original unit costs.
+        #[derive(sqlx::FromRow)]
+        struct Movement {
+            warehouse_id: Uuid,
+            item_id: Uuid,
+            kind: String,
+            quantity: Decimal,
+            unit_cost: Decimal,
+        }
+        let movements = sqlx::query_as::<_, Movement>(
+            "SELECT warehouse_id, item_id, kind, quantity, unit_cost FROM stock_movements
+              WHERE company_id = $1 AND document_id = $2 ORDER BY created_at",
+        )
+        .bind(company_id)
+        .bind(invoice_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        for movement in &movements {
+            sqlx::query(
+                "INSERT INTO stock_positions (company_id, warehouse_id, item_id)
+                 VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+            )
+            .bind(company_id)
+            .bind(movement.warehouse_id)
+            .bind(movement.item_id)
+            .execute(&mut *tx)
+            .await?;
+            let (quantity, average_cost): (Decimal, Decimal) = sqlx::query_as(
+                "SELECT quantity, average_cost FROM stock_positions
+                  WHERE company_id = $1 AND warehouse_id = $2 AND item_id = $3 FOR UPDATE",
+            )
+            .bind(company_id)
+            .bind(movement.warehouse_id)
+            .bind(movement.item_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            let mut ledger = StockLedger::seeded(
+                NegativeStockPolicy::Allow,
+                [(
+                    ItemId(movement.item_id.as_u128()),
+                    StockPosition {
+                        quantity,
+                        average_cost,
+                    },
+                )],
+            );
+            let reversed = if movement.kind == "inbound" {
+                StockMovement::outbound(ItemId(movement.item_id.as_u128()), movement.quantity)
+            } else {
+                StockMovement::inbound(
+                    ItemId(movement.item_id.as_u128()),
+                    movement.quantity,
+                    movement.unit_cost,
+                )
+            };
+            ledger.apply(reversed)?;
+            let position = ledger.position(ItemId(movement.item_id.as_u128()));
+            sqlx::query(
+                "UPDATE stock_positions SET quantity = $4, average_cost = $5, updated_at = now()
+                  WHERE company_id = $1 AND warehouse_id = $2 AND item_id = $3",
+            )
+            .bind(company_id)
+            .bind(movement.warehouse_id)
+            .bind(movement.item_id)
+            .bind(position.quantity)
+            .bind(position.average_cost)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO stock_movements (id, company_id, warehouse_id, item_id, kind,
+                    quantity, unit_cost, total_cost, document_type, document_id,
+                    business_date, created_by)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'invoice_void',$9,$10,$11)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(company_id)
+            .bind(movement.warehouse_id)
+            .bind(movement.item_id)
+            .bind(if movement.kind == "inbound" {
+                "outbound"
+            } else {
+                "inbound"
+            })
+            .bind(movement.quantity)
+            .bind(movement.unit_cost)
+            .bind((movement.quantity * movement.unit_cost).round_dp(2))
+            .bind(invoice_id)
+            .bind(business_date)
+            .bind(voided_by)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        // Reverse the journal entry line by line.
+        #[derive(sqlx::FromRow)]
+        struct JournalRow {
+            account_code: String,
+            debit: Decimal,
+            credit: Decimal,
+            party_id: Option<Uuid>,
+        }
+        let journal_lines = sqlx::query_as::<_, JournalRow>(
+            "SELECT l.account_code, l.debit, l.credit, l.party_id
+               FROM journal_lines l
+               JOIN journal_entries e ON e.company_id = l.company_id AND e.id = l.entry_id
+              WHERE l.company_id = $1 AND e.document_id = $2
+                AND e.document_type IN ('sale','purchase','sale_return','purchase_return','invoice')",
+        )
+        .bind(company_id)
+        .bind(invoice_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        if !journal_lines.is_empty() {
+            let entry_id = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO journal_entries (id, company_id, business_date, memo,
+                    document_type, document_id, created_by)
+                 VALUES ($1,$2,$3,$4,'invoice_void',$5,$6)",
+            )
+            .bind(entry_id)
+            .bind(company_id)
+            .bind(business_date)
+            .bind(format!(
+                "إلغاء فاتورة {}: {}",
+                invoice.document_number,
+                reason.trim()
+            ))
+            .bind(invoice_id)
+            .bind(voided_by)
+            .execute(&mut *tx)
+            .await?;
+            for line in &journal_lines {
+                sqlx::query(
+                    "INSERT INTO journal_lines (id, company_id, entry_id, account_code,
+                        debit, credit, party_id)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7)",
+                )
+                .bind(Uuid::now_v7())
+                .bind(company_id)
+                .bind(entry_id)
+                .bind(&line.account_code)
+                .bind(line.credit)
+                .bind(line.debit)
+                .bind(line.party_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+
+        let updated = sqlx::query_as::<_, Invoice>(
+            "UPDATE invoices SET status = 'void', remaining_amount = 0,
+                    void_reason = $3, voided_at = now(), voided_by = $4
+              WHERE company_id = $1 AND id = $2 RETURNING *",
+        )
+        .bind(company_id)
+        .bind(invoice_id)
+        .bind(reason.trim())
+        .bind(voided_by)
+        .fetch_one(&mut *tx)
+        .await?;
+        audit(
+            &mut tx,
+            company_id,
+            voided_by,
+            "invoice.voided",
+            "invoice",
+            invoice_id,
+            serde_json::json!({ "reason": reason.trim(), "total": invoice.total.to_string() }),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(updated)
     }
 
     pub async fn get_invoice(&self, company_id: Uuid, invoice_id: Uuid) -> DbResult<InvoiceDetail> {

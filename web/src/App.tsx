@@ -19,6 +19,7 @@ import {
   Wallet,
   Landmark,
   CalendarClock,
+  History,
   Clock3,
   Receipt,
   XCircle,
@@ -46,6 +47,7 @@ import Expenses from './pages/Expenses';
 import Cheques from './pages/Cheques';
 import Shift from './pages/Shift';
 import Installments from './pages/Installments';
+import SalesHistory from './pages/SalesHistory';
 import ImportPage from './pages/Import';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
@@ -55,6 +57,7 @@ import { pendingOperations, syncOutbox } from './offline';
 const NAV: Array<{ page: Page; label: string; icon: typeof LayoutDashboard; permission?: string }> = [
   { page: 'dashboard', label: 'لوحة المتابعة', icon: LayoutDashboard },
   { page: 'pos', label: 'نقطة البيع', icon: ShoppingCart, permission: 'sell' },
+  { page: 'sales_history', label: 'سجل المبيعات', icon: History, permission: 'sales_history' },
   { page: 'purchase', label: 'المشتريات', icon: Truck, permission: 'purchase' },
   { page: 'sale_return', label: 'مرتجع بيع', icon: Undo2, permission: 'returns' },
   { page: 'purchase_return', label: 'مرتجع شراء', icon: Redo2, permission: 'returns' },
@@ -379,6 +382,7 @@ export default function App() {
             {page === 'cheques' && <Cheques />}
             {page === 'shift' && <Shift />}
             {page === 'installments' && <Installments />}
+            {page === 'sales_history' && <SalesHistory />}
             {page === 'stock' && <Stock />}
             {page === 'reports' && <Reports />}
             {page === 'import' && <ImportPage />}

@@ -23,6 +23,11 @@ pub const ALL_PERMISSIONS: &[&str] = &[
     "settings",
     "backup",
     "period_lock",
+    "sales_history",
+    "void_invoice",
+    "stock_adjust",
+    "drawer",
+    "below_cost",
     "users",
 ];
 

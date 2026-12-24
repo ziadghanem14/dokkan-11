@@ -71,6 +71,8 @@ pub struct NewItem {
     pub track_stock: Option<bool>,
     #[serde(default)]
     pub min_stock: Option<Decimal>,
+    #[serde(default)]
+    pub category: String,
     pub units: Vec<NewItemUnit>,
 }
 
@@ -115,6 +117,8 @@ pub struct UpdateItem {
     pub is_active: bool,
     #[serde(default)]
     pub min_stock: Decimal,
+    #[serde(default)]
+    pub category: String,
     pub units: Vec<NewItemUnit>,
 }
 
@@ -130,7 +134,14 @@ pub struct Item {
     pub track_stock: bool,
     pub is_active: bool,
     pub min_stock: Decimal,
+    pub category: String,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ItemPrice {
+    pub list_type: String,
+    pub price: Decimal,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -149,6 +160,7 @@ pub struct ItemUnit {
 pub struct ItemDetail {
     pub item: Item,
     pub units: Vec<ItemUnit>,
+    pub prices: Vec<ItemPrice>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]
@@ -187,6 +199,9 @@ pub struct Invoice {
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub client_uuid: Option<Uuid>,
+    pub sales_rep: Option<String>,
+    pub void_reason: Option<String>,
+    pub voided_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, FromRow)]

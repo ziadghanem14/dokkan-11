@@ -173,8 +173,8 @@ impl Db {
 
         let mut tx = self.pool.begin().await?;
         let item = sqlx::query_as::<_, Item>(
-            "INSERT INTO items (id, company_id, sku, name, base_unit_name, tax_rate_percent, price_includes_tax, track_stock, min_stock)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *",
+            "INSERT INTO items (id, company_id, sku, name, base_unit_name, tax_rate_percent, price_includes_tax, track_stock, min_stock, category)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *",
         )
         .bind(Uuid::now_v7())
         .bind(company_id)
@@ -185,6 +185,7 @@ impl Db {
         .bind(new.price_includes_tax.unwrap_or(false))
         .bind(new.track_stock.unwrap_or(true))
         .bind(new.min_stock.unwrap_or(Decimal::ZERO).max(Decimal::ZERO))
+        .bind(new.category.trim())
         .fetch_one(&mut *tx)
         .await
         .map_err(DbError::map_conflict)?;
@@ -209,7 +210,11 @@ impl Db {
             units.push(row);
         }
         tx.commit().await?;
-        Ok(ItemDetail { item, units })
+        Ok(ItemDetail {
+            item,
+            units,
+            prices: Vec::new(),
+        })
     }
 
     pub async fn update_item(
@@ -270,7 +275,7 @@ impl Db {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
             "UPDATE items SET name = $3, tax_rate_percent = $4, price_includes_tax = $5,
-                    track_stock = $6, is_active = $7, min_stock = $8
+                    track_stock = $6, is_active = $7, min_stock = $8, category = $9
               WHERE company_id = $1 AND id = $2",
         )
         .bind(company_id)
@@ -281,6 +286,7 @@ impl Db {
         .bind(update.track_stock)
         .bind(update.is_active)
         .bind(update.min_stock.max(Decimal::ZERO))
+        .bind(update.category.trim())
         .execute(&mut *tx)
         .await
         .map_err(DbError::map_conflict)?;
@@ -334,7 +340,18 @@ impl Db {
         .bind(item_id)
         .fetch_all(&self.pool)
         .await?;
-        Ok(ItemDetail { item, units })
+        let prices = sqlx::query_as::<_, ItemPrice>(
+            "SELECT list_type, price FROM item_prices WHERE company_id = $1 AND item_id = $2",
+        )
+        .bind(company_id)
+        .bind(item_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(ItemDetail {
+            item,
+            units,
+            prices,
+        })
     }
 
     pub async fn list_items(&self, company_id: Uuid) -> DbResult<Vec<Item>> {

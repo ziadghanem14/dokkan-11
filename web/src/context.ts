@@ -13,6 +13,7 @@ export type Page =
   | 'expenses'
   | 'cheques'
   | 'installments'
+  | 'sales_history'
   | 'shift'
   | 'stock'
   | 'reports'

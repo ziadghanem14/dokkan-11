@@ -1601,6 +1601,54 @@
           }
         }
       }
+    },
+    "/invoices/{invoice_id}/void": {
+      "post": {
+        "summary": "Void invoice: reverse stock+journal, keep as void with reason (void_invoice permission)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/drawer-movements": {
+      "get": {
+        "summary": "List drawer cash in/out",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "summary": "Record drawer cash in/out (owner drawings journal)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/stock/adjustments": {
+      "post": {
+        "summary": "Physical count adjustment with journal at average cost",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/stock/transfers": {
+      "post": {
+        "summary": "Transfer stock between warehouses at source average cost",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
     }
   },
   "components": {

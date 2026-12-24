@@ -89,6 +89,8 @@ impl Db {
         payload.client_uuid = Some(client_uuid);
         // The goods already left the shop; post and warn instead of rejecting.
         payload.allow_negative_stock = true;
+        // The sale already happened offline; below-cost must not block sync.
+        payload.allow_below_cost = true;
 
         match self.post_invoice(&payload).await {
             Ok(posted) => {

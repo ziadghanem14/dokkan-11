@@ -34,6 +34,8 @@ pub enum Account {
     /// Equity contra-account for opening balances migrated from a
     /// previous system (opening stock, customer/supplier balances).
     OpeningBalanceEquity,
+    /// Owner drawings / deposits (مسحوبات وإيداعات المالك), equity.
+    OwnerDrawings,
 }
 
 impl Account {
@@ -56,6 +58,7 @@ impl Account {
             Account::TableTaxPayable => "204",
             Account::RoundingDifference => "502",
             Account::OpeningBalanceEquity => "301",
+            Account::OwnerDrawings => "302",
         }
     }
 
@@ -78,6 +81,7 @@ impl Account {
             Account::TableTaxPayable => "ضريبة جدول مستحقة",
             Account::RoundingDifference => "فروق تقريب",
             Account::OpeningBalanceEquity => "أرصدة افتتاحية",
+            Account::OwnerDrawings => "مسحوبات وإيداعات المالك",
         }
     }
 }
