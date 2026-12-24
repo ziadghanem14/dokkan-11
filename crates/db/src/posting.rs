@@ -469,6 +469,11 @@ impl Db {
         };
         let totals = invoice_totals_adjusted(&core_lines, &adjustments)?;
         let (adjusted_lines, _) = adjusted_line_totals(&core_lines, &adjustments)?;
+        if totals.total <= Decimal::ZERO {
+            return Err(DbError::Validation(
+                "الإجمالي صفر: دخل سعر الوحدة قبل التسجيل".into(),
+            ));
+        }
 
         // Credit limit check for credit sales, balance from the journal.
         let mut credit_warning = false;

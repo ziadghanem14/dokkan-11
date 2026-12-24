@@ -165,8 +165,16 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
       setError(isSale ? 'اختار العميل للتعامل الآجل' : 'اختار المورد للتعامل الآجل');
       return;
     }
-    if (cart.some((l) => !l.unitPrice || new Decimal(l.quantity || '0').lte(0))) {
-      setError('راجع الكميات والأسعار: كل سطر لازم كمية وسعر');
+    if (cart.some((l) => new Decimal(l.quantity || '0').lte(0))) {
+      setError('راجع الكميات: كل سطر لازم كمية أكبر من صفر');
+      return;
+    }
+    if (cart.some((l) => !l.unitPrice || new Decimal(l.unitPrice).lte(0))) {
+      setError(
+        kind === 'purchase' || kind === 'purchase_return'
+          ? 'دخل سعر شراء القطعة (التكلفة) قبل التسجيل، السعر صفر مش هينفع'
+          : 'دخل سعر بيع القطعة قبل التسجيل، السعر صفر مش هينفع',
+      );
       return;
     }
     const payload = {

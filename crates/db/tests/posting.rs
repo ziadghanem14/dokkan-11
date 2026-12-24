@@ -1203,3 +1203,24 @@ async fn returns_party_edit_disable_and_shortages() {
 
     test.cleanup().await;
 }
+
+#[tokio::test]
+async fn zero_price_invoice_is_validation_not_server_error() {
+    let Some(test) = setup().await else { return };
+    let f = fixture(&test.db).await;
+    let err = test
+        .db
+        .post_invoice(&invoice(
+            &f,
+            InvoiceKind::Purchase,
+            None,
+            "cash",
+            "قطعة",
+            "222",
+            "0",
+        ))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, DbError::Validation(_)), "{err:?}");
+    test.cleanup().await;
+}
