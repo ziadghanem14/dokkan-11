@@ -76,7 +76,7 @@ jobs:
         run: |
           if [ -z "$AZURE_SSH_KEY" ]; then echo 'AZURE_SSH_KEY missing, skipping publish'; exit 0; fi
           key="$RUNNER_TEMP/azure_key"
-          printf '%s' "$AZURE_SSH_KEY" > "$key"
+          printf '%s\n' "$AZURE_SSH_KEY" > "$key"
           chmod 600 "$key"
           scp -i "$key" -o StrictHostKeyChecking=accept-new *.apk dokkan@mvp-dokkan.spaincentral.cloudapp.azure.com:~/
           ssh -i "$key" -o StrictHostKeyChecking=accept-new dokkan@mvp-dokkan.spaincentral.cloudapp.azure.com \
