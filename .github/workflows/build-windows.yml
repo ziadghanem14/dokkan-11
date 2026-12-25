@@ -3,8 +3,8 @@ name: Build standalone Windows installer (exe)
 on:
   workflow_dispatch:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - main
 
 env:
   PG_VERSION: 16.6-1
@@ -70,6 +70,13 @@ jobs:
         working-directory: web
         run: npm ci
 
+      - name: Build web UI into resources (phone/browser access)
+        shell: pwsh
+        run: |
+          npm --prefix web run build
+          New-Item -ItemType Directory -Force 'src-tauri\resources\web' | Out-Null
+          Copy-Item 'web\dist\*' 'src-tauri\resources\web' -Recurse -Force
+
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
 
@@ -83,3 +90,31 @@ jobs:
           name: Dokkan-Standalone-Windows-Installer
           path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
+
+      # Publish straight to the online host: the shop PC's
+      # "check for updates" then offers this build for one-click update.
+      - name: Publish update to online host
+        shell: pwsh
+        env:
+          AZURE_SSH_KEY: ${{ secrets.AZURE_SSH_KEY }}
+        run: |
+          if (-not $env:AZURE_SSH_KEY) { Write-Host 'AZURE_SSH_KEY secret missing, skipping publish'; exit 0 }
+          $version = (Select-String -Path 'web\src\build.ts' -Pattern "BUILD = '([^']+)'").Matches[0].Groups[1].Value
+          $installer = Get-ChildItem 'src-tauri\target\release\bundle\nsis\*.exe' | Select-Object -First 1
+          $name = "Dokkan_${version}_setup.exe"
+          Copy-Item $installer.FullName $name -Force
+          $sha = (Get-FileHash $name -Algorithm SHA256).Hash.ToLower()
+          $manifest = [ordered]@{
+            version = $version
+            notes = "تحديث تلقائي $version"
+            installer_url = "https://mvp-dokkan.spaincentral.cloudapp.azure.com/updates/files/$name"
+            sha256 = $sha
+            published_at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+          } | ConvertTo-Json
+          Set-Content -Path 'manifest.json' -Value $manifest -Encoding utf8
+          $key = Join-Path $env:RUNNER_TEMP 'azure_key'
+          Set-Content -Path $key -Value $env:AZURE_SSH_KEY -Encoding ascii
+          $host_ = 'dokkan@mvp-dokkan.spaincentral.cloudapp.azure.com'
+          scp -i $key -o StrictHostKeyChecking=accept-new $name 'manifest.json' "${host_}:~/"
+          ssh -i $key -o StrictHostKeyChecking=accept-new $host_ "sudo docker cp ~/$name deploy-app-1:/data/updates/$name && sudo docker cp ~/manifest.json deploy-app-1:/data/updates/manifest.json && rm -f ~/$name ~/manifest.json"
+          Write-Host "Published $version ($sha)"

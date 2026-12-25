@@ -1137,7 +1137,9 @@ impl Db {
             return Err(DbError::Validation("يجب أن يكون المبلغ أكبر من صفر".into()));
         }
         if !matches!(new.direction.as_str(), "in" | "out") {
-            return Err(DbError::Validation("يجب أن يكون الاتجاه واردًا أو صادرًا".into()));
+            return Err(DbError::Validation(
+                "يجب أن يكون الاتجاه واردًا أو صادرًا".into(),
+            ));
         }
         let mut tx = self.pool.begin().await?;
         check_period_lock(&mut tx, company_id, new.business_date).await?;
@@ -1224,18 +1226,15 @@ impl Db {
         .await?)
     }
 
-    /// Physical count: set the position to the counted quantity and book
-    /// the difference to the inventory-adjustment account at average cost.
+    /// Physical count: book the difference as an invoice at the selling
+    /// price in the background — shortage = cash sale, surplus = cash
+    /// sale return — so stock, drawer and revenue all move together.
     pub async fn adjust_stock(
         &self,
         company_id: Uuid,
         created_by: Option<Uuid>,
         adjustment: &StockAdjustment,
     ) -> DbResult<AdjustmentResult> {
-        use dokkan_core::accounting::{Account, JournalLine};
-        use dokkan_core::stock::ItemId;
-        use dokkan_core::stock::{NegativeStockPolicy, StockLedger, StockMovement, StockPosition};
-
         if adjustment.counted_quantity < Decimal::ZERO {
             return Err(DbError::Validation(
                 "لا يجوز أن تكون الكمية المعدودة سالبة".into(),
@@ -1261,8 +1260,8 @@ impl Db {
         .bind(adjustment.item_id)
         .execute(&mut *tx)
         .await?;
-        let (before, average_cost): (Decimal, Decimal) = sqlx::query_as(
-            "SELECT quantity, average_cost FROM stock_positions
+        let before: Decimal = sqlx::query_scalar(
+            "SELECT quantity FROM stock_positions
               WHERE company_id = $1 AND warehouse_id = $2 AND item_id = $3 FOR UPDATE",
         )
         .bind(company_id)
@@ -1277,189 +1276,80 @@ impl Db {
             )));
         }
 
-        if difference < Decimal::ZERO {
-            // A shortage is treated as sold: invoice it automatically as
-            // a cash sale at the system selling price, so the drawer is
-            // expected to hold its value and revenue/COGS book normally
-            // instead of a silent inventory write-off at cost.
-            let shortage = -difference;
-            let branch_id: Uuid = sqlx::query_scalar(
-                "SELECT branch_id FROM warehouses WHERE company_id = $1 AND id = $2",
-            )
-            .bind(company_id)
-            .bind(adjustment.warehouse_id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(DbError::NotFound("المخزن"))?;
-            let base_unit: Option<(String, Option<Decimal>)> = sqlx::query_as(
-                "SELECT name, selling_price FROM item_units
+        // Count differences book as invoices in the background at
+        // the system selling price: a shortage is a cash sale (the
+        // drawer is expected to hold its value), a surplus is a
+        // cash sale-return/refund. Revenue/COGS then book normally
+        // instead of a silent inventory adjustment at cost.
+        let shortage = difference.abs();
+        let invoice_kind = if difference < Decimal::ZERO {
+            InvoiceKind::Sale
+        } else {
+            InvoiceKind::SaleReturn
+        };
+        let branch_id: Uuid = sqlx::query_scalar(
+            "SELECT branch_id FROM warehouses WHERE company_id = $1 AND id = $2",
+        )
+        .bind(company_id)
+        .bind(adjustment.warehouse_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(DbError::NotFound("المخزن"))?;
+        let base_unit: Option<(String, Option<Decimal>)> = sqlx::query_as(
+            "SELECT name, selling_price FROM item_units
                   WHERE company_id = $1 AND item_id = $2 AND is_base",
-            )
-            .bind(company_id)
-            .bind(adjustment.item_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-            let (unit_name, selling_price) = base_unit.ok_or(DbError::NotFound("وحدة الصنف"))?;
-            let unit_price = selling_price.filter(|price| *price > Decimal::ZERO).ok_or_else(|| {
+        )
+        .bind(company_id)
+        .bind(adjustment.item_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (unit_name, selling_price) = base_unit.ok_or(DbError::NotFound("وحدة الصنف"))?;
+        let unit_price = selling_price.filter(|price| *price > Decimal::ZERO).ok_or_else(|| {
                 DbError::Validation(format!(
-                    "لا يوجد سعر بيع مسجل للصنف {item_name}، حدّد سعر بيع أولًا حتى يُفوتر عجز الجرد تلقائيًا"
+                    "لا يوجد سعر بيع مسجل للصنف {item_name}، حدّد سعر بيع أولًا حتى يُفوتر فرق الجرد تلقائيًا"
                 ))
             })?;
-            // Release the position lock; post_invoice runs its own
-            // transaction and re-reads stock there.
-            drop(tx);
-            let invoice = self
-                .post_invoice(&PostInvoice {
-                    company_id,
-                    branch_id,
-                    warehouse_id: adjustment.warehouse_id,
-                    party_id: None,
-                    invoice_type: InvoiceKind::Sale,
-                    device_id: "stock-count".into(),
-                    business_date: adjustment.business_date,
-                    due_date: None,
-                    settlement: "cash".into(),
-                    invoice_discount: DiscountInput::none(),
-                    table_tax_percent: Decimal::ZERO,
-                    lines: vec![PostInvoiceLine {
-                        item_id: Some(adjustment.item_id),
-                        description: Some(format!("عجز جرد {item_name}")),
-                        unit_name,
-                        quantity_in_unit: shortage,
-                        unit_price,
-                        discount: DiscountInput::none(),
-                        tax_rate_percent: Some(Decimal::ZERO),
-                        price_includes_tax: Some(false),
-                    }],
-                    created_by,
-                    sales_rep: None,
-                    allow_below_cost: true,
-                    allow_price_override: true,
-                    allow_negative_stock: false,
-                    client_uuid: None,
-                })
-                .await?;
-            let mut audit_tx = self.pool.begin().await?;
-            audit(
-                &mut audit_tx,
+        // Release the position lock; post_invoice runs its own
+        // transaction and re-reads stock there.
+        drop(tx);
+        let invoice = self
+            .post_invoice(&PostInvoice {
                 company_id,
+                branch_id,
+                warehouse_id: adjustment.warehouse_id,
+                party_id: None,
+                invoice_type: invoice_kind,
+                device_id: "stock-count".into(),
+                business_date: adjustment.business_date,
+                due_date: None,
+                settlement: "cash".into(),
+                invoice_discount: DiscountInput::none(),
+                table_tax_percent: Decimal::ZERO,
+                lines: vec![PostInvoiceLine {
+                    item_id: Some(adjustment.item_id),
+                    description: Some(if difference < Decimal::ZERO {
+                        format!("عجز جرد {item_name}")
+                    } else {
+                        format!("زيادة جرد {item_name}")
+                    }),
+                    unit_name,
+                    quantity_in_unit: shortage,
+                    unit_price,
+                    discount: DiscountInput::none(),
+                    tax_rate_percent: Some(Decimal::ZERO),
+                    price_includes_tax: Some(false),
+                }],
                 created_by,
-                "stock.adjusted",
-                "item",
-                adjustment.item_id,
-                serde_json::json!({
-                    "before": before.to_string(),
-                    "counted": adjustment.counted_quantity.to_string(),
-                    "shortage_invoiced": shortage.to_string(),
-                    "unit_price": unit_price.to_string(),
-                    "invoice_id": invoice.invoice_id,
-                    "invoice_number": invoice.document_number,
-                    "note": adjustment.note,
-                }),
-            )
+                sales_rep: None,
+                allow_below_cost: true,
+                allow_price_override: true,
+                allow_negative_stock: false,
+                client_uuid: None,
+            })
             .await?;
-            audit_tx.commit().await?;
-            return Ok(AdjustmentResult {
-                item_id: adjustment.item_id,
-                before,
-                counted: adjustment.counted_quantity,
-                difference,
-                value: invoice.total,
-                invoice_id: Some(invoice.invoice_id),
-                invoice_number: Some(invoice.document_number),
-                unit_price: Some(unit_price),
-            });
-        }
-
-        let mut ledger = StockLedger::seeded(
-            NegativeStockPolicy::Allow,
-            [(
-                ItemId(adjustment.item_id.as_u128()),
-                StockPosition {
-                    quantity: before,
-                    average_cost,
-                },
-            )],
-        );
-        let movement = if difference > Decimal::ZERO {
-            StockMovement::inbound(
-                ItemId(adjustment.item_id.as_u128()),
-                difference,
-                average_cost,
-            )
-        } else {
-            StockMovement::outbound(ItemId(adjustment.item_id.as_u128()), -difference)
-        };
-        ledger.apply(movement)?;
-        let position = ledger.position(ItemId(adjustment.item_id.as_u128()));
-        sqlx::query(
-            "UPDATE stock_positions SET quantity = $4, average_cost = $5, updated_at = now()
-              WHERE company_id = $1 AND warehouse_id = $2 AND item_id = $3",
-        )
-        .bind(company_id)
-        .bind(adjustment.warehouse_id)
-        .bind(adjustment.item_id)
-        .bind(position.quantity)
-        .bind(position.average_cost)
-        .execute(&mut *tx)
-        .await?;
-
-        let document_id = Uuid::now_v7();
-        let value = (difference.abs() * average_cost).round_dp(2);
-        sqlx::query(
-            "INSERT INTO stock_movements (id, company_id, warehouse_id, item_id, kind,
-                quantity, unit_cost, total_cost, document_type, document_id,
-                business_date, created_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'stock_adjustment',$9,$10,$11)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(company_id)
-        .bind(adjustment.warehouse_id)
-        .bind(adjustment.item_id)
-        .bind(if difference > Decimal::ZERO {
-            "inbound"
-        } else {
-            "outbound"
-        })
-        .bind(difference.abs())
-        .bind(average_cost)
-        .bind(value)
-        .bind(document_id)
-        .bind(adjustment.business_date)
-        .bind(created_by)
-        .execute(&mut *tx)
-        .await?;
-
-        if value > Decimal::ZERO {
-            let entry = if difference > Decimal::ZERO {
-                JournalEntry::new(vec![
-                    JournalLine::debit(Account::Inventory, value),
-                    JournalLine::credit(Account::InventoryAdjustment, value),
-                ])
-            } else {
-                JournalEntry::new(vec![
-                    JournalLine::debit(Account::InventoryAdjustment, value),
-                    JournalLine::credit(Account::Inventory, value),
-                ])
-            }
-            .map_err(|e| DbError::Validation(e.to_string()))?;
-            insert_journal(
-                &mut tx,
-                JournalInsert {
-                    company_id,
-                    business_date: adjustment.business_date,
-                    memo: &format!("تسوية جرد {item_name}"),
-                    document_type: "stock_adjustment",
-                    document_id,
-                    created_by,
-                    entry: &entry,
-                    party_id: None,
-                },
-            )
-            .await?;
-        }
+        let mut audit_tx = self.pool.begin().await?;
         audit(
-            &mut tx,
+            &mut audit_tx,
             company_id,
             created_by,
             "stock.adjusted",
@@ -1468,20 +1358,25 @@ impl Db {
             serde_json::json!({
                 "before": before.to_string(),
                 "counted": adjustment.counted_quantity.to_string(),
+                "difference_invoiced": difference.to_string(),
+                "invoice_kind": if difference < Decimal::ZERO { "sale" } else { "sale_return" },
+                "unit_price": unit_price.to_string(),
+                "invoice_id": invoice.invoice_id,
+                "invoice_number": invoice.document_number,
                 "note": adjustment.note,
             }),
         )
         .await?;
-        tx.commit().await?;
+        audit_tx.commit().await?;
         Ok(AdjustmentResult {
             item_id: adjustment.item_id,
             before,
             counted: adjustment.counted_quantity,
             difference,
-            value,
-            invoice_id: None,
-            invoice_number: None,
-            unit_price: None,
+            value: invoice.total,
+            invoice_id: Some(invoice.invoice_id),
+            invoice_number: Some(invoice.document_number),
+            unit_price: Some(unit_price),
         })
     }
 
