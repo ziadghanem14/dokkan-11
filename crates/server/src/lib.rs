@@ -339,7 +339,7 @@ async fn login(State(state): State<AppState>, Json(body): Json<Login>) -> ApiRes
     // Throttle guessing: 10 failures per email per 15 minutes.
     let key = body.email.trim().to_lowercase();
     {
-        let mut failures = state.login_failures.lock().unwrap();
+        let failures = state.login_failures.lock().unwrap();
         if let Some((count, started)) = failures.get(&key) {
             if started.elapsed() < std::time::Duration::from_secs(15 * 60) && *count >= 10 {
                 return Err(ApiError::unauthorized(

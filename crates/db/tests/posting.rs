@@ -1467,7 +1467,7 @@ async fn phase7_expenses_cheques_and_shift_close() {
         .unwrap();
     assert_eq!(
         current.expected_cash,
-        d("784.00"),
+        Some(d("784.00")),
         "movements: {:?}",
         current.movements
     );
