@@ -18,6 +18,103 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
+/// Allocate a cheque/installment-plan amount against the party's
+/// oldest open invoices (same rule as payment vouchers), so the debt
+/// cannot be collected a second time through a voucher. Returns the
+/// unallocated remainder (advance / overpayment).
+async fn allocate_oldest(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: Uuid,
+    source_type: &str,
+    source_id: Uuid,
+    party_id: Uuid,
+    invoice_type: &str,
+    mut amount: Decimal,
+) -> DbResult<Decimal> {
+    let open: Vec<(Uuid, Decimal)> = sqlx::query_as(
+        "SELECT id, remaining_amount FROM invoices
+          WHERE company_id = $1 AND party_id = $2 AND status = 'posted'
+            AND remaining_amount > 0
+            AND invoice_type IN ($3, 'opening_balance')
+          ORDER BY business_date, created_at
+          FOR UPDATE",
+    )
+    .bind(company_id)
+    .bind(party_id)
+    .bind(invoice_type)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (invoice_id, remaining) in open {
+        if amount <= Decimal::ZERO {
+            break;
+        }
+        let allocated = amount.min(remaining);
+        sqlx::query(
+            "INSERT INTO document_allocations
+                (id, company_id, source_type, source_id, invoice_id, amount)
+             VALUES ($1,$2,$3,$4,$5,$6)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(company_id)
+        .bind(source_type)
+        .bind(source_id)
+        .bind(invoice_id)
+        .bind(allocated)
+        .execute(&mut **tx)
+        .await?;
+        sqlx::query(
+            "UPDATE invoices SET remaining_amount = remaining_amount - $3
+              WHERE company_id = $1 AND id = $2",
+        )
+        .bind(company_id)
+        .bind(invoice_id)
+        .bind(allocated)
+        .execute(&mut **tx)
+        .await?;
+        amount -= allocated;
+    }
+    Ok(amount)
+}
+
+/// Undo allocations when a cheque bounces: the debt is open again.
+async fn release_allocations(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: Uuid,
+    source_type: &str,
+    source_id: Uuid,
+) -> DbResult<()> {
+    let rows: Vec<(Uuid, Decimal)> = sqlx::query_as(
+        "SELECT invoice_id, amount FROM document_allocations
+          WHERE company_id = $1 AND source_type = $2 AND source_id = $3",
+    )
+    .bind(company_id)
+    .bind(source_type)
+    .bind(source_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (invoice_id, amount) in rows {
+        sqlx::query(
+            "UPDATE invoices SET remaining_amount = remaining_amount + $3
+              WHERE company_id = $1 AND id = $2 AND status = 'posted'",
+        )
+        .bind(company_id)
+        .bind(invoice_id)
+        .bind(amount)
+        .execute(&mut **tx)
+        .await?;
+    }
+    sqlx::query(
+        "DELETE FROM document_allocations
+          WHERE company_id = $1 AND source_type = $2 AND source_id = $3",
+    )
+    .bind(company_id)
+    .bind(source_type)
+    .bind(source_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Expenses
 // ---------------------------------------------------------------------------
@@ -48,6 +145,8 @@ pub struct NewExpense {
     pub business_date: NaiveDate,
     #[serde(default)]
     pub note: String,
+    #[serde(default)]
+    pub client_uuid: Option<Uuid>,
 }
 
 // ---------------------------------------------------------------------------
@@ -188,6 +287,18 @@ impl Db {
         created_by: Option<Uuid>,
         new: &NewExpense,
     ) -> DbResult<Expense> {
+        if let Some(client_uuid) = new.client_uuid {
+            let existing: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM expenses WHERE company_id = $1 AND client_uuid = $2",
+            )
+            .bind(company_id)
+            .bind(client_uuid)
+            .fetch_optional(&self.pool)
+            .await?;
+            if let Some(id) = existing {
+                return self.get_expense(company_id, id).await;
+            }
+        }
         if new.category.trim().is_empty() {
             return Err(DbError::Validation("اختر بند المصروف".into()));
         }
@@ -232,8 +343,8 @@ impl Db {
         let expense_id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO expenses (id, company_id, branch_id, category, amount, settlement,
-                party_id, business_date, note, created_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+                party_id, business_date, note, created_by, client_uuid)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
         )
         .bind(expense_id)
         .bind(company_id)
@@ -245,6 +356,7 @@ impl Db {
         .bind(new.business_date)
         .bind(&new.note)
         .bind(created_by)
+        .bind(new.client_uuid)
         .execute(&mut *tx)
         .await
         .map_err(DbError::map_conflict)?;
@@ -409,6 +521,16 @@ impl Db {
                 entry: &entry,
                 party_id: Some(new.party_id),
             },
+        )
+        .await?;
+        allocate_oldest(
+            &mut tx,
+            company_id,
+            "cheque",
+            cheque_id,
+            new.party_id,
+            if new.direction == "in" { "sale" } else { "purchase" },
+            new.amount,
         )
         .await?;
         audit(
@@ -584,6 +706,9 @@ impl Db {
             )
             .await?;
         }
+        if transition.action == "bounce" {
+            release_allocations(&mut tx, company_id, "cheque", cheque_id).await?;
+        }
         audit(
             &mut tx,
             company_id,
@@ -633,22 +758,32 @@ impl Db {
     async fn cash_movements(
         &self,
         company_id: Uuid,
+        branch_id: Uuid,
         since: DateTime<Utc>,
         until: Option<DateTime<Utc>>,
     ) -> DbResult<Vec<CashMovement>> {
+        // Invoice cash belongs to its branch; other documents (vouchers,
+        // expenses, drawer) are single-till in practice. Shift-close
+        // difference entries are excluded: they reconcile the book to
+        // the count, they are not movement during the shift.
         let rows: Vec<(String, Decimal)> = sqlx::query_as(
             "SELECT COALESCE(e.document_type, 'other'),
                     COALESCE(SUM(l.debit - l.credit), 0)
                FROM journal_lines l
                JOIN journal_entries e
                  ON e.company_id = l.company_id AND e.id = l.entry_id
+               LEFT JOIN invoices i
+                 ON i.company_id = e.company_id AND i.id = e.document_id
               WHERE l.company_id = $1 AND l.account_code = '101'
-                AND e.created_at > $2
-                AND ($3::timestamptz IS NULL OR e.created_at <= $3)
+                AND e.created_at > $3
+                AND ($4::timestamptz IS NULL OR e.created_at <= $4)
+                AND e.document_type <> 'shift_close'
+                AND (i.id IS NULL OR i.branch_id = $2)
               GROUP BY e.document_type
               ORDER BY 2 DESC",
         )
         .bind(company_id)
+        .bind(branch_id)
         .bind(since)
         .bind(until)
         .fetch_all(&self.pool)
@@ -679,7 +814,7 @@ impl Db {
             None => Ok(None),
             Some(shift) => {
                 let movements = self
-                    .cash_movements(company_id, shift.opened_at, None)
+                    .cash_movements(company_id, branch_id, shift.opened_at, None)
                     .await?;
                 let expected_cash =
                     shift.opening_cash + movements.iter().map(|m| m.amount).sum::<Decimal>();
@@ -704,22 +839,23 @@ impl Db {
                 "لا يجوز أن يكون المبلغ المعدود سالبًا".into(),
             ));
         }
+        let mut tx = self.pool.begin().await?;
         let shift = sqlx::query_as::<_, Shift>(
-            "SELECT * FROM shifts WHERE company_id = $1 AND id = $2 AND status = 'open'",
+            "SELECT * FROM shifts WHERE company_id = $1 AND id = $2 AND status = 'open' FOR UPDATE",
         )
         .bind(company_id)
         .bind(shift_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?
         .ok_or(DbError::NotFound("وردية مفتوحة"))?;
         let closed_at = Utc::now();
         let movements = self
-            .cash_movements(company_id, shift.opened_at, Some(closed_at))
+            .cash_movements(company_id, shift.branch_id, shift.opened_at, Some(closed_at))
             .await?;
         let expected_cash =
             shift.opening_cash + movements.iter().map(|m| m.amount).sum::<Decimal>();
         let difference = close.counted_cash - expected_cash;
-        sqlx::query_as::<_, Shift>(
+        let closed = sqlx::query_as::<_, Shift>(
             "UPDATE shifts SET status = 'closed', counted_cash = $3, expected_cash = $4,
                     difference = $5, note = $6, closed_by = $7, closed_at = $8
               WHERE company_id = $1 AND id = $2 AND status = 'open'
@@ -733,9 +869,45 @@ impl Db {
         .bind(&close.note)
         .bind(closed_by)
         .bind(closed_at)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?
-        .ok_or(DbError::NotFound("وردية مفتوحة"))
+        .ok_or(DbError::NotFound("وردية مفتوحة"))?;
+        // Book the difference against owner drawings so the drawer
+        // book balance equals the counted cash after close: shortage
+        // is money out of the drawer, surplus is money in.
+        if difference != Decimal::ZERO {
+            use dokkan_core::accounting::{Account, JournalLine};
+            let amount = difference.abs();
+            let lines = if difference < Decimal::ZERO {
+                vec![
+                    JournalLine::debit(Account::OwnerDrawings, amount),
+                    JournalLine::credit(Account::Cash, amount),
+                ]
+            } else {
+                vec![
+                    JournalLine::debit(Account::Cash, amount),
+                    JournalLine::credit(Account::OwnerDrawings, amount),
+                ]
+            };
+            let entry =
+                JournalEntry::new(lines).map_err(|e| DbError::Validation(e.to_string()))?;
+            insert_journal(
+                &mut tx,
+                JournalInsert {
+                    company_id,
+                    business_date: (closed_at + chrono::Duration::hours(2)).date_naive(),
+                    memo: "فرق إقفال وردية",
+                    document_type: "shift_close",
+                    document_id: shift_id,
+                    created_by: closed_by,
+                    entry: &entry,
+                    party_id: None,
+                },
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(closed)
     }
 
     pub async fn list_shifts(&self, company_id: Uuid, branch_id: Uuid) -> DbResult<Vec<Shift>> {
@@ -805,6 +977,8 @@ pub struct PayInstallment {
     /// Defaults to the remaining amount of the installment.
     pub amount: Option<Decimal>,
     pub business_date: NaiveDate,
+    #[serde(default)]
+    pub client_uuid: Option<Uuid>,
 }
 
 impl Db {
@@ -850,6 +1024,24 @@ impl Db {
             Some("customer") => {}
             Some(_) => return Err(DbError::Validation("التقسيط للعملاء فقط".into())),
             None => return Err(DbError::NotFound("الطرف")),
+        }
+
+        // The plan schedules an existing debt; it must not invent one
+        // (or schedule the same debt twice beyond what is owed).
+        let owed: Decimal = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(debit - credit), 0) FROM journal_lines
+              WHERE company_id = $1 AND party_id = $2 AND account_code = '102'",
+        )
+        .bind(company_id)
+        .bind(new.party_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if new.total > owed {
+            return Err(DbError::Validation(format!(
+                "مبلغ التقسيط {} أكبر من مديونية العميل الحالية {}",
+                new.total,
+                owed.normalize()
+            )));
         }
 
         let plan_id = Uuid::now_v7();
@@ -915,6 +1107,16 @@ impl Db {
             )
             .await?;
         }
+        allocate_oldest(
+            &mut tx,
+            company_id,
+            "installment_plan",
+            plan_id,
+            new.party_id,
+            "sale",
+            new.total,
+        )
+        .await?;
         audit(
             &mut tx,
             company_id,
@@ -1000,6 +1202,28 @@ impl Db {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(DbError::NotFound("القسط"))?;
+        if let Some(client_uuid) = pay.client_uuid {
+            let already: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM installments
+                  WHERE company_id = $1 AND id = $2 AND last_payment_uuid = $3",
+            )
+            .bind(company_id)
+            .bind(installment_id)
+            .bind(client_uuid)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if already.is_some() {
+                let current = sqlx::query_as::<_, InstallmentRow>(
+                    "SELECT id, plan_id, sequence, due_date, amount, paid_amount, paid_at
+                       FROM installments WHERE company_id = $1 AND id = $2",
+                )
+                .bind(company_id)
+                .bind(installment_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                return Ok(current);
+            }
+        }
         let remaining = row.amount - row.paid_amount;
         if remaining <= Decimal::ZERO {
             return Err(DbError::Validation("هذا القسط مدفوع بالكامل أصلًا".into()));
@@ -1014,6 +1238,7 @@ impl Db {
         let updated = sqlx::query_as::<_, InstallmentRow>(
             "UPDATE installments
                 SET paid_amount = paid_amount + $3,
+                    last_payment_uuid = $5,
                     paid_at = CASE WHEN $4 THEN now() ELSE paid_at END
               WHERE company_id = $1 AND id = $2
               RETURNING id, plan_id, sequence, due_date, amount, paid_amount, paid_at",
@@ -1022,6 +1247,7 @@ impl Db {
         .bind(installment_id)
         .bind(amount)
         .bind(fully_paid)
+        .bind(pay.client_uuid)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -1087,6 +1313,8 @@ pub struct NewDrawerMovement {
     #[serde(default)]
     pub note: String,
     pub business_date: NaiveDate,
+    #[serde(default)]
+    pub client_uuid: Option<Uuid>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1134,6 +1362,18 @@ impl Db {
         new: &NewDrawerMovement,
     ) -> DbResult<DrawerMovement> {
         use dokkan_core::accounting::{Account, JournalLine};
+        if let Some(client_uuid) = new.client_uuid {
+            let existing = sqlx::query_as::<_, DrawerMovement>(
+                "SELECT * FROM drawer_movements WHERE company_id = $1 AND client_uuid = $2",
+            )
+            .bind(company_id)
+            .bind(client_uuid)
+            .fetch_optional(&self.pool)
+            .await?;
+            if let Some(movement) = existing {
+                return Ok(movement);
+            }
+        }
         if new.amount <= Decimal::ZERO {
             return Err(DbError::Validation("يجب أن يكون المبلغ أكبر من صفر".into()));
         }
@@ -1147,8 +1387,8 @@ impl Db {
         let movement_id = Uuid::now_v7();
         let movement = sqlx::query_as::<_, DrawerMovement>(
             "INSERT INTO drawer_movements (id, company_id, branch_id, direction, amount,
-                reason, note, business_date, created_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *",
+                reason, note, business_date, created_by, client_uuid)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
         )
         .bind(movement_id)
         .bind(company_id)
@@ -1159,6 +1399,7 @@ impl Db {
         .bind(&new.note)
         .bind(new.business_date)
         .bind(created_by)
+        .bind(new.client_uuid)
         .fetch_one(&mut *tx)
         .await
         .map_err(DbError::map_conflict)?;

@@ -16,6 +16,9 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Account {
     Cash,
+    /// Bank / wallets (bank transfer, Vodafone Cash, InstaPay, cleared
+    /// cheques): money that never touches the physical drawer.
+    Bank,
     Receivables,
     Inventory,
     VatInput,
@@ -42,6 +45,7 @@ impl Account {
     pub fn code(&self) -> &'static str {
         match self {
             Account::Cash => "101",
+            Account::Bank => "106",
             Account::Receivables => "102",
             Account::Inventory => "103",
             Account::VatInput => "104",
@@ -65,6 +69,7 @@ impl Account {
     pub fn name_ar(&self) -> &'static str {
         match self {
             Account::Cash => "الخزينة",
+            Account::Bank => "البنك والمحافظ",
             Account::Receivables => "العملاء",
             Account::Inventory => "المخزون",
             Account::VatInput => "ضريبة مدخلات",
@@ -296,19 +301,41 @@ pub fn purchase_return_entry(
     ])
 }
 
-/// Receipt voucher from a customer (سند قبض): Dr Cash, Cr Receivables.
-pub fn customer_receipt_entry(amount: Decimal) -> Result<JournalEntry, AccountingError> {
+/// Where voucher money actually lands: the drawer, or bank/wallet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoneyAccount {
+    Cash,
+    Bank,
+}
+
+impl MoneyAccount {
+    pub fn account(&self) -> Account {
+        match self {
+            MoneyAccount::Cash => Account::Cash,
+            MoneyAccount::Bank => Account::Bank,
+        }
+    }
+}
+
+/// Receipt voucher from a customer (سند قبض): Dr Cash/Bank, Cr Receivables.
+pub fn customer_receipt_entry(
+    amount: Decimal,
+    money: MoneyAccount,
+) -> Result<JournalEntry, AccountingError> {
     JournalEntry::new(vec![
-        JournalLine::debit(Account::Cash, amount),
+        JournalLine::debit(money.account(), amount),
         JournalLine::credit(Account::Receivables, amount),
     ])
 }
 
-/// Payment voucher to a supplier (سند صرف): Dr Payables, Cr Cash.
-pub fn supplier_payment_entry(amount: Decimal) -> Result<JournalEntry, AccountingError> {
+/// Payment voucher to a supplier (سند صرف): Dr Payables, Cr Cash/Bank.
+pub fn supplier_payment_entry(
+    amount: Decimal,
+    money: MoneyAccount,
+) -> Result<JournalEntry, AccountingError> {
     JournalEntry::new(vec![
         JournalLine::debit(Account::Payables, amount),
-        JournalLine::credit(Account::Cash, amount),
+        JournalLine::credit(money.account(), amount),
     ])
 }
 
@@ -526,13 +553,14 @@ mod tests {
 
     #[test]
     fn vouchers_expense_and_income_balance() {
-        let receipt = customer_receipt_entry(d("500")).unwrap();
+        let receipt = customer_receipt_entry(d("500"), MoneyAccount::Cash).unwrap();
         assert_eq!(receipt.net_for(Account::Cash), d("500"));
         assert_eq!(receipt.net_for(Account::Receivables), d("-500"));
 
-        let payment = supplier_payment_entry(d("700")).unwrap();
+        let payment = supplier_payment_entry(d("700"), MoneyAccount::Bank).unwrap();
         assert_eq!(payment.net_for(Account::Payables), d("700"));
-        assert_eq!(payment.net_for(Account::Cash), d("-700"));
+        assert_eq!(payment.net_for(Account::Bank), d("-700"));
+        assert_eq!(payment.net_for(Account::Cash), Decimal::ZERO);
 
         let rent = expense_entry(d("3000"), Settlement::Cash).unwrap();
         assert_eq!(rent.net_for(Account::OperatingExpenses), d("3000"));
@@ -542,7 +570,7 @@ mod tests {
         assert_eq!(income.net_for(Account::Receivables), d("250"));
         assert_eq!(income.net_for(Account::OtherIncome), d("-250"));
 
-        assert!(customer_receipt_entry(Decimal::ZERO).is_err());
+        assert!(customer_receipt_entry(Decimal::ZERO, MoneyAccount::Cash).is_err());
         assert!(expense_entry(d("-1"), Settlement::Cash).is_err());
     }
 

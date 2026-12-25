@@ -8,7 +8,7 @@ use crate::posting::{
 };
 use crate::{Db, DbError, DbResult};
 use chrono::NaiveDate;
-use dokkan_core::accounting::{customer_receipt_entry, supplier_payment_entry};
+use dokkan_core::accounting::{customer_receipt_entry, supplier_payment_entry, MoneyAccount};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -34,6 +34,8 @@ pub struct PostPayment {
     pub device_id: String,
     pub allocations: Vec<AllocationInput>,
     pub created_by: Option<Uuid>,
+    #[serde(default)]
+    pub client_uuid: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -47,6 +49,25 @@ pub struct PostedPayment {
 
 impl Db {
     pub async fn post_payment(&self, input: &PostPayment) -> DbResult<PostedPayment> {
+        if let Some(client_uuid) = input.client_uuid {
+            let existing: Option<(Uuid, String, Decimal)> = sqlx::query_as(
+                "SELECT id, document_number, amount FROM payments
+                  WHERE company_id = $1 AND client_uuid = $2",
+            )
+            .bind(input.company_id)
+            .bind(client_uuid)
+            .fetch_optional(&self.pool)
+            .await?;
+            if let Some((payment_id, document_number, amount)) = existing {
+                return Ok(PostedPayment {
+                    payment_id,
+                    document_number,
+                    amount,
+                    allocated: amount,
+                    unallocated: Decimal::ZERO,
+                });
+            }
+        }
         if input.amount <= Decimal::ZERO {
             return Err(DbError::Validation(
                 "يجب أن يكون مبلغ السند موجبًا".into(),
@@ -149,8 +170,8 @@ impl Db {
         let payment_id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO payments (id, company_id, branch_id, party_id, kind, amount, business_date,
-                method, device_id, sequence, document_number, created_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+                method, device_id, sequence, document_number, created_by, client_uuid)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
         )
         .bind(payment_id)
         .bind(input.company_id)
@@ -164,6 +185,7 @@ impl Db {
         .bind(sequence)
         .bind(&document_number)
         .bind(input.created_by)
+        .bind(input.client_uuid)
         .execute(&mut *tx)
         .await
         .map_err(DbError::map_conflict)?;
@@ -190,10 +212,16 @@ impl Db {
             .await?;
         }
 
-        let entry = if input.kind == "receipt" {
-            customer_receipt_entry(input.amount)?
+        // Bank/cheque vouchers never touch the physical drawer.
+        let money = if input.method == "cash" {
+            MoneyAccount::Cash
         } else {
-            supplier_payment_entry(input.amount)?
+            MoneyAccount::Bank
+        };
+        let entry = if input.kind == "receipt" {
+            customer_receipt_entry(input.amount, money)?
+        } else {
+            supplier_payment_entry(input.amount, money)?
         };
         insert_journal(
             &mut tx,

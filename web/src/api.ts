@@ -238,6 +238,7 @@ export interface Me {
   email?: string;
   permissions?: string[];
   has_pin?: boolean;
+  role_defaults?: Record<string, string[]>;
 }
 
 export interface Branch {

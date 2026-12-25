@@ -39,6 +39,7 @@ const TABLES: &[(&str, &[&str])] = &[
         "payment_allocations",
         &["company_id", "payment_id", "invoice_id"],
     ),
+    ("document_allocations", &["id"]),
     ("expenses", &["id"]),
     ("cheques", &["id"]),
     ("shifts", &["id"]),

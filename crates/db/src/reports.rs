@@ -111,10 +111,10 @@ impl Db {
     /// the everyday items under the cashier's hand first.
     pub async fn best_sellers(&self, company_id: Uuid, days: i64) -> DbResult<Vec<BestSeller>> {
         let rows: Vec<(Uuid, Decimal, i64)> = sqlx::query_as(
-            "SELECT l.item_id, SUM(l.quantity_base) AS quantity, COUNT(DISTINCT i.id) AS invoices
+            "SELECT l.item_id, SUM(CASE WHEN i.invoice_type='sale_return' THEN -l.quantity_base ELSE l.quantity_base END) AS quantity, COUNT(DISTINCT i.id) FILTER (WHERE i.invoice_type='sale') AS invoices
                FROM invoices i
                JOIN invoice_lines l ON l.company_id = i.company_id AND l.invoice_id = i.id
-              WHERE i.company_id = $1 AND i.invoice_type = 'sale' AND i.status = 'posted'
+              WHERE i.company_id = $1 AND i.invoice_type IN ('sale','sale_return') AND i.status = 'posted'
                 AND l.item_id IS NOT NULL
                 AND i.business_date >= CURRENT_DATE - ($2::int)
               GROUP BY l.item_id
@@ -139,9 +139,9 @@ impl Db {
     ) -> DbResult<Vec<HourlySales>> {
         let rows: Vec<(i32, i64, Decimal)> = sqlx::query_as(
             "SELECT EXTRACT(HOUR FROM created_at AT TIME ZONE 'Africa/Cairo')::int AS hour,
-                    COUNT(*) AS invoices, COALESCE(SUM(total),0) AS total
+                    COUNT(*) FILTER (WHERE invoice_type='sale') AS invoices, COALESCE(SUM(CASE WHEN invoice_type='sale_return' THEN -total ELSE total END),0) AS total
                FROM invoices
-              WHERE company_id = $1 AND invoice_type = 'sale' AND status = 'posted'
+              WHERE company_id = $1 AND invoice_type IN ('sale','sale_return') AND status = 'posted'
                 AND business_date = $2
               GROUP BY hour ORDER BY hour",
         )
@@ -292,8 +292,38 @@ impl Db {
         .bind(party_id)
         .fetch_all(&self.pool)
         .await?;
+        // Reconcile with the journal: unallocated vouchers, credit
+        // returns and cheque/installment allocations move the party
+        // balance without touching remaining_amount. Any excess of
+        // open items over the real balance is an advance, applied to
+        // the oldest items first so aging totals match party balances.
+        let mut rows = rows;
+        rows.sort_by_key(|(_, due, _)| *due);
+        let mut parties: Vec<Uuid> = rows.iter().map(|(party, _, _)| *party).collect();
+        parties.sort();
+        parties.dedup();
+        for party in parties {
+            let balance = self.party_balance(company_id, party).await?;
+            let open_total: Decimal = rows
+                .iter()
+                .filter(|(p, _, _)| *p == party)
+                .map(|(_, _, remaining)| *remaining)
+                .sum();
+            let mut advance = open_total - balance.max(Decimal::ZERO);
+            if advance > Decimal::ZERO {
+                for row in rows.iter_mut().filter(|(p, _, _)| *p == party) {
+                    if advance <= Decimal::ZERO {
+                        break;
+                    }
+                    let applied = advance.min(row.2);
+                    row.2 -= applied;
+                    advance -= applied;
+                }
+            }
+        }
         let open_items: Vec<OpenItem> = rows
             .into_iter()
+            .filter(|(_, _, remaining)| *remaining > Decimal::ZERO)
             .map(|(party, due, remaining)| OpenItem {
                 party_id: PartyId(party.as_u128()),
                 due_day: day_number(due),
@@ -396,16 +426,16 @@ impl Db {
         };
         let sql = format!(
             "SELECT {group_expr} AS label,
-                    COUNT(DISTINCT i.id) AS invoices,
-                    COALESCE(SUM(l.quantity_base),0) AS quantity,
-                    COALESCE(SUM(l.net),0) AS net,
-                    COALESCE(SUM(l.tax),0) AS tax,
-                    COALESCE(SUM(l.total),0) AS total
+                    COUNT(DISTINCT i.id) FILTER (WHERE i.invoice_type = $2) AS invoices,
+                    COALESCE(SUM(CASE WHEN i.invoice_type LIKE '%_return' THEN -l.quantity_base ELSE l.quantity_base END),0) AS quantity,
+                    COALESCE(SUM(CASE WHEN i.invoice_type LIKE '%_return' THEN -l.net ELSE l.net END),0) AS net,
+                    COALESCE(SUM(CASE WHEN i.invoice_type LIKE '%_return' THEN -l.tax ELSE l.tax END),0) AS tax,
+                    COALESCE(SUM(CASE WHEN i.invoice_type LIKE '%_return' THEN -l.total ELSE l.total END),0) AS total
                FROM invoices i
                JOIN invoice_lines l ON l.company_id = i.company_id AND l.invoice_id = i.id
                LEFT JOIN items it ON it.company_id = l.company_id AND it.id = l.item_id
                LEFT JOIN parties p ON p.company_id = i.company_id AND p.id = i.party_id
-              WHERE i.company_id = $1 AND i.invoice_type = $2 AND i.status = 'posted'
+              WHERE i.company_id = $1 AND i.invoice_type IN ($2, $2 || '_return') AND i.status = 'posted'
                 AND i.business_date BETWEEN $3 AND $4
               GROUP BY label
               ORDER BY total DESC"

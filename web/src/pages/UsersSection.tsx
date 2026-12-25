@@ -31,11 +31,18 @@ export const PERMISSION_LABELS: Array<[string, string]> = [
   ['party_credit', 'تعديل حدود ائتمان العملاء'],
 ];
 
-const ROLE_DEFAULTS: Record<string, string[]> = {
+// Fallback only for old servers; /me role_defaults is the source of
+// truth so frontend/backend defaults can never drift apart.
+const FALLBACK_ROLE_DEFAULTS: Record<string, string[]> = {
   admin: PERMISSION_LABELS.map(([key]) => key),
   cashier: ['sell', 'returns', 'parties', 'payments', 'expenses', 'installments', 'shift', 'stock', 'sales_history'],
   accountant: ['parties', 'payments', 'expenses', 'cheques', 'installments', 'stock', 'reports', 'period_lock', 'sales_history'],
 };
+
+function useRoleDefaults(): Record<string, string[]> {
+  const session = useSession();
+  return session.me.role_defaults ?? FALLBACK_ROLE_DEFAULTS;
+}
 
 const ROLE_LABEL: Record<string, string> = {
   owner: 'مالك',
@@ -188,10 +195,11 @@ function PermissionCheckboxes({
   selected: Set<string>;
   onChange: (next: Set<string>) => void;
 }) {
+  const roleDefaults = useRoleDefaults();
   return (
     <div className="grid gap-1.5 sm:grid-cols-2">
       {PERMISSION_LABELS.map(([key, label]) => {
-        const isDefault = (ROLE_DEFAULTS[role] ?? []).includes(key);
+        const isDefault = (roleDefaults[role] ?? []).includes(key);
         return (
           <label
             key={key}
@@ -233,13 +241,14 @@ function CreateUser({ onClose, onCreated }: { onClose: () => void; onCreated: ()
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState('cashier');
-  const [selected, setSelected] = useState<Set<string>>(new Set(ROLE_DEFAULTS.cashier));
+  const roleDefaults = useRoleDefaults();
+  const [selected, setSelected] = useState<Set<string>>(new Set(roleDefaults.cashier));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   function changeRole(next: string) {
     setRole(next);
-    setSelected(new Set(ROLE_DEFAULTS[next] ?? []));
+    setSelected(new Set(roleDefaults[next] ?? []));
   }
 
   async function submit(event: React.FormEvent) {
@@ -308,6 +317,7 @@ function EditUser({
   user: ManagedUser;
   onSaved: () => void;
 }) {
+  const roleDefaults = useRoleDefaults();
   const [name, setName] = useState(user.name);
   const [role, setRole] = useState(user.role);
   const [selected, setSelected] = useState<Set<string>>(new Set(user.effective_permissions));
@@ -336,7 +346,7 @@ function EditUser({
   }
 
   function changeRole(next: string) {
-    const defaults = new Set(ROLE_DEFAULTS[next] ?? []);
+    const defaults = new Set(roleDefaults[next] ?? []);
     setRole(next);
     setSelected(defaults);
     void persist(next, defaults, name);

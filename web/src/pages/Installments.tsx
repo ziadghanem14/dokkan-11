@@ -61,7 +61,7 @@ export default function Installments() {
   async function pay(installment: InstallmentRow) {
     setBusyId(installment.id);
     try {
-      await post(`/installments/${installment.id}/pay`, { amount: null, business_date: todayIso() });
+      await post(`/installments/${installment.id}/pay`, { amount: null, business_date: todayIso(), client_uuid: crypto.randomUUID() });
       session.toast('سُجّل سداد القسط ودخل الدرج');
       void reload();
     } catch (error) {

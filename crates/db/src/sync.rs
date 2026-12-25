@@ -102,6 +102,12 @@ impl Db {
         // stays in the outbox with its error until the owner, who holds
         // the permissions, signs in and syncs it.
         payload.allow_negative_stock = true;
+        // Same no-tax shop surface as the online invoice path.
+        payload.table_tax_percent = Decimal::ZERO;
+        for line in &mut payload.lines {
+            line.tax_rate_percent = Some(Decimal::ZERO);
+            line.price_includes_tax = Some(false);
+        }
         payload.allow_below_cost = permissions.contains("below_cost");
         payload.allow_price_override = permissions.contains("price_override");
 

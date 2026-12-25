@@ -397,7 +397,7 @@ impl Db {
         let party: Option<Party> = match input.party_id {
             Some(party_id) => {
                 let party = sqlx::query_as::<_, Party>(
-                    "SELECT * FROM parties WHERE company_id = $1 AND id = $2",
+                    "SELECT * FROM parties WHERE company_id = $1 AND id = $2 FOR UPDATE",
                 )
                 .bind(input.company_id)
                 .bind(party_id)
@@ -409,11 +409,9 @@ impl Db {
                     InvoiceKind::Purchase | InvoiceKind::PurchaseReturn => "supplier",
                 };
                 if party.kind != expected {
-                    return Err(DbError::Validation(format!(
-                        "{} invoice party must be a {expected}, got {}",
-                        input.invoice_type.as_str(),
-                        party.kind
-                    )));
+                    return Err(DbError::Validation(
+                        "طرف الفاتورة لا يناسب نوعها: البيع لعميل والشراء لمورد".into(),
+                    ));
                 }
                 Some(party)
             }
@@ -939,6 +937,24 @@ impl Db {
         .await
         .map_err(DbError::map_conflict)?;
 
+        // A credit return settles part of the original invoice's debt:
+        // reduce its remaining so it cannot be collected twice. A cash
+        // refund leaves the debt untouched (cash went back instead).
+        if is_return && settlement == Settlement::Credit {
+            if let Some(original_id) = input.original_invoice_id {
+                sqlx::query(
+                    "UPDATE invoices
+                        SET remaining_amount = GREATEST(remaining_amount - $3, 0)
+                      WHERE company_id = $1 AND id = $2 AND status = 'posted'",
+                )
+                .bind(input.company_id)
+                .bind(original_id)
+                .bind(totals.total)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+
         for (index, line) in prepared.iter().enumerate() {
             let adjusted = adjusted_lines[index];
             let (discount_type, discount_value) = match line.core_line.discount {
@@ -1172,8 +1188,10 @@ impl Db {
             ));
         }
         let allocated: Decimal = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(amount), 0) FROM payment_allocations
-              WHERE company_id = $1 AND invoice_id = $2",
+            "SELECT (SELECT COALESCE(SUM(amount), 0) FROM payment_allocations
+                      WHERE company_id = $1 AND invoice_id = $2)
+                  + (SELECT COALESCE(SUM(amount), 0) FROM document_allocations
+                      WHERE company_id = $1 AND invoice_id = $2)",
         )
         .bind(company_id)
         .bind(invoice_id)
@@ -1181,7 +1199,20 @@ impl Db {
         .await?;
         if allocated > Decimal::ZERO {
             return Err(DbError::Validation(
-                "توجد سندات مخصصة لهذه الفاتورة، ولا يجوز إلغاؤها قبل فك تخصيصها".into(),
+                "توجد سندات أو شيكات أو أقساط مخصصة لهذه الفاتورة، ولا يجوز إلغاؤها قبل فك تخصيصها".into(),
+            ));
+        }
+        let linked_returns: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM invoices
+              WHERE company_id = $1 AND original_invoice_id = $2 AND status = 'posted'",
+        )
+        .bind(company_id)
+        .bind(invoice_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if linked_returns > 0 {
+            return Err(DbError::Validation(
+                "توجد مرتجعات مرتبطة بهذه الفاتورة، ولا يجوز إلغاؤها".into(),
             ));
         }
 

@@ -193,6 +193,7 @@ function CreatePayment({
     setError(null);
     try {
       const posted = await post<PostedPayment>('/payments', {
+        client_uuid: crypto.randomUUID(),
         company_id: session.me.company_id,
         branch_id: session.branchId,
         party_id: partyId,

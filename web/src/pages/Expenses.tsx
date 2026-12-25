@@ -133,6 +133,7 @@ function CreateExpense({
     setError(null);
     try {
       await post('/expenses', {
+        client_uuid: crypto.randomUUID(),
         branch_id: session.branchId,
         category: finalCategory,
         amount,

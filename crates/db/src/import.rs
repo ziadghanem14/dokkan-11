@@ -31,6 +31,42 @@ pub struct RowError {
     pub message: String,
 }
 
+impl Db {
+    /// Claim an opening-import batch by content hash. Re-running the
+    /// same file (dropped connection, double click) is refused instead
+    /// of doubling opening stock/balances.
+    async fn claim_import_batch(
+        &self,
+        company_id: Uuid,
+        kind: &str,
+        rows_debug: &str,
+    ) -> DbResult<()> {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        rows_debug.hash(&mut hasher);
+        let content_hash = format!("{:016x}", hasher.finish());
+        let claimed: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO import_batches (id, company_id, kind, content_hash)
+             VALUES ($1,$2,$3,$4)
+             ON CONFLICT (company_id, kind, content_hash) DO NOTHING
+             RETURNING id",
+        )
+        .bind(Uuid::now_v7())
+        .bind(company_id)
+        .bind(kind)
+        .bind(&content_hash)
+        .fetch_optional(&self.pool)
+        .await?;
+        if claimed.is_none() {
+            return Err(DbError::Validation(
+                "هذا الملف استُورد من قبل بالفعل، ولن نكرره حتى لا تتضاعف الأرصدة. إن كان ملفًا جديدًا عدّل أي قيمة فيه ثم أعد الاستيراد".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl ImportResult {
     fn fail(&mut self, row: usize, error: impl std::fmt::Display) {
         self.errors.push(RowError {
@@ -197,6 +233,8 @@ impl Db {
         created_by: Option<Uuid>,
         rows: Vec<OpeningStockRow>,
     ) -> DbResult<ImportResult> {
+        self.claim_import_batch(company_id, "opening_stock", &format!("{rows:?}"))
+            .await?;
         let mut result = ImportResult::default();
         for (index, row) in rows.into_iter().enumerate() {
             let row_no = index + 1;
@@ -355,6 +393,8 @@ impl Db {
         created_by: Option<Uuid>,
         rows: Vec<OpeningBalanceRow>,
     ) -> DbResult<ImportResult> {
+        self.claim_import_batch(company_id, "opening_balances", &format!("{rows:?}"))
+            .await?;
         let mut result = ImportResult::default();
         for (index, row) in rows.into_iter().enumerate() {
             let row_no = index + 1;

@@ -141,7 +141,7 @@ impl IncomingCheque {
             IncomingChequeState::Cleared,
         )?;
         Ok(JournalEntry::new(vec![
-            JournalLine::debit(Account::Cash, self.amount),
+            JournalLine::debit(Account::Bank, self.amount),
             JournalLine::credit(Account::NotesReceivable, self.amount),
         ])?)
     }
@@ -207,7 +207,7 @@ impl OutgoingCheque {
         self.transition(OutgoingChequeState::Paid)?;
         Ok(JournalEntry::new(vec![
             JournalLine::debit(Account::NotesPayable, self.amount),
-            JournalLine::credit(Account::Cash, self.amount),
+            JournalLine::credit(Account::Bank, self.amount),
         ])?)
     }
 
@@ -353,7 +353,7 @@ mod tests {
             receive.net_for(Account::NotesReceivable) + cleared.net_for(Account::NotesReceivable),
             Decimal::ZERO
         );
-        assert_eq!(cleared.net_for(Account::Cash), d("5000"));
+        assert_eq!(cleared.net_for(Account::Bank), d("5000"));
     }
 
     #[test]
@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(issue.net_for(Account::Payables), d("3000"));
         assert_eq!(issue.net_for(Account::NotesPayable), d("-3000"));
         let paid = cheque.pay().unwrap();
-        assert_eq!(paid.net_for(Account::Cash), d("-3000"));
+        assert_eq!(paid.net_for(Account::Bank), d("-3000"));
         assert!(cheque.bounce().is_err());
 
         let (mut cheque2, issue2) = OutgoingCheque::issue(PartyId(9), d("3000"), 100).unwrap();

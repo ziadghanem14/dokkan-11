@@ -360,6 +360,7 @@ async fn payment_allocation_statement_and_aging() {
                 amount: d("710"),
             }],
             created_by: None,
+            client_uuid: None,
         })
         .await
         .unwrap();
@@ -394,6 +395,7 @@ async fn payment_allocation_statement_and_aging() {
                 amount: d("2000"),
             }],
             created_by: None,
+            client_uuid: None,
         })
         .await;
     assert!(matches!(over, Err(DbError::Validation(_))), "{over:?}");
@@ -828,6 +830,7 @@ async fn import_and_opening_balances_migrate_cleanly() {
             amount: d("700"),
         }],
         created_by: None,
+        client_uuid: None,
     })
     .await
     .unwrap();
@@ -1336,6 +1339,7 @@ async fn phase7_expenses_cheques_and_shift_close() {
                 party_id: None,
                 business_date: date("2026-12-24"),
                 note: String::new(),
+                client_uuid: None,
             },
         )
         .await
@@ -1352,6 +1356,7 @@ async fn phase7_expenses_cheques_and_shift_close() {
                 party_id: Some(f.supplier_id),
                 business_date: date("2026-12-24"),
                 note: String::new(),
+                client_uuid: None,
             },
         )
         .await
@@ -1372,6 +1377,7 @@ async fn phase7_expenses_cheques_and_shift_close() {
                 due_date: date("2027-01-15"),
                 business_date: date("2026-12-24"),
                 note: String::new(),
+                client_uuid: None,
             },
         )
         .await
@@ -1423,6 +1429,7 @@ async fn phase7_expenses_cheques_and_shift_close() {
                 due_date: date("2027-01-20"),
                 business_date: date("2026-12-24"),
                 note: String::new(),
+                client_uuid: None,
             },
         )
         .await
@@ -1457,8 +1464,9 @@ async fn phase7_expenses_cheques_and_shift_close() {
         .unwrap();
     assert_eq!(pl.operating_expenses, d("350.00"));
 
-    // Expected drawer: 100 opening + 684 sale - 50 expense + 200 cheque
-    // cleared - 150 cheque paid = 784. Counted 780 -> shortage 4.
+    // Expected drawer: 100 opening + 684 sale - 50 expense = 734.
+    // Cleared/paid cheques move through the bank account, never the
+    // drawer. Counted 780 -> surplus 46.
     let current = test
         .db
         .current_shift(f.company_id, f.branch_id)
@@ -1467,7 +1475,7 @@ async fn phase7_expenses_cheques_and_shift_close() {
         .unwrap();
     assert_eq!(
         current.expected_cash,
-        Some(d("784.00")),
+        Some(d("734.00")),
         "movements: {:?}",
         current.movements
     );
@@ -1484,8 +1492,8 @@ async fn phase7_expenses_cheques_and_shift_close() {
         )
         .await
         .unwrap();
-    assert_eq!(closed.expected_cash, Some(d("784.00")));
-    assert_eq!(closed.difference, Some(d("-4.00")));
+    assert_eq!(closed.expected_cash, Some(d("734.00")));
+    assert_eq!(closed.difference, Some(d("46.00")));
     assert!(test
         .db
         .current_shift(f.company_id, f.branch_id)
@@ -1551,6 +1559,7 @@ async fn installments_and_user_permissions() {
                 first_due_date: date("2027-01-24"),
                 business_date: date("2026-12-24"),
                 note: String::new(),
+                client_uuid: None,
             },
         )
         .await
@@ -1577,6 +1586,7 @@ async fn installments_and_user_permissions() {
             &PayInstallment {
                 amount: None,
                 business_date: date("2027-01-24"),
+                client_uuid: None,
             },
         )
         .await
@@ -1800,6 +1810,7 @@ async fn void_below_cost_drawer_adjustment_transfer() {
                     reason: "توريد للمالك".into(),
                     note: String::new(),
                     business_date: date("2026-12-24"),
+                    client_uuid: None,
                 },
             )
             .await

@@ -515,6 +515,13 @@ async fn me(user: AuthUser) -> ApiResult<serde_json::Value> {
         "email": user.email,
         "permissions": user.permissions.iter().collect::<Vec<_>>(),
         "has_pin": user.has_pin,
+        // Single source of truth for role defaults: the UI must not
+        // keep its own copy (drift silently broke permission saves).
+        "role_defaults": {
+            "admin": dokkan_db::permissions::role_defaults("admin").into_iter().collect::<Vec<_>>(),
+            "cashier": dokkan_db::permissions::role_defaults("cashier").into_iter().collect::<Vec<_>>(),
+            "accountant": dokkan_db::permissions::role_defaults("accountant").into_iter().collect::<Vec<_>>(),
+        },
     })))
 }
 

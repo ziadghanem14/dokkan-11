@@ -280,6 +280,7 @@ function DrawerMovements() {
     setBusy(true);
     try {
       await post('/drawer-movements', {
+        client_uuid: crypto.randomUUID(),
         branch_id: session.branchId,
         direction,
         amount,
