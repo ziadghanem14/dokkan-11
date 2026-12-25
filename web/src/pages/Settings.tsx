@@ -1,6 +1,8 @@
 import { CloudUpload, DatabaseBackup, Download, Hand, KeyRound, Lock, Moon, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Smartphone, Volume2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { del, get, post, rememberAccount, type BackupInfo, type Branch, type Warehouse } from '../api';
+import { del, get, post, rememberAccount,
+  storeTokens,
+  type Tokens, type BackupInfo, type Branch, type Warehouse } from '../api';
 import { Modal, PageHeader } from '../components/ui';
 import { useLoad } from '../hooks';
 import { useSession } from '../context';
@@ -593,6 +595,13 @@ function UpdateSection() {
 }
 
 
+function normalizeDigits(value: string): string {
+  return value
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/\D/g, '');
+}
+
 function PinSection() {
   const session = useSession();
   const [hasPin, setHasPin] = useState(Boolean(session.me.has_pin));
@@ -608,6 +617,16 @@ function PinSection() {
     setBusy(true);
     try {
       await post('/me/pin', { pin });
+      // Prove it right away: sign in with the new PIN once, so a PIN
+      // that was saved differently than typed can never surprise the
+      // cashier at the lock screen.
+      if (session.me.email) {
+        const tokens = await post<Tokens>('/auth/pin-login', {
+          email: session.me.email,
+          pin,
+        });
+        storeTokens(tokens);
+      }
       setHasPin(true);
       setPin('');
       setConfirmPin('');
@@ -658,7 +677,7 @@ function PinSection() {
             type="password"
             maxLength={6}
             value={pin}
-            onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+            onChange={(e) => setPin(normalizeDigits(e.target.value))}
             placeholder="••••"
           />
         </label>
@@ -671,7 +690,7 @@ function PinSection() {
             type="password"
             maxLength={6}
             value={confirmPin}
-            onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
+            onChange={(e) => setConfirmPin(normalizeDigits(e.target.value))}
             placeholder="••••"
           />
         </label>

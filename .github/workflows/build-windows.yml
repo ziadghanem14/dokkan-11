@@ -77,12 +77,12 @@ jobs:
           New-Item -ItemType Directory -Force 'src-tauri\resources\web' | Out-Null
           Copy-Item 'web\dist\*' 'src-tauri\resources\web' -Recurse -Force
 
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+      - name: Install Tauri CLI (prebuilt via npm, cargo install took ~10 min)
+        run: npm install -g @tauri-apps/cli@^2
 
       - name: Build installer
         working-directory: src-tauri
-        run: cargo tauri build
+        run: tauri build
 
       - name: Upload installer
         uses: actions/upload-artifact@v4

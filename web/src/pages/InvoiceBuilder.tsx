@@ -404,7 +404,8 @@ export default function InvoiceBuilder({
   }
 
   return (
-    <div>
+    <div className="xl:flex xl:h-[calc(100dvh-212px)] xl:min-h-[540px] xl:flex-col">
+      <div className="shrink-0 [&>div]:mb-3">
       <PageHeader
         title={titles.page}
         subtitle={titles.subtitle}
@@ -417,6 +418,7 @@ export default function InvoiceBuilder({
           ) : undefined
         }
       />
+      </div>
 
       {showRecent && (
         <RecentInvoices
@@ -426,10 +428,10 @@ export default function InvoiceBuilder({
         />
       )}
 
-      <div className="grid items-start gap-4 xl:grid-cols-[1fr_430px]">
+      <div className="grid items-start gap-4 xl:min-h-0 xl:flex-1 xl:items-stretch xl:grid-cols-[1fr_430px] xl:[grid-template-rows:minmax(0,1fr)]">
         {/* Products */}
-        <section className="card p-4">
-          <div className="relative mb-4">
+        <section className="card flex min-h-0 flex-col overflow-hidden p-4">
+          <div className="relative mb-3 shrink-0">
             <Search className="pointer-events-none absolute start-3 top-1/2 h-5 w-5 -translate-y-1/2 text-stone-400" />
             <input
               ref={searchRef}
@@ -442,7 +444,7 @@ export default function InvoiceBuilder({
             />
           </div>
           {(categories.length > 0 || kind === 'sale') && (
-            <div className="mb-3 flex flex-wrap items-center gap-1.5">
+            <div className="mb-3 flex shrink-0 flex-wrap items-center gap-1.5">
               {categories.length > 0 && (
                 <>
                   <button
@@ -489,7 +491,7 @@ export default function InvoiceBuilder({
               hint={state.data.details.length === 0 ? 'أضف أصنافًا من شاشة الأصناف أولًا' : undefined}
             />
           ) : (
-            <div className="grid max-h-[560px] grid-cols-2 gap-2 overflow-y-auto pe-1 sm:grid-cols-3 2xl:grid-cols-4">
+            <div className="grid min-h-0 flex-1 content-start grid-cols-2 gap-2 overflow-y-auto pe-1 sm:grid-cols-3 2xl:grid-cols-4">
               {filtered.map((detail) => {
                 const position = positionOf(detail.item.id);
                 const basePrice = defaultPrice(detail, detail.item.base_unit_name, priceList);
@@ -501,7 +503,7 @@ export default function InvoiceBuilder({
                   <button
                     key={detail.item.id}
                     onClick={() => addToCart(detail)}
-                    className={`pos-tile relative flex min-h-[92px] flex-col items-center justify-center gap-1 overflow-hidden rounded-2xl border px-2 py-3 text-center transition-all active:scale-[0.98] ${
+                    className={`pos-tile relative flex min-h-[78px] flex-col items-center justify-center gap-0.5 overflow-hidden rounded-2xl border px-2 py-2 text-center transition-all active:scale-[0.98] ${
                       inCartQty.gt(0)
                         ? 'border-brand-700 bg-brand-50 ring-1 ring-brand-700'
                         : 'border-stone-200 bg-stone-50 hover:border-brand-200 hover:bg-brand-50/60'
@@ -525,7 +527,7 @@ export default function InvoiceBuilder({
                         {qty(inCartQty.toString())}
                       </span>
                     )}
-                    <span className="mt-3 text-[16px] font-bold leading-snug">
+                    <span className="mt-2 text-[15px] font-bold leading-snug">
                       {detail.item.name}
                       {!detail.item.is_active && (
                         <span className="ms-1.5 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطّل</span>
@@ -555,8 +557,8 @@ export default function InvoiceBuilder({
         </section>
 
         {/* Cart */}
-        <section className="card sticky top-4 p-4">
-          <h2 className="mb-3 flex items-center gap-2 font-bold">
+        <section className="card sticky top-4 flex min-h-0 flex-col overflow-hidden p-4 xl:static">
+          <h2 className="mb-2 flex shrink-0 items-center gap-2 font-bold">
             <ShoppingCart className="h-5 w-5 text-brand-700" />
             {titles.cart}
             {cart.length > 0 && (
@@ -567,11 +569,13 @@ export default function InvoiceBuilder({
           </h2>
 
           {cart.length === 0 ? (
-            <Empty title="السلة فارغة" hint="اختر صنفًا من القائمة أو اقرأ رمزًا شريطيًا بالماسح" />
+            <div className="grid min-h-[120px] flex-1 place-items-center">
+              <Empty title="السلة فارغة" hint="اختر صنفًا من القائمة أو اقرأ رمزًا شريطيًا بالماسح" />
+            </div>
           ) : (
-            <ul className="max-h-[340px] space-y-3 overflow-y-auto pe-1">
+            <ul className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pe-1">
               {cart.map((line) => (
-                <li key={line.key} className="rounded-2xl border border-stone-200 p-3">
+                <li key={line.key} className="rounded-2xl border border-stone-200 p-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <p className="flex items-center gap-2 font-bold leading-snug">
                       <span
@@ -590,9 +594,8 @@ export default function InvoiceBuilder({
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
-                  <div className="mt-2.5 grid grid-cols-[128px_1fr_112px] items-end gap-2">
+                  <div className="mt-2 grid grid-cols-[128px_1fr_112px] items-end gap-2">
                     <label className="block">
-                      <span className="mb-1 block text-[12px] font-bold text-stone-400">الكمية</span>
                       <div className="flex items-center rounded-lg border border-stone-300">
                         <button
                           className="px-2 py-1.5 text-stone-500 hover:text-brand-700"
@@ -628,7 +631,6 @@ export default function InvoiceBuilder({
                       </div>
                     </label>
                     <label className="block">
-                      <span className="mb-1 block text-[12px] font-bold text-stone-400">الوحدة</span>
                       <select
                         className="input !py-1.5"
                         value={line.unitName}
@@ -649,10 +651,7 @@ export default function InvoiceBuilder({
                       </select>
                     </label>
                     <label className="block">
-                      <span className="mb-1 block text-[12px] font-bold text-stone-400">
-                        {priceLocked ? 'سعر الوحدة (من النظام)' : 'سعر الوحدة'}
-                      </span>
-                      <input
+<input
                         className="input !py-1.5 text-center font-extrabold tabular-nums disabled:bg-stone-100 disabled:text-stone-500" dir="ltr"
                         type="number"
                         min="0"
@@ -666,8 +665,8 @@ export default function InvoiceBuilder({
                       />
                     </label>
                   </div>
-                  <div className="mt-2 flex items-center gap-2 text-[13px]">
-                    {!priceLocked && (
+                  <div className="mt-1.5 flex items-center gap-2 text-[13px]">
+                    {!priceLocked && session.advanced && (
                     <select
                       className="input !w-auto !py-1 text-[13px]"
                       value={line.discountType}
@@ -703,7 +702,7 @@ export default function InvoiceBuilder({
             </ul>
           )}
 
-          <div className="mt-4 space-y-3 border-t border-stone-100 pt-4">
+          <div className="mt-3 shrink-0 space-y-2.5 border-t border-stone-100 pt-3">
             <div className="grid grid-cols-2 gap-2">
               <div className="grid grid-cols-2 rounded-xl bg-stone-200/60 p-1 text-sm font-semibold">
                 {(
@@ -730,16 +729,16 @@ export default function InvoiceBuilder({
               />
             </div>
 
-            <Field label={isSale ? 'العميل' : 'المورد'}>
-              <select className="input" value={partyId} onChange={(e) => setPartyId(e.target.value)}>
-                <option value="">{settlement === 'credit' ? 'اختر…' : 'دون (نقدي)'}</option>
+            <div>
+              <select className="input" value={partyId} onChange={(e) => setPartyId(e.target.value)} aria-label={isSale ? 'العميل' : 'المورد'}>
+                <option value="">{settlement === 'credit' ? (isSale ? 'اختر العميل…' : 'اختر المورد…') : isSale ? 'دون عميل (نقدي)' : 'دون مورد (نقدي)'}</option>
                 {state.data.parties.map((party) => (
                   <option key={party.id} value={party.id}>
                     {party.name}
                   </option>
                 ))}
               </select>
-            </Field>
+            </div>
 
             {kind === 'sale' && session.advanced && state.data.reps.length > 0 && (
               <Field label="المندوب (اختياري)">
@@ -760,7 +759,7 @@ export default function InvoiceBuilder({
               </Field>
             )}
 
-            {!priceLocked && (
+            {!priceLocked && session.advanced && (
             <div className="grid grid-cols-[1fr_110px] gap-2">
               <select
                 className="input"
@@ -786,26 +785,22 @@ export default function InvoiceBuilder({
             </div>
             )}
 
-            <dl className="space-y-1.5 rounded-2xl bg-paper p-3.5 text-sm">
-              <div className="flex justify-between">
-                <dt className="text-stone-500">مجموع الأصناف</dt>
-                <dd className="font-semibold">{money(totals.net)}</dd>
-              </div>
-              {totals.invoiceDiscount.gt(0) && (
-                <div className="flex justify-between">
-                  <dt className="text-stone-500">خصم الفاتورة</dt>
-                  <dd className="font-semibold text-brand-700">-{money(totals.invoiceDiscount)}</dd>
-                </div>
-              )}
-              <div className="flex items-center justify-between border-t border-stone-200 pt-2">
-                <dt className="text-base font-bold">الإجمالي</dt>
-                <dd className="text-2xl font-bold text-brand-800">{money(totals.total)}</dd>
-              </div>
+            <dl className="flex items-center justify-between rounded-2xl bg-paper px-3.5 py-2.5">
+              <dt className="text-base font-bold">
+                الإجمالي
+                {totals.invoiceDiscount.gt(0) && (
+                  <span className="ms-2 text-xs font-semibold text-brand-700">
+                    بعد خصم {money(totals.invoiceDiscount)}
+                  </span>
+                )}
+              </dt>
+              <dd className="text-2xl font-bold text-brand-800">{money(totals.total)}</dd>
             </dl>
 
             {kind === 'sale' && settlement === 'cash' && (
-              <div className="rounded-2xl border border-stone-200 p-3.5">
-                <Field label="كم دفع العميل؟">
+              <div className="rounded-2xl border border-stone-200 p-2.5">
+                <div className="flex items-center gap-2">
+                  <span className="shrink-0 text-[13px] font-bold text-stone-500">كم دفع العميل؟</span>
                   <input
                     className="input text-center text-lg font-bold"
                     dir="ltr"
@@ -822,7 +817,7 @@ export default function InvoiceBuilder({
                     }}
                     placeholder="0.00"
                   />
-                </Field>
+                </div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {[50, 100, 200, 500].map((amount) => (
                     <button
@@ -860,15 +855,12 @@ export default function InvoiceBuilder({
             )}
 
             <button
-              className="btn-amber w-full !py-3.5 text-base"
+              className="btn-amber w-full !py-3 text-base"
               disabled={busy || cart.length === 0}
               onClick={submit}
             >
               {busy ? 'جارٍ التسجيل…' : titles.submit}
             </button>
-            <p className="text-center text-xs text-stone-400">
-              الإجمالي المعروض حساب مبدئي، والمبلغ النهائي من الخادم بعد التسجيل
-            </p>
           </div>
         </section>
       </div>

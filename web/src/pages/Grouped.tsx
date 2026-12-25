@@ -39,12 +39,12 @@ export function Tabs({ tabs, initialTab }: { tabs: TabDef[]; initialTab?: string
   return (
     <div>
       {visible.length > 1 && (
-        <div className="mb-5 flex flex-wrap gap-1 rounded-2xl bg-stone-200/60 p-1 text-sm font-semibold sm:inline-flex">
+        <div className="mb-3 flex flex-wrap gap-1 rounded-2xl bg-stone-200/60 p-1 text-sm font-semibold sm:inline-flex">
           {visible.map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActive(tab.id)}
-              className={`rounded-xl px-4 py-2 transition-colors ${current.id === tab.id ? 'bg-white shadow-card' : 'text-stone-500'}`}
+              className={`rounded-xl px-4 py-1.5 transition-colors ${current.id === tab.id ? 'bg-white shadow-card' : 'text-stone-500'}`}
               aria-current={current.id === tab.id ? 'page' : undefined}
             >
               {tab.label}
@@ -203,11 +203,11 @@ export function MultiInvoice({ kind }: { kind: 'sale' | 'purchase' }) {
 
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         {tabs.map((tab, index) => (
           <div
             key={tab.id}
-            className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${
+            className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-sm font-bold transition-colors ${
               active === tab.id
                 ? 'border-brand-700 bg-brand-700 text-white'
                 : 'border-stone-300 bg-white text-stone-600 hover:border-brand-500'

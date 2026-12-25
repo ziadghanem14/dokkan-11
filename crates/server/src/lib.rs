@@ -329,6 +329,19 @@ async fn login(State(state): State<AppState>, Json(body): Json<Login>) -> ApiRes
 }
 
 
+/// Arabic-Indic (٠١٢٣) and Persian (۰۱۲۳) digits from an Arabic
+/// keyboard mean the same PIN as western digits.
+fn normalize_pin(pin: &str) -> String {
+    pin.trim()
+        .chars()
+        .map(|c| match c {
+            '٠'..='٩' => char::from_digit(c as u32 - '٠' as u32, 10).unwrap_or(c),
+            '۰'..='۹' => char::from_digit(c as u32 - '۰' as u32, 10).unwrap_or(c),
+            other => other,
+        })
+        .collect()
+}
+
 #[derive(Deserialize)]
 struct PinLogin {
     email: String,
@@ -360,7 +373,7 @@ async fn pin_login(State(state): State<AppState>, Json(body): Json<PinLogin>) ->
             "لم يُفعَّل الرقم السري لهذا الحساب بعد، سجّل الدخول بكلمة المرور ثم فعّله من الإعدادات",
         ));
     };
-    if !verify_password(body.pin.trim(), &pin_hash) {
+    if !verify_password(&normalize_pin(&body.pin), &pin_hash) {
         let _ = state.db.record_pin_attempt(user.id, false).await;
         return Err(ApiError::unauthorized("الرقم السري غير صحيح"));
     }
@@ -380,7 +393,7 @@ async fn set_my_pin(
     user: AuthUser,
     Json(body): Json<SetPin>,
 ) -> ApiResult<serde_json::Value> {
-    let pin = body.pin.trim();
+    let pin = normalize_pin(&body.pin);
     if !(4..=6).contains(&pin.len()) || !pin.chars().all(|c| c.is_ascii_digit()) {
         return Err(ApiError::bad_request(
             "الرقم السري يجب أن يكون من 4 إلى 6 أرقام",
@@ -388,7 +401,7 @@ async fn set_my_pin(
     }
     state
         .db
-        .set_user_pin(user.user_id, Some(&hash_secret(pin)?))
+        .set_user_pin(user.user_id, Some(&hash_secret(&pin)?))
         .await?;
     Ok(Json(serde_json::json!({ "ok": true, "has_pin": true })))
 }

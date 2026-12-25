@@ -544,7 +544,7 @@ export default function App() {
 
           <AlertStrip session={session} onNavigate={setPage} />
 
-          <main className="mx-auto max-w-[1440px] p-5">
+          <main className="mx-auto max-w-[1600px] p-4">
             {page === 'dashboard' && <Dashboard />}
             {page === 'pos' && <PosPage />}
             {page === 'sales_history' && <PosPage key="history" initialTab="history" />}

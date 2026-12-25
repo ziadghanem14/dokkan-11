@@ -175,9 +175,13 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 async function apiOnline<T>(path: string, init: RequestInit, cacheable: boolean): Promise<T> {
+  // Auth calls (login/PIN) answer 401 for wrong credentials: never
+  // refresh-and-retry them (that double-counts PIN attempts toward the
+  // lockout) and never clear the stored session because of them.
+  const isAuthCall = path.startsWith('/auth/');
   let tokens = storedTokens();
-  let response = await rawRequest(path, init, tokens?.access_token);
-  if (response.status === 401 && tokens) {
+  let response = await rawRequest(path, init, isAuthCall ? undefined : tokens?.access_token);
+  if (response.status === 401 && tokens && !isAuthCall) {
     tokens = await refreshTokens();
     if (tokens) {
       response = await rawRequest(path, init, tokens.access_token);
@@ -191,7 +195,7 @@ async function apiOnline<T>(path: string, init: RequestInit, cacheable: boolean)
     } catch {
       // keep generic message
     }
-    if (response.status === 401) clearTokens();
+    if (response.status === 401 && !isAuthCall) clearTokens();
     throw new ApiError(response.status, message);
   }
   const data = (await response.json()) as T;
