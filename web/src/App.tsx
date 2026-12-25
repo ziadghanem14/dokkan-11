@@ -435,7 +435,7 @@ export default function App() {
     <SessionContext.Provider value={session}>
       <div className="flex min-h-full">
         {/* Sidebar (right in RTL) */}
-        <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col bg-brand-800 p-4 text-white max-lg:w-[76px] max-lg:px-2.5">
+        <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col bg-brand-800 p-4 text-white max-lg:w-[76px] max-lg:px-2.5 max-md:hidden">
           <div className="mb-7 flex items-center gap-3 px-1.5 pt-1">
             <img src={logo} alt="MVP Gaming Center" className="h-11 w-11 shrink-0 rounded-2xl bg-white object-contain p-0.5" />
             <span className="leading-tight max-lg:hidden">
@@ -478,7 +478,7 @@ export default function App() {
         </aside>
 
         {/* Main column */}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 max-md:pb-20">
           <header className="sticky top-0 z-30 flex flex-wrap items-center gap-3 border-b border-stone-200/80 bg-paper/90 px-5 py-3 backdrop-blur">
             <span className="flex items-center gap-2 text-sm font-semibold text-stone-500">
               <ReceiptText className="h-4 w-4 text-brand-700" />
@@ -579,6 +579,35 @@ export default function App() {
           }}
         />
       )}
+
+      {/* Phone bottom navigation (monitoring app) */}
+      <nav
+        aria-label="التنقل في الهاتف"
+        className="fixed inset-x-0 bottom-0 z-40 hidden border-t border-white/10 bg-brand-800 px-1 pb-[env(safe-area-inset-bottom)] text-white max-md:block"
+      >
+        <div className="flex">
+          {NAV.filter((item) => {
+            const permissions = session.me.permissions;
+            if (!permissions || !item.permissions) return true;
+            return item.permissions.some((key) => permissions.includes(key));
+          }).map((item) => {
+            const active = (NAV_PARENT[page] ?? page) === item.page;
+            return (
+              <button
+                key={item.page}
+                onClick={() => setPage(item.page)}
+                aria-current={active ? 'page' : undefined}
+                className={`flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-bold ${
+                  active ? 'text-amber2' : 'text-brand-100/75'
+                }`}
+              >
+                <item.icon className="h-5 w-5" />
+                {item.label.replace('لوحة المتابعة', 'المتابعة').replace('نقطة البيع', 'البيع')}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       {locked && (
         <LockScreen
