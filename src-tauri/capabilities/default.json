@@ -17,5 +17,10 @@
   ],
   "windows": [
     "main"
+  ],
+  "platforms": [
+    "windows",
+    "macOS",
+    "linux"
   ]
 }

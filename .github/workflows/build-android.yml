@@ -1,0 +1,83 @@
+name: Build Android APK (Rust/Tauri)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Rust (Android arm64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" "platforms;android-35" "build-tools;35.0.0"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Install Tauri CLI
+        run: npm install -g @tauri-apps/cli@^2
+
+      - name: Init Android project
+        working-directory: src-tauri
+        run: tauri android init
+
+      - name: Build APK (monitoring client, API = online mirror)
+        working-directory: src-tauri
+        env:
+          VITE_API_URL: https://mvp-dokkan.spaincentral.cloudapp.azure.com
+        run: tauri android build --apk --debug --target aarch64
+
+      - name: Collect APK
+        run: |
+          version=$(grep -o "BUILD = '[^']*'" web/src/build.ts | cut -d"'" -f2)
+          apk=$(find src-tauri/gen/android -name '*.apk' | head -1)
+          echo "APK: $apk"
+          cp "$apk" "MVP-Gaming-Center_${version}.apk"
+          ls -lh *.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MVP-Android-APK
+          path: '*.apk'
+          if-no-files-found: error
+
+      - name: Publish APK to online host
+        env:
+          AZURE_SSH_KEY: ${{ secrets.AZURE_SSH_KEY }}
+        run: |
+          if [ -z "$AZURE_SSH_KEY" ]; then echo 'AZURE_SSH_KEY missing, skipping publish'; exit 0; fi
+          key="$RUNNER_TEMP/azure_key"
+          printf '%s' "$AZURE_SSH_KEY" > "$key"
+          chmod 600 "$key"
+          scp -i "$key" -o StrictHostKeyChecking=accept-new *.apk dokkan@mvp-dokkan.spaincentral.cloudapp.azure.com:~/
+          ssh -i "$key" -o StrictHostKeyChecking=accept-new dokkan@mvp-dokkan.spaincentral.cloudapp.azure.com \
+            'sudo docker cp ~/MVP-Gaming-Center_*.apk deploy-app-1:/data/updates/ && rm -f ~/MVP-Gaming-Center_*.apk && echo published'

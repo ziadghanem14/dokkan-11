@@ -1,0 +1,10 @@
+{
+  "productName": "MVP Gaming Center",
+  "bundle": {
+    "externalBin": [],
+    "resources": [],
+    "android": {
+      "minSdkVersion": 24
+    }
+  }
+}
