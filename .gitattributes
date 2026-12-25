@@ -1,0 +1,5 @@
+# sqlx embeds migration files and checksums them: line endings must
+# never change between builds (Windows checkout CRLF broke startup).
+migrations/*.sql text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
