@@ -19,7 +19,7 @@ interface ShiftRow {
 
 interface CurrentShift {
   shift: ShiftRow;
-  expected_cash: string;
+  expected_cash: string | null;
   movements: Array<{ document_type: string; amount: string }>;
 }
 
@@ -57,9 +57,9 @@ export default function Shift() {
   if (state.status === 'error') return <ErrorBox message={state.message} onRetry={reload} />;
 
   const current = state.data.current;
-  const expected = current ? new Decimal(current.expected_cash) : new Decimal(0);
+  const expected = current?.expected_cash ? new Decimal(current.expected_cash) : null;
   const counted = countedCash ? new Decimal(countedCash) : null;
-  const difference = counted ? counted.minus(expected) : null;
+  const difference = counted && expected ? counted.minus(expected) : null;
 
   async function openShift(event: React.FormEvent) {
     event.preventDefault();
@@ -160,10 +160,16 @@ export default function Shift() {
                   </div>
                 );
               })}
-              <div className="flex items-center justify-between border-t border-stone-200 pt-2.5">
-                <dt className="font-bold">المفترض وجوده في الدرج الآن</dt>
-                <dd className="text-2xl font-extrabold tabular-nums text-brand-800">{money(expected)}</dd>
-              </div>
+              {expected ? (
+                <div className="flex items-center justify-between border-t border-stone-200 pt-2.5">
+                  <dt className="font-bold">المفترض وجوده في الدرج الآن</dt>
+                  <dd className="text-2xl font-extrabold tabular-nums text-brand-800">{money(expected)}</dd>
+                </div>
+              ) : (
+                <p className="border-t border-stone-200 pt-2.5 text-sm text-stone-500">
+                  العدّ أعمى: عُدّ النقود وأدخلها، وسيظهر المتوقع والفرق بعد إقفال الوردية.
+                </p>
+              )}
             </dl>
 
             <form onSubmit={closeShift} className="mt-5 space-y-4">

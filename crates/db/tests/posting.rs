@@ -188,6 +188,7 @@ fn invoice(
         allow_price_override: true,
         allow_negative_stock: false,
         client_uuid: None,
+        original_invoice_id: None,
     }
 }
 

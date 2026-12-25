@@ -126,6 +126,11 @@ pub struct PostInvoice {
     /// the already-posted invoice instead of posting twice.
     #[serde(default)]
     pub client_uuid: Option<Uuid>,
+    /// For returns: the sale/purchase invoice being reversed. Required
+    /// unless the user holds price_override (owner/admin), and returned
+    /// quantities are capped at the original minus prior returns.
+    #[serde(default)]
+    pub original_invoice_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -525,6 +530,87 @@ impl Db {
             ));
         }
 
+        // Returns must reverse a real invoice: without an original,
+        // only price_override holders (owner/admin) may post one, so a
+        // cashier cannot invent a cash refund. With an original, the
+        // returned quantity per item is capped at what that invoice
+        // sold/bought minus prior linked returns.
+        if matches!(
+            input.invoice_type,
+            InvoiceKind::SaleReturn | InvoiceKind::PurchaseReturn
+        ) {
+            match input.original_invoice_id {
+                None if !input.allow_price_override => {
+                    return Err(DbError::Validation(
+                        "المرتجع يجب أن يكون من فاتورة أصلية: افتح الفاتورة من سجل المبيعات واضغط مرتجع، أو تواصل مع المالك".into(),
+                    ));
+                }
+                Some(original_id) => {
+                    let expected = match input.invoice_type {
+                        InvoiceKind::SaleReturn => "sale",
+                        _ => "purchase",
+                    };
+                    let original: Option<(String, String, Option<Uuid>)> = sqlx::query_as(
+                        "SELECT invoice_type, status, party_id FROM invoices
+                          WHERE company_id = $1 AND id = $2",
+                    )
+                    .bind(input.company_id)
+                    .bind(original_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                    let (original_type, original_status, original_party) =
+                        original.ok_or(DbError::NotFound("الفاتورة الأصلية"))?;
+                    if original_type != expected || original_status == "void" {
+                        return Err(DbError::Validation(
+                            "الفاتورة الأصلية لا تصلح لهذا المرتجع".into(),
+                        ));
+                    }
+                    if original_party.is_some() && input.party_id != original_party {
+                        return Err(DbError::Validation(
+                            "طرف المرتجع يجب أن يكون طرف الفاتورة الأصلية نفسه".into(),
+                        ));
+                    }
+                    for line in &prepared {
+                        let Some(item) = &line.item else {
+                            return Err(DbError::Validation(
+                                "سطور المرتجع المرتبط بفاتورة يجب أن تكون أصنافًا".into(),
+                            ));
+                        };
+                        let sold: Decimal = sqlx::query_scalar(
+                            "SELECT COALESCE(SUM(quantity_base),0) FROM invoice_lines
+                              WHERE company_id = $1 AND invoice_id = $2 AND item_id = $3",
+                        )
+                        .bind(input.company_id)
+                        .bind(original_id)
+                        .bind(item.id)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                        let already: Decimal = sqlx::query_scalar(
+                            "SELECT COALESCE(SUM(il.quantity_base),0)
+                               FROM invoice_lines il
+                               JOIN invoices i
+                                 ON i.company_id = il.company_id AND i.id = il.invoice_id
+                              WHERE il.company_id = $1 AND i.original_invoice_id = $2
+                                AND i.status <> 'void' AND il.item_id = $3",
+                        )
+                        .bind(input.company_id)
+                        .bind(original_id)
+                        .bind(item.id)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                        if line.quantity_base > sold - already {
+                            return Err(DbError::Validation(format!(
+                                "كمية مرتجع {} أكبر من المتبقي من الفاتورة الأصلية ({})",
+                                item.name,
+                                (sold - already).normalize()
+                            )));
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+
         // Price guard: without price_override (the cashier case) a sale
         // or sale return must use the system selling price exactly and
         // carry no line or invoice discount. Purchases are exempt: the
@@ -541,7 +627,14 @@ impl Db {
                 ));
             }
             for line in &prepared {
-                let Some(item) = &line.item else { continue };
+                // A free descriptive line has no system price to check,
+                // so without override it would sell anything at any
+                // price; only owner/admin may post one.
+                let Some(item) = &line.item else {
+                    return Err(DbError::Validation(
+                        "السطر الحر دون صنف يحتاج إلى صلاحية تغيير سعر البيع".into(),
+                    ));
+                };
                 if line.input.discount.kind != "none" && line.input.discount.value > Decimal::ZERO {
                     return Err(DbError::Validation(
                         "الخصم يحتاج إلى صلاحية تغيير سعر البيع".into(),
@@ -814,8 +907,8 @@ impl Db {
             "INSERT INTO invoices (id, company_id, branch_id, warehouse_id, party_id, invoice_type,
                 device_id, sequence, document_number, business_date, due_date, settlement,
                 gross, discount, invoice_discount, net, tax, table_tax, total, cogs_total,
-                remaining_amount, created_by, client_uuid, sales_rep)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)",
+                remaining_amount, created_by, client_uuid, sales_rep, original_invoice_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)",
         )
         .bind(invoice_id)
         .bind(input.company_id)
@@ -841,6 +934,7 @@ impl Db {
         .bind(input.created_by)
         .bind(input.client_uuid)
         .bind(input.sales_rep.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+        .bind(input.original_invoice_id)
         .execute(&mut *tx)
         .await
         .map_err(DbError::map_conflict)?;

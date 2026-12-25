@@ -29,6 +29,7 @@ pub const ALL_PERMISSIONS: &[&str] = &[
     "drawer",
     "below_cost",
     "price_override",
+    "party_credit",
     "users",
 ];
 
@@ -59,6 +60,7 @@ pub fn role_defaults(role: &str) -> BTreeSet<&'static str> {
             "drawer",
             "below_cost",
             "price_override",
+            "party_credit",
         ],
         "cashier" => &[
             "sell",
@@ -81,7 +83,8 @@ pub fn role_defaults(role: &str) -> BTreeSet<&'static str> {
             "reports",
             "period_lock",
             "sales_history",
-            "stock_adjust",
+            // No stock_adjust: a count surplus books a cash refund, so
+            // counting stays with owner/admin unless granted explicitly.
         ],
         _ => &[],
     };
@@ -159,7 +162,8 @@ mod tests {
         }
         assert!(role_defaults("cashier").contains("sales_history"));
         assert!(role_defaults("accountant").contains("sales_history"));
-        assert!(role_defaults("accountant").contains("stock_adjust"));
+        assert!(!role_defaults("accountant").contains("stock_adjust"));
+        assert!(!role_defaults("cashier").contains("party_credit"));
     }
 
     #[test]

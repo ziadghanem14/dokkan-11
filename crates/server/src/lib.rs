@@ -9,7 +9,7 @@
 
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
-use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::middleware::{self, Next};
@@ -37,6 +37,12 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct AppState {
     pub db: Db,
+    /// Failed password logins per email: (count, window start).
+    /// In-memory is fine: a restart resetting it only costs an
+    /// attacker a fresh window on a shop PC, and the cloud mirror
+    /// restarts rarely.
+    pub login_failures:
+        std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, (u32, std::time::Instant)>>>,
     pub jwt_secret: String,
     /// Kept for pg_dump/pg_restore backup endpoints; never exposed.
     pub database_url: String,
@@ -66,6 +72,16 @@ impl AuthUser {
     /// Permission check against the owner's live configuration: role
     /// defaults plus per-user overrides, loaded fresh on every request
     /// so revoking a permission takes effect immediately.
+    fn require_any(&self, permissions: &[&str]) -> Result<(), ApiError> {
+        if permissions.iter().any(|p| self.permissions.contains(*p)) {
+            Ok(())
+        } else {
+            Err(ApiError::forbidden(
+                "ليست لديك صلاحية لتنفيذ هذه العملية، تواصل مع المالك ليفعّلها لك",
+            ))
+        }
+    }
+
     fn require_permission(&self, permission: &str) -> Result<(), ApiError> {
         if self.permissions.contains(permission) {
             Ok(())
@@ -198,6 +214,10 @@ fn hash_password(password: &str) -> Result<String, ApiError> {
     hash_secret(password)
 }
 
+/// Valid-format argon2id hash of a random string, verified against
+/// when the email is unknown so login timing does not enumerate users.
+const DUMMY_PASSWORD_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRmb3JkdW1teQ$RdescudvJCsgt3ub+b+dWRWJTmaaJObG";
+
 fn verify_password(password: &str, hash: &str) -> bool {
     PasswordHash::new(hash)
         .map(|parsed| {
@@ -316,14 +336,41 @@ struct Login {
 }
 
 async fn login(State(state): State<AppState>, Json(body): Json<Login>) -> ApiResult<TokenResponse> {
+    // Throttle guessing: 10 failures per email per 15 minutes.
+    let key = body.email.trim().to_lowercase();
+    {
+        let mut failures = state.login_failures.lock().unwrap();
+        if let Some((count, started)) = failures.get(&key) {
+            if started.elapsed() < std::time::Duration::from_secs(15 * 60) && *count >= 10 {
+                return Err(ApiError::unauthorized(
+                    "محاولات دخول خاطئة كثيرة، انتظر 15 دقيقة ثم حاول مجددًا",
+                ));
+            }
+        }
+    }
+    let record_failure = |state: &AppState, key: &str| {
+        let mut failures = state.login_failures.lock().unwrap();
+        let entry = failures
+            .entry(key.to_string())
+            .or_insert((0, std::time::Instant::now()));
+        if entry.1.elapsed() >= std::time::Duration::from_secs(15 * 60) {
+            *entry = (0, std::time::Instant::now());
+        }
+        entry.0 += 1;
+    };
     let user = state.db.get_user_by_email(&body.email).await?;
-    // Same error for unknown email and wrong password.
+    // Same error (and same argon2 cost) for unknown email and wrong
+    // password, so accounts cannot be enumerated by timing.
     let Some(user) = user.filter(|u| u.is_active) else {
+        let _ = verify_password(&body.password, DUMMY_PASSWORD_HASH);
+        record_failure(&state, &key);
         return Err(ApiError::unauthorized("البريد الإلكتروني أو كلمة المرور غير صحيحة"));
     };
     if !verify_password(&body.password, &user.password_hash) {
+        record_failure(&state, &key);
         return Err(ApiError::unauthorized("البريد الإلكتروني أو كلمة المرور غير صحيحة"));
     }
+    state.login_failures.lock().unwrap().remove(&key);
     Ok(Json(
         issue_tokens(&state, user.id, user.company_id, &user.role).await?,
     ))
@@ -387,6 +434,9 @@ async fn pin_login(State(state): State<AppState>, Json(body): Json<PinLogin>) ->
 #[derive(Deserialize)]
 struct SetPin {
     pin: String,
+    /// Current password: a stolen session must not mint a permanent
+    /// PIN login.
+    password: String,
 }
 
 async fn set_my_pin(
@@ -394,6 +444,14 @@ async fn set_my_pin(
     user: AuthUser,
     Json(body): Json<SetPin>,
 ) -> ApiResult<serde_json::Value> {
+    let me = state
+        .db
+        .get_user_by_email(&user.email)
+        .await?
+        .ok_or_else(|| ApiError::unauthorized("الحساب غير موجود"))?;
+    if !verify_password(&body.password, &me.password_hash) {
+        return Err(ApiError::unauthorized("كلمة المرور الحالية غير صحيحة"));
+    }
     let pin = normalize_pin(&body.pin);
     if !(4..=6).contains(&pin.len()) || !pin.chars().all(|c| c.is_ascii_digit()) {
         return Err(ApiError::bad_request(
@@ -630,6 +688,7 @@ async fn list_audit_log(
 }
 
 async fn list_reps(State(state): State<AppState>, user: AuthUser) -> ApiResult<Vec<String>> {
+    user.require_any(&["sell", "reports"])?;
     Ok(Json(state.db.list_rep_names(user.company_id).await?))
 }
 
@@ -690,9 +749,13 @@ async fn list_warehouses(
 async fn create_party(
     State(state): State<AppState>,
     user: AuthUser,
-    Json(body): Json<NewParty>,
+    Json(mut body): Json<NewParty>,
 ) -> ApiResult<dokkan_db::models::Party> {
     user.require_permission("parties")?;
+    if !user.permissions.contains("party_credit") {
+        body.credit_limit = None;
+        body.credit_policy = None;
+    }
     let party = state.db.create_party(user.company_id, &body).await?;
     state
         .db
@@ -718,6 +781,7 @@ async fn list_parties(
     user: AuthUser,
     Query(query): Query<PartyQuery>,
 ) -> ApiResult<Vec<dokkan_db::models::Party>> {
+    user.require_any(&["parties", "sell", "purchase", "payments", "returns"])?;
     Ok(Json(
         state
             .db
@@ -731,6 +795,7 @@ async fn get_party(
     user: AuthUser,
     Path(party_id): Path<Uuid>,
 ) -> ApiResult<dokkan_db::models::Party> {
+    user.require_any(&["parties", "sell", "purchase", "payments", "returns"])?;
     Ok(Json(state.db.get_party(user.company_id, party_id).await?))
 }
 
@@ -738,9 +803,17 @@ async fn update_party(
     State(state): State<AppState>,
     user: AuthUser,
     Path(party_id): Path<Uuid>,
-    Json(body): Json<UpdateParty>,
+    Json(mut body): Json<UpdateParty>,
 ) -> ApiResult<dokkan_db::models::Party> {
     user.require_permission("parties")?;
+    if !user.permissions.contains("party_credit") {
+        // Keep the stored credit terms; a cashier editing a name must
+        // not raise a limit or weaken block to warn.
+        let existing = state.db.get_party(user.company_id, party_id).await?;
+        body.credit_limit = existing.credit_limit;
+        body.credit_policy = Some(existing.credit_policy);
+        body.is_active = existing.is_active;
+    }
     let party = state
         .db
         .update_party(user.company_id, party_id, &body)
@@ -824,6 +897,7 @@ async fn list_items(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> ApiResult<Vec<dokkan_db::models::Item>> {
+    user.require_any(&["sell", "purchase", "returns", "items", "stock"])?;
     Ok(Json(state.db.list_items(user.company_id).await?))
 }
 
@@ -832,6 +906,7 @@ async fn get_item(
     user: AuthUser,
     Path(item_id): Path<Uuid>,
 ) -> ApiResult<dokkan_db::models::ItemDetail> {
+    user.require_any(&["sell", "purchase", "returns", "items", "stock"])?;
     Ok(Json(state.db.get_item(user.company_id, item_id).await?))
 }
 
@@ -899,6 +974,13 @@ async fn post_invoice(
     // offline sync (goods already gone) and stock-count postings set
     // this internally.
     body.allow_negative_stock = false;
+    // The shop surface has no tax; client-sent tax fields would let a
+    // cashier add a margin above the system price.
+    body.table_tax_percent = rust_decimal::Decimal::ZERO;
+    for line in &mut body.lines {
+        line.tax_rate_percent = Some(rust_decimal::Decimal::ZERO);
+        line.price_includes_tax = Some(false);
+    }
     Ok(Json(state.db.post_invoice(&body).await?))
 }
 
@@ -973,6 +1055,7 @@ async fn get_invoice(
     user: AuthUser,
     Path(invoice_id): Path<Uuid>,
 ) -> ApiResult<dokkan_db::models::InvoiceDetail> {
+    user.require_any(&["sales_history", "payments", "returns", "void_invoice"])?;
     Ok(Json(
         state.db.get_invoice(user.company_id, invoice_id).await?,
     ))
@@ -999,6 +1082,7 @@ async fn list_payments(
     user: AuthUser,
     Query(query): Query<PaymentQuery>,
 ) -> ApiResult<Vec<dokkan_db::models::Payment>> {
+    user.require_permission("payments")?;
     Ok(Json(
         state
             .db
@@ -1017,12 +1101,18 @@ async fn stock_positions(
     user: AuthUser,
     Query(query): Query<StockQuery>,
 ) -> ApiResult<Vec<dokkan_db::models::StockPositionRow>> {
-    Ok(Json(
-        state
-            .db
-            .stock_positions(user.company_id, query.warehouse_id)
-            .await?,
-    ))
+    user.require_any(&["sell", "purchase", "returns", "stock", "reports"])?;
+    let mut positions = state
+        .db
+        .stock_positions(user.company_id, query.warehouse_id)
+        .await?;
+    // Cost is owner/accountant information; the till only needs qty.
+    if !user.permissions.contains("stock") && !user.permissions.contains("reports") {
+        for position in &mut positions {
+            position.average_cost = rust_decimal::Decimal::ZERO;
+        }
+    }
+    Ok(Json(positions))
 }
 
 #[derive(Deserialize)]
@@ -1035,6 +1125,7 @@ async fn stock_shortages(
     user: AuthUser,
     Query(query): Query<ShortagesQuery>,
 ) -> ApiResult<Vec<dokkan_db::models::Shortage>> {
+    user.require_any(&["stock", "sell", "reports"])?;
     Ok(Json(
         state
             .db
@@ -1173,7 +1264,9 @@ async fn restore_backup(
     user: AuthUser,
     Json(body): Json<RestoreBackup>,
 ) -> ApiResult<serde_json::Value> {
-    user.require_permission("backup")?;
+    // Restoring replaces the whole database: owner only (the users
+    // permission is never grantable), not every backup holder.
+    user.require_permission("users")?;
     // Only a plain file name inside the backup folder is ever restored.
     let name = std::path::Path::new(&body.filename)
         .file_name()
@@ -1566,7 +1659,14 @@ async fn sync_snapshot(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> ApiResult<dokkan_db::sync::SyncSnapshot> {
-    Ok(Json(state.db.sync_snapshot(user.company_id).await?))
+    user.require_permission("sell")?;
+    let mut snapshot = state.db.sync_snapshot(user.company_id).await?;
+    if !user.permissions.contains("stock") && !user.permissions.contains("reports") {
+        for position in &mut snapshot.positions {
+            position.average_cost = rust_decimal::Decimal::ZERO;
+        }
+    }
+    Ok(Json(snapshot))
 }
 
 async fn health() -> ApiResult<serde_json::Value> {
@@ -1597,6 +1697,7 @@ async fn list_expenses(
     user: AuthUser,
     Query(query): Query<ExpensesQuery>,
 ) -> ApiResult<Vec<dokkan_db::phase7::Expense>> {
+    user.require_permission("expenses")?;
     Ok(Json(
         state
             .db
@@ -1629,6 +1730,7 @@ async fn list_cheques(
     user: AuthUser,
     Query(query): Query<ChequesQuery>,
 ) -> ApiResult<Vec<dokkan_db::phase7::Cheque>> {
+    user.require_permission("cheques")?;
     Ok(Json(
         state
             .db
@@ -1676,12 +1778,20 @@ async fn current_shift(
     user: AuthUser,
     Query(query): Query<BranchQuery>,
 ) -> ApiResult<Option<dokkan_db::phase7::CurrentShift>> {
-    Ok(Json(
-        state
-            .db
-            .current_shift(user.company_id, query.branch_id)
-            .await?,
-    ))
+    user.require_any(&["shift", "reports"])?;
+    let mut current = state
+        .db
+        .current_shift(user.company_id, query.branch_id)
+        .await?;
+    // Blind count: whoever closes counts without seeing the expected
+    // total or its breakdown; reports holders (owner/accountant) see it.
+    if !user.permissions.contains("reports") {
+        if let Some(current) = &mut current {
+            current.expected_cash = None;
+            current.movements.clear();
+        }
+    }
+    Ok(Json(current))
 }
 
 async fn open_shift(
@@ -1742,6 +1852,7 @@ async fn list_shifts(
     user: AuthUser,
     Query(query): Query<BranchQuery>,
 ) -> ApiResult<Vec<dokkan_db::phase7::Shift>> {
+    user.require_any(&["shift", "reports"])?;
     Ok(Json(
         state
             .db
@@ -2398,7 +2509,10 @@ pub fn router(state: AppState) -> Router {
         .route("/stock/adjustments", post(adjust_stock))
         .route("/stock/transfers", post(transfer_stock))
         .route("/sync/push", post(sync_push))
-        .route("/sync/mirror", post(receive_mirror))
+        .route(
+            "/sync/mirror",
+            post(receive_mirror).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
         .route("/sync/cloud-status", get(cloud_sync_status))
         .route("/sync/cloud-config", post(save_cloud_sync_config))
         .route("/sync/cloud-now", post(cloud_sync_now))

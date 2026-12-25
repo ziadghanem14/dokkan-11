@@ -391,8 +391,9 @@ export default function App() {
       advanced,
       setAdvanced,
       toast,
+      locked,
     };
-  }, [org, branchId, warehouseId, loadOrg, toast, advanced, setAdvanced]);
+  }, [org, branchId, warehouseId, loadOrg, toast, advanced, setAdvanced, locked]);
 
   async function logout() {
     const tokens = storedTokens();

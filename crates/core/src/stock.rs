@@ -205,13 +205,22 @@ impl StockLedger {
                     return Err(StockError::NegativeUnitCost { unit_cost });
                 }
                 let new_quantity = current.quantity + movement.quantity;
-                // Value-based average: preserves total value even when the
-                // position was negative and is being covered.
-                let new_value =
-                    current.quantity * current.average_cost + movement.quantity * unit_cost;
-                let average_cost = if new_quantity == Decimal::ZERO {
-                    Decimal::ZERO
+                // Covering a negative position (offline oversell) with a
+                // cheaper purchase must not produce a negative average:
+                // once quantity is back above zero the covering cost is
+                // the fresh average. While still negative/zero, keep the
+                // previous average for the eventual COGS.
+                let average_cost = if current.quantity <= Decimal::ZERO {
+                    if new_quantity > Decimal::ZERO {
+                        round_cost(unit_cost)
+                    } else if current.average_cost > Decimal::ZERO {
+                        current.average_cost
+                    } else {
+                        round_cost(unit_cost)
+                    }
                 } else {
+                    let new_value = current.quantity * current.average_cost
+                        + movement.quantity * unit_cost;
                     round_cost(new_value / new_quantity)
                 };
                 MovementOutcome {
@@ -395,6 +404,23 @@ mod tests {
         assert_eq!(sale.position.quantity, Decimal::ZERO);
         assert_eq!(sale.position.average_cost, Decimal::ZERO);
         assert_eq!(sale.position.value(), d("0.00"));
+    }
+
+    #[test]
+    fn covering_negative_stock_never_makes_negative_average() {
+        // Offline oversell: 5 on hand @100, sell 8, cover with 10 @10.
+        // Value math would give -28.57 average and the next sale's COGS
+        // would be negative; the covering cost becomes the average.
+        let mut ledger = StockLedger::new(NegativeStockPolicy::Allow);
+        ledger
+            .apply(StockMovement::inbound(ITEM, d("5"), d("100")))
+            .unwrap();
+        ledger.apply(StockMovement::outbound(ITEM, d("8"))).unwrap();
+        let cover = ledger
+            .apply(StockMovement::inbound(ITEM, d("10"), d("10")))
+            .unwrap();
+        assert_eq!(cover.position.quantity, d("7"));
+        assert_eq!(cover.position.average_cost, d("10"));
     }
 
     #[test]

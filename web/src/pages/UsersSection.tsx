@@ -28,12 +28,13 @@ export const PERMISSION_LABELS: Array<[string, string]> = [
   ['drawer', 'سحب وإيداع خزنة'],
   ['below_cost', 'البيع دون التكلفة'],
   ['price_override', 'تغيير سعر البيع والخصم'],
+  ['party_credit', 'تعديل حدود ائتمان العملاء'],
 ];
 
 const ROLE_DEFAULTS: Record<string, string[]> = {
   admin: PERMISSION_LABELS.map(([key]) => key),
   cashier: ['sell', 'returns', 'parties', 'payments', 'expenses', 'installments', 'shift', 'stock', 'sales_history'],
-  accountant: ['parties', 'payments', 'expenses', 'cheques', 'installments', 'stock', 'reports', 'period_lock', 'sales_history', 'stock_adjust'],
+  accountant: ['parties', 'payments', 'expenses', 'cheques', 'installments', 'stock', 'reports', 'period_lock', 'sales_history'],
 };
 
 const ROLE_LABEL: Record<string, string> = {

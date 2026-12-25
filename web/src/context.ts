@@ -38,6 +38,8 @@ export interface Session {
   advanced: boolean;
   setAdvanced: (advanced: boolean) => void;
   toast: (message: string, kind?: 'success' | 'error') => void;
+  /** Auto-lock overlay is up: keyboard shortcuts must not act behind it. */
+  locked: boolean;
 }
 
 export const SessionContext = createContext<Session | null>(null);

@@ -63,10 +63,14 @@ export default function InvoiceBuilder({
   kind,
   onCartSummary,
   onSubmitted,
+  active = true,
 }: {
   kind: InvoiceKind;
   onCartSummary?: (count: number, total: string) => void;
   onSubmitted?: () => void;
+  /** Only the visible invoice tab may answer F2/F9; hidden tabs stay
+   *  mounted to keep their carts and must not submit. */
+  active?: boolean;
 }) {
   const session = useSession();
   const isSale = kind === 'sale' || kind === 'sale_return';
@@ -93,6 +97,19 @@ export default function InvoiceBuilder({
   const [invoiceDiscountValue, setInvoiceDiscountValue] = useState('');
   const [tableTax, setTableTax] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // Return opened from an original invoice in sales history: the
+  // server caps returned quantities at that invoice's lines.
+  const [originalInvoiceId] = useState<string | null>(() => {
+    if (!isReturn) return null;
+    try {
+      const raw = sessionStorage.getItem('dokkan.pending_return');
+      if (!raw) return null;
+      const pending = JSON.parse(raw) as { id: string; kind: string };
+      return pending.kind === kind ? pending.id : null;
+    } catch {
+      return null;
+    }
+  });
   const [busy, setBusy] = useState(false);
   const [success, setSuccess] = useState<{ total: string; number: string; offline?: boolean; change?: string } | null>(null);
 
@@ -115,7 +132,9 @@ export default function InvoiceBuilder({
   // Keyboard flow at the till: F2 search, F9 submit. Enter in the
   // tendered field submits too (wired on that input).
   useEffect(() => {
+    if (!active) return;
     function onKey(event: KeyboardEvent) {
+      if (session.locked) return;
       if (event.key === 'F2') {
         event.preventDefault();
         searchRef.current?.focus();
@@ -127,7 +146,7 @@ export default function InvoiceBuilder({
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [active, session.locked]);
 
   const { state, reload } = useLoad(async () => {
     const [items, parties, positions, reps, bestSellers] = await Promise.all([
@@ -283,6 +302,7 @@ export default function InvoiceBuilder({
       // same UUID and the server returns the original invoice instead
       // of posting a duplicate.
       client_uuid: crypto.randomUUID(),
+      original_invoice_id: originalInvoiceId,
       company_id: session.me.company_id,
       branch_id: session.branchId,
       warehouse_id: session.warehouseId,
@@ -318,10 +338,20 @@ export default function InvoiceBuilder({
       });
       setTendered('');
       setCart([]);
+      // Reset the sale context too: leaving the customer/credit
+      // selected would book the next walk-in cash sale to the
+      // previous customer on credit.
+      setPartyId('');
+      setSettlement('cash');
+      setSalesRep('');
+      setBusinessDate(todayIso());
+      setDueDate(addDaysIso(todayIso(), 30));
+      setPriceList('retail');
       setInvoiceDiscountType('none');
       setInvoiceDiscountValue('');
       setTableTax('');
       searchRef.current?.focus();
+      sessionStorage.removeItem('dokkan.pending_return');
       playSuccessSound();
       onSubmitted?.();
     };

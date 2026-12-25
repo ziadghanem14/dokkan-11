@@ -250,6 +250,7 @@ export function MultiInvoice({ kind }: { kind: 'sale' | 'purchase' }) {
         <div key={tab.id} className={active === tab.id ? '' : 'hidden'}>
           <InvoiceBuilder
             kind={kind}
+            active={active === tab.id}
             onCartSummary={(count, total) =>
               setTabs((current) =>
                 current.map((t) => (t.id === tab.id && (t.count !== count || t.total !== total) ? { ...t, count, total } : t)),

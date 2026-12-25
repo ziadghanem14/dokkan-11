@@ -232,6 +232,10 @@ export default function SalesHistory() {
                 onClick={() => {
                   const target =
                     detail.invoice.invoice_type === 'sale' ? 'sale_return' : 'purchase_return';
+                  sessionStorage.setItem(
+                    'dokkan.pending_return',
+                    JSON.stringify({ id: detail.invoice.id, kind: target }),
+                  );
                   setDetail(null);
                   session.navigate(target);
                 }}

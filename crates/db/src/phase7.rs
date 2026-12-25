@@ -161,7 +161,8 @@ pub struct CashMovement {
 #[derive(Debug, Clone, Serialize)]
 pub struct CurrentShift {
     pub shift: Shift,
-    pub expected_cash: Decimal,
+    /// None when blind-counted (server strips it for non-report users).
+    pub expected_cash: Option<Decimal>,
     pub movements: Vec<CashMovement>,
 }
 
@@ -684,7 +685,7 @@ impl Db {
                     shift.opening_cash + movements.iter().map(|m| m.amount).sum::<Decimal>();
                 Ok(Some(CurrentShift {
                     shift,
-                    expected_cash,
+                    expected_cash: Some(expected_cash),
                     movements,
                 }))
             }
@@ -1235,6 +1236,32 @@ impl Db {
         created_by: Option<Uuid>,
         adjustment: &StockAdjustment,
     ) -> DbResult<AdjustmentResult> {
+        // Serialize counts of the same item/warehouse across the whole
+        // read-difference-then-invoice sequence; otherwise two counts
+        // of the same shelf each invoice the full difference.
+        let mut conn = self.pool.acquire().await?;
+        let lock_key = (adjustment.item_id.as_u128() ^ adjustment.warehouse_id.as_u128())
+            as i64;
+        sqlx::query("SELECT pg_advisory_lock($1)")
+            .bind(lock_key)
+            .execute(&mut *conn)
+            .await?;
+        let result = self
+            .adjust_stock_locked(company_id, created_by, adjustment)
+            .await;
+        let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
+            .bind(lock_key)
+            .execute(&mut *conn)
+            .await;
+        result
+    }
+
+    async fn adjust_stock_locked(
+        &self,
+        company_id: Uuid,
+        created_by: Option<Uuid>,
+        adjustment: &StockAdjustment,
+    ) -> DbResult<AdjustmentResult> {
         if adjustment.counted_quantity < Decimal::ZERO {
             return Err(DbError::Validation(
                 "لا يجوز أن تكون الكمية المعدودة سالبة".into(),
@@ -1345,10 +1372,13 @@ impl Db {
                 allow_price_override: true,
                 allow_negative_stock: false,
                 client_uuid: None,
+                original_invoice_id: None,
             })
             .await?;
+        // The difference invoice is already posted; an audit failure
+        // must not report failure and invite a second count.
         let mut audit_tx = self.pool.begin().await?;
-        audit(
+        let audit_result = audit(
             &mut audit_tx,
             company_id,
             created_by,
@@ -1366,8 +1396,12 @@ impl Db {
                 "note": adjustment.note,
             }),
         )
-        .await?;
-        audit_tx.commit().await?;
+        .await;
+        if let Err(error) = audit_result {
+            eprintln!("stock count audit failed after posting: {error}");
+        } else {
+            let _ = audit_tx.commit().await;
+        }
         Ok(AdjustmentResult {
             item_id: adjustment.item_id,
             before,

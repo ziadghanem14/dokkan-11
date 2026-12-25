@@ -607,6 +607,7 @@ function PinSection() {
   const [hasPin, setHasPin] = useState(Boolean(session.me.has_pin));
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
+  const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
 
   async function save() {
@@ -616,7 +617,7 @@ function PinSection() {
     }
     setBusy(true);
     try {
-      await post('/me/pin', { pin });
+      await post('/me/pin', { pin, password });
       // Prove it right away: sign in with the new PIN once, so a PIN
       // that was saved differently than typed can never surprise the
       // cashier at the lock screen.
@@ -630,6 +631,7 @@ function PinSection() {
       setHasPin(true);
       setPin('');
       setConfirmPin('');
+      setPassword('');
       rememberAccount({ ...session.me, has_pin: true });
       session.toast('تم تفعيل الدخول بالرقم السري على جهاز المحل');
     } catch (error) {
@@ -694,7 +696,19 @@ function PinSection() {
             placeholder="••••"
           />
         </label>
-        <button className="btn-primary" onClick={save} disabled={busy || pin.length < 4}>
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">كلمة المرور الحالية</span>
+          <input
+            className="input !w-44"
+            dir="ltr"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="••••••••"
+          />
+        </label>
+        <button className="btn-primary" onClick={save} disabled={busy || pin.length < 4 || !password}>
           {hasPin ? 'تغيير الرقم السري' : 'تفعيل الرقم السري'}
         </button>
         {hasPin && (

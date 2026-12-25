@@ -26,6 +26,7 @@ async fn setup() -> Option<(axum::Router, String, String, Db)> {
         db: db.clone(),
         jwt_secret: "test-secret-at-least-32-characters-long".into(),
         database_url: format!("{base}/{db_name}"),
+        login_failures: Default::default(),
     });
     Some((app, maintenance_url, db_name, db))
 }
@@ -383,6 +384,66 @@ async fn full_api_flow() {
     assert_eq!(status, StatusCode::OK, "{second}");
     assert_eq!(first["invoice_id"], second["invoice_id"]);
     assert_eq!(second["duplicate"], true);
+
+    // Cashier cannot sell a free descriptive line at any price, add
+    // tax above the system price, or invent a cash return.
+    let (status, free_line) = call(
+        &app, "POST", "/invoices", Some(cashier_token),
+        Some(json!({
+            "company_id": Uuid::now_v7(), "branch_id": branch_id,
+            "warehouse_id": warehouse_id, "party_id": null,
+            "invoice_type": "sale", "device_id": "dev1",
+            "business_date": "2026-12-24", "settlement": "cash",
+            "lines": [{ "item_id": null, "description": "بيبسي",
+                "unit_name": "قطعة", "quantity_in_unit": "1", "unit_price": "1" }]
+        })),
+    ).await;
+    assert_ne!(status, StatusCode::OK, "{free_line}");
+
+    let (status, taxed) = call(
+        &app, "POST", "/invoices", Some(cashier_token),
+        Some(json!({
+            "company_id": Uuid::now_v7(), "branch_id": branch_id,
+            "warehouse_id": warehouse_id, "party_id": null,
+            "invoice_type": "sale", "device_id": "dev1",
+            "business_date": "2026-12-24", "settlement": "cash",
+            "table_tax_percent": "50",
+            "lines": [{ "item_id": item_id, "description": null,
+                "unit_name": "قطعة", "quantity_in_unit": "1",
+                "unit_price": "300", "tax_rate_percent": "14" }]
+        })),
+    ).await;
+    assert_eq!(status, StatusCode::OK, "{taxed}");
+    assert_eq!(taxed["total"], "300.00", "client tax must be ignored: {taxed}");
+
+    let (status, fake_return) = call(
+        &app, "POST", "/invoices", Some(cashier_token),
+        Some(json!({
+            "company_id": Uuid::now_v7(), "branch_id": branch_id,
+            "warehouse_id": warehouse_id, "party_id": null,
+            "invoice_type": "sale_return", "device_id": "dev1",
+            "business_date": "2026-12-24", "settlement": "cash",
+            "lines": [{ "item_id": item_id, "description": null,
+                "unit_name": "قطعة", "quantity_in_unit": "1", "unit_price": "300" }]
+        })),
+    ).await;
+    assert_ne!(status, StatusCode::OK, "{fake_return}");
+
+    // Linked return over the original quantity is capped; a valid
+    // linked return posts.
+    let (status, over_return) = call(
+        &app, "POST", "/invoices", Some(cashier_token),
+        Some(json!({
+            "company_id": Uuid::now_v7(), "branch_id": branch_id,
+            "warehouse_id": warehouse_id, "party_id": customer_id,
+            "invoice_type": "sale_return", "device_id": "dev1",
+            "business_date": "2026-12-24", "settlement": "credit",
+            "original_invoice_id": sale_id,
+            "lines": [{ "item_id": item_id, "description": null,
+                "unit_name": "قطعة", "quantity_in_unit": "99", "unit_price": "300" }]
+        })),
+    ).await;
+    assert_ne!(status, StatusCode::OK, "{over_return}");
 
     // Receipt against the sale through the API.
     let (status, payment) = call(

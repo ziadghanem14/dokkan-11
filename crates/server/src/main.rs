@@ -60,6 +60,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db,
         jwt_secret,
         database_url,
+        login_failures: Default::default(),
     });
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     tracing::info!("dokkan-server listening on {bind_addr}");
