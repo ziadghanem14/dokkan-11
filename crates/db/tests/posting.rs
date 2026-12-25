@@ -1808,7 +1808,8 @@ async fn void_below_cost_drawer_adjustment_transfer() {
     let drawings = trial.iter().find(|row| row.0 == "302").unwrap();
     assert_eq!(drawings.1 - drawings.2, d("300.00"));
 
-    // Stock count: counted 8 vs system 9 -> shortage 1 @ 200.
+    // Stock count: counted 8 vs system 9 -> shortage 1, booked as a
+    // cash sale at the selling price 300 (owner's rule, build .4).
     let adjustment = test
         .db
         .adjust_stock(
@@ -1825,7 +1826,7 @@ async fn void_below_cost_drawer_adjustment_transfer() {
         .await
         .unwrap();
     assert_eq!(adjustment.difference, d("-1"));
-    assert_eq!(adjustment.value, d("200.00"));
+    assert_eq!(adjustment.value, d("300.00"));
 
     // Transfer 3 to a second warehouse.
     let warehouse2 = test
