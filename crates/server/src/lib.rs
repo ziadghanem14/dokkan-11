@@ -1897,6 +1897,222 @@ async fn cloud_sync_now(
         .map_err(ApiError::bad_request)
 }
 
+
+// ---- Self-update from the online host -------------------------------------
+// The cloud mirror also hosts update files under $DOKKAN_HOME/updates/
+// (manifest.json + installer). The shop PC checks the manifest, and on
+// apply downloads the installer, verifies its SHA-256, and launches it
+// silently; the NSIS hook closes the running app first. Data in AppData
+// is untouched by the installer.
+
+const DEFAULT_UPDATE_BASE: &str = "https://mvp-dokkan.spaincentral.cloudapp.azure.com";
+
+#[derive(Deserialize, serde::Serialize, Clone)]
+struct UpdateManifest {
+    version: String,
+    #[serde(default)]
+    notes: Option<String>,
+    #[serde(default)]
+    installer_url: Option<String>,
+    #[serde(default)]
+    sha256: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
+}
+
+fn update_base() -> String {
+    if let Ok(base) = std::env::var("DOKKAN_UPDATE_BASE") {
+        return base.trim().trim_end_matches('/').to_string();
+    }
+    if let Some(config) = load_cloud_sync_config() {
+        return config.url.trim().trim_end_matches('/').to_string();
+    }
+    DEFAULT_UPDATE_BASE.to_string()
+}
+
+/// Compare build stamps like 2026-12-25.1 vs 2026-12-24.13 numerically.
+fn version_newer(candidate: &str, current: &str) -> bool {
+    let parts = |v: &str| -> Vec<u64> {
+        v.split(['-', '.'])
+            .map(|p| p.parse::<u64>().unwrap_or(0))
+            .collect()
+    };
+    let (a, b) = (parts(candidate), parts(current));
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+async fn fetch_update_manifest() -> Result<UpdateManifest, ApiError> {
+    let url = format!("{}/updates/manifest.json", update_base());
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| ApiError::bad_request(format!("update client: {e}")))?;
+    let response = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|_| ApiError::bad_request("مش قادر أوصل لسيرفر التحديثات، اتأكد من النت وحاول تاني"))?;
+    if !response.status().is_success() {
+        return Err(ApiError::bad_request(
+            "لسه مفيش تحديثات منشورة على السيرفر",
+        ));
+    }
+    response
+        .json::<UpdateManifest>()
+        .await
+        .map_err(|_| ApiError::bad_request("ملف التحديث على السيرفر مش مقروء"))
+}
+
+#[derive(Deserialize)]
+struct UpdateCheckBody {
+    current_version: String,
+}
+
+async fn check_update(
+    State(_state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<UpdateCheckBody>,
+) -> ApiResult<serde_json::Value> {
+    user.require_permission("users")?;
+    let manifest = fetch_update_manifest().await?;
+    let available = version_newer(&manifest.version, &body.current_version);
+    Ok(Json(serde_json::json!({
+        "current_version": body.current_version,
+        "latest_version": manifest.version,
+        "update_available": available,
+        "notes": manifest.notes,
+        "published_at": manifest.published_at,
+        "installer_ready": manifest.installer_url.is_some() && manifest.sha256.is_some(),
+    })))
+}
+
+async fn apply_update(
+    State(_state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<UpdateCheckBody>,
+) -> ApiResult<serde_json::Value> {
+    user.require_permission("users")?;
+    let manifest = fetch_update_manifest().await?;
+    if !version_newer(&manifest.version, &body.current_version) {
+        return Err(ApiError::bad_request("انت على أحدث نسخة أصلًا"));
+    }
+    let installer_url = manifest
+        .installer_url
+        .clone()
+        .ok_or_else(|| ApiError::bad_request("التحديث معروف بس ملف التثبيت لسه ما اترفعش على السيرفر"))?;
+    let expected_sha = manifest
+        .sha256
+        .clone()
+        .ok_or_else(|| ApiError::bad_request("التحديث من غير بصمة تحقق، مش هنثبته"))?;
+    // Installer must come from the same https host as the manifest.
+    let base = update_base();
+    let host_of = |u: &str| {
+        u.strip_prefix("https://")
+            .map(|rest| rest.split('/').next().unwrap_or("").to_string())
+    };
+    if host_of(&installer_url).is_none() || host_of(&installer_url) != host_of(&base) {
+        return Err(ApiError::bad_request(
+            "رابط ملف التثبيت مش من سيرفر التحديثات نفسه، وقفنا التحديث",
+        ));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(600))
+        .build()
+        .map_err(|e| ApiError::bad_request(format!("update client: {e}")))?;
+    let bytes = client
+        .get(&installer_url)
+        .send()
+        .await
+        .map_err(|_| ApiError::bad_request("تنزيل التحديث فشل، اتأكد من النت وحاول تاني"))?
+        .error_for_status()
+        .map_err(|_| ApiError::bad_request("ملف التثبيت مش موجود على السيرفر"))?
+        .bytes()
+        .await
+        .map_err(|_| ApiError::bad_request("تنزيل التحديث اتقطع في النص"))?;
+    use sha2::Digest;
+    let actual_sha = hex::encode(sha2::Sha256::digest(&bytes));
+    if !actual_sha.eq_ignore_ascii_case(expected_sha.trim()) {
+        return Err(ApiError::bad_request(
+            "بصمة ملف التثبيت مش مطابقة، الملف ممكن يكون تالف — ما ثبتناش حاجة",
+        ));
+    }
+    let dir = cloud_sync_dir().join("updates-download");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| ApiError::bad_request(format!("update dir: {e}")))?;
+    let path = dir.join(format!("Dokkan_{}_setup.exe", manifest.version));
+    std::fs::write(&path, &bytes)
+        .map_err(|e| ApiError::bad_request(format!("save installer: {e}")))?;
+    #[cfg(windows)]
+    {
+        std::process::Command::new(&path)
+            .arg("/S")
+            .spawn()
+            .map_err(|e| ApiError::bad_request(format!("تشغيل المثبت فشل: {e}")))?;
+        Ok(Json(serde_json::json!({
+            "ok": true,
+            "version": manifest.version,
+            "message": "التحديث بيتنصب دلوقتي، البرنامج هيقفل ويفتح بالنسخة الجديدة",
+        })))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Err(ApiError::bad_request(
+            "التثبيت التلقائي شغال على نسخة ويندوز بس، الملف اتنزل واتحقق منه",
+        ))
+    }
+}
+
+/// Public: the manifest the shop PC checks. Served from the updates dir
+/// on the online host; 404 until the first update is published.
+async fn serve_update_manifest() -> Result<Response, ApiError> {
+    let path = cloud_sync_dir().join("updates").join("manifest.json");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "no update published"))?;
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        text,
+    )
+        .into_response())
+}
+
+async fn serve_update_file(Path(name): Path<String>) -> Result<Response, ApiError> {
+    let safe = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        && !name.contains("..");
+    if !safe {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "not found"));
+    }
+    let path = cloud_sync_dir().join("updates").join(&name);
+    let bytes = std::fs::read(&path)
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "not found"))?;
+    let content_type = if name.ends_with(".json") {
+        "application/json"
+    } else {
+        "application/octet-stream"
+    };
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, content_type),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                "attachment",
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+
 /// Cloud mirror mode: viewing only. Sales and edits happen on the shop
 /// PC and arrive by sync, so the two copies can never diverge.
 async fn mirror_readonly(
@@ -1983,6 +2199,10 @@ pub fn router(state: AppState) -> Router {
         .route("/sync/cloud-config", post(save_cloud_sync_config))
         .route("/sync/cloud-now", post(cloud_sync_now))
         .route("/sync/snapshot", get(sync_snapshot))
+        .route("/updates/manifest.json", get(serve_update_manifest))
+        .route("/updates/files/{name}", get(serve_update_file))
+        .route("/updates/check", post(check_update))
+        .route("/updates/apply", post(apply_update))
         // Permissive CORS is for local development; tighten to the real
         // frontend origin before any public deployment.
         .layer(middleware::from_fn(mirror_readonly))
@@ -2002,5 +2222,18 @@ pub fn router(state: AppState) -> Router {
             )
         }
         _ => router,
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::version_newer;
+
+    #[test]
+    fn compares_build_stamps_numerically() {
+        assert!(version_newer("2026-12-25.1", "2026-12-24.13"));
+        assert!(version_newer("2026-12-24.14", "2026-12-24.13"));
+        assert!(!version_newer("2026-12-24.13", "2026-12-24.13"));
+        assert!(!version_newer("2026-12-24.9", "2026-12-24.13"));
     }
 }

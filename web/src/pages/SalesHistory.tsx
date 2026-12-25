@@ -51,6 +51,7 @@ export default function SalesHistory() {
   const [detail, setDetail] = useState<InvoiceDetail | null>(null);
   const [voiding, setVoiding] = useState<InvoiceRow | null>(null);
   const canVoid = (session.me.permissions ?? []).includes('void_invoice');
+  const canReturn = (session.me.permissions ?? []).includes('returns');
 
   const { state, reload } = useLoad(
     () =>
@@ -222,6 +223,22 @@ export default function SalesHistory() {
             <span>الإجمالي</span>
             <span className="tabular-nums">{money(detail.invoice.total)}</span>
           </div>
+          {canReturn &&
+            detail.invoice.status !== 'void' &&
+            (detail.invoice.invoice_type === 'sale' ||
+              detail.invoice.invoice_type === 'purchase') && (
+              <button
+                className="btn-outline mt-4"
+                onClick={() => {
+                  const target =
+                    detail.invoice.invoice_type === 'sale' ? 'sale_return' : 'purchase_return';
+                  setDetail(null);
+                  session.navigate(target);
+                }}
+              >
+                مرتجع
+              </button>
+            )}
         </Modal>
       )}
 

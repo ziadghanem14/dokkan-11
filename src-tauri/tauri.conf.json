@@ -41,7 +41,12 @@
     "resources": [
       "resources/postgres",
       "resources/web"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installerHooks": "installer-hooks.nsh"
+      }
+    }
   },
   "identifier": "com.dokkan.app",
   "productName": "Dokkan",

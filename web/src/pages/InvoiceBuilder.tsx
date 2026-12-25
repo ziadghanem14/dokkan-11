@@ -86,6 +86,14 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
     const timer = setTimeout(() => setSuccess(null), success.change && new Decimal(success.change).gt(0) ? 4000 : 2000);
     return () => clearTimeout(timer);
   }, [success]);
+  // Advanced mode off: wholesale lists and sales rep disappear, so
+  // make sure a previously chosen one does not silently stay applied.
+  useEffect(() => {
+    if (!session.advanced) {
+      setPriceList('retail');
+      setSalesRep('');
+    }
+  }, [session.advanced]);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const { state, reload } = useLoad(async () => {
@@ -403,7 +411,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                   ))}
                 </>
               )}
-              {kind === 'sale' && canOverridePrice && (
+              {kind === 'sale' && canOverridePrice && session.advanced && (
                 <span className="ms-auto flex rounded-full bg-stone-200/60 p-0.5 text-[13px] font-semibold">
                   {(
                     [
@@ -670,7 +678,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
               </select>
             </Field>
 
-            {kind === 'sale' && state.data.reps.length > 0 && (
+            {kind === 'sale' && session.advanced && state.data.reps.length > 0 && (
               <Field label="المندوب (اختياري)">
                 <select className="input" value={salesRep} onChange={(e) => setSalesRep(e.target.value)}>
                   <option value="">بدون مندوب</option>

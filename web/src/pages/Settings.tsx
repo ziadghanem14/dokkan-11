@@ -1,10 +1,14 @@
-import { CloudUpload, DatabaseBackup, Lock, Plus, RotateCcw, Smartphone } from 'lucide-react';
+import { CloudUpload, DatabaseBackup, Download, Lock, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Smartphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { get, post, type BackupInfo, type Branch, type Warehouse } from '../api';
 import { Modal, PageHeader } from '../components/ui';
 import { useLoad } from '../hooks';
 import { useSession } from '../context';
 import { todayIso } from '../format';
+import { BUILD } from '../build';
+import AuditLog from './AuditLog';
+import { Tabs } from './Grouped';
+import ImportPage from './Import';
 import UsersSection from './UsersSection';
 
 const roleLabel: Record<string, string> = {
@@ -14,7 +18,7 @@ const roleLabel: Record<string, string> = {
   accountant: 'محاسب',
 };
 
-export default function Settings() {
+export default function Settings({ initialTab }: { initialTab?: string }) {
   const session = useSession();
   const [branchName, setBranchName] = useState('');
   const [warehouseName, setWarehouseName] = useState('');
@@ -27,6 +31,7 @@ export default function Settings() {
   const canLock = permissions.includes('period_lock');
   const canUsers = permissions.includes('users');
   const canBackup = permissions.includes('backup');
+  const canImport = permissions.includes('import');
 
   async function run(key: string, action: () => Promise<void>, success: string) {
     setBusy(key);
@@ -40,11 +45,7 @@ export default function Settings() {
     }
   }
 
-  return (
-    <div>
-      <PageHeader title="الإعدادات" subtitle={`دورك الحالي: ${roleLabel[session.me.role] ?? session.me.role}`} />
-
-      <div className="grid items-start gap-4 lg:grid-cols-2">
+  const branchesSection = (
         <section className="card p-5">
           <h2 className="mb-1 font-bold">الفروع والمخازن</h2>
           <p className="mb-4 text-sm text-stone-500">
@@ -118,10 +119,9 @@ export default function Settings() {
             <p className="text-sm text-stone-400">إضافة الفروع والمخازن محتاجة صلاحية الإعدادات من المالك</p>
           )}
         </section>
+  );
 
-        <div className="space-y-4">
-          {canUsers && <UsersSection />}
-
+  const periodLockSection = (
           <section className="card p-5">
             <h2 className="mb-1 flex items-center gap-2 font-bold">
               <Lock className="h-5 w-5 text-brand-700" />
@@ -154,7 +154,9 @@ export default function Settings() {
               <p className="text-sm text-stone-400">قفل الفترة محتاج صلاحية قفل الفترة من المالك</p>
             )}
           </section>
+  );
 
+  const phoneSection = (
           <section className="card p-5">
             <h2 className="mb-1 flex items-center gap-2 font-bold">
               <Smartphone className="h-5 w-5 text-brand-700" />
@@ -181,16 +183,85 @@ export default function Settings() {
               <p>البرنامج على جهاز المحل لازم يكون مفتوح عشان الدخول من الموبايل يشتغل.</p>
             </div>
           </section>
+  );
 
-          {canUsers && <CloudSyncSection />}
+  const advancedToggle = (
+    <section className="card p-5">
+      <h2 className="mb-1 flex items-center gap-2 font-bold">
+        <SlidersHorizontal className="h-5 w-5 text-brand-700" />
+        الوضع المتقدم
+      </h2>
+      <p className="mb-4 text-sm leading-relaxed text-stone-500">
+        بيظهر الحاجات اللي المحل نادرًا ما بيحتاجها: الشيكات والأقساط في صفحة الفلوس،
+        أسعار الجملة ونص الجملة والمندوب في البيع، الفروع والمخازن وقفل الفترة هنا،
+        وأعمار الديون وميزان المراجعة في التقارير. إقفاله بيخفيها بس، البيانات زي ما هي.
+      </p>
+      <label className="flex cursor-pointer items-center gap-3 text-sm font-bold">
+        <input
+          type="checkbox"
+          className="h-5 w-5 accent-brand-700"
+          checked={session.advanced}
+          onChange={(e) => session.setAdvanced(e.target.checked)}
+        />
+        {session.advanced ? 'الوضع المتقدم شغال' : 'الوضع المتقدم مقفول'}
+      </label>
+    </section>
+  );
 
-          <BackupSection canManage={canBackup} />
-        </div>
-      </div>
+  return (
+    <div>
+      <PageHeader title="الإعدادات" subtitle={`دورك الحالي: ${roleLabel[session.me.role] ?? session.me.role}`} />
+      <Tabs
+        initialTab={initialTab}
+        tabs={[
+          {
+            id: 'general',
+            label: 'عام',
+            visible: true,
+            content: (
+              <div className="grid items-start gap-4 lg:grid-cols-2">
+                {phoneSection}
+                {session.advanced && branchesSection}
+                {session.advanced && periodLockSection}
+              </div>
+            ),
+          },
+          {
+            id: 'users',
+            label: 'المستخدمين والصلاحيات',
+            visible: canUsers,
+            content: canUsers ? <UsersSection /> : null,
+          },
+          {
+            id: 'import',
+            label: 'الاستيراد والترحيل',
+            visible: canImport,
+            content: canImport ? <ImportPage /> : null,
+          },
+          {
+            id: 'audit',
+            label: 'سجل النشاط',
+            visible: canUsers,
+            content: canUsers ? <AuditLog /> : null,
+          },
+          {
+            id: 'backup-sync',
+            label: 'النسخ والمزامنة والتحديثات',
+            visible: true,
+            content: (
+              <div className="grid items-start gap-4 lg:grid-cols-2">
+                <BackupSection canManage={canBackup} />
+                {canUsers && <CloudSyncSection />}
+                {advancedToggle}
+                {canUsers && <UpdateSection />}
+              </div>
+            ),
+          },
+        ]}
+      />
     </div>
   );
 }
-
 
 function BackupSection({ canManage }: { canManage: boolean }) {
   const session = useSession();
@@ -425,6 +496,95 @@ function CloudSyncSection() {
         )}
         {status.error && <p className="text-sm font-semibold text-brick">آخر محاولة فشلت: {status.error}</p>}
       </div>
+    </section>
+  );
+}
+
+
+interface UpdateCheck {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  notes: string | null;
+  published_at: string | null;
+  installer_ready: boolean;
+}
+
+function UpdateSection() {
+  const session = useSession();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<UpdateCheck | null>(null);
+
+  async function check() {
+    setBusy('check');
+    try {
+      const data = await post<UpdateCheck>('/updates/check', { current_version: BUILD });
+      setResult(data);
+      session.toast(
+        data.update_available
+          ? `في نسخة جديدة ${data.latest_version}`
+          : 'انت على أحدث نسخة',
+      );
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'فحص التحديثات فشل', 'error');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function apply() {
+    if (
+      !window.confirm(
+        'التحديث هيتنزل ويتنصب لوحده، والبرنامج هيقفل ويفتح بالنسخة الجديدة. بيانات المحل مش هتتمس. أكمل؟',
+      )
+    ) {
+      return;
+    }
+    setBusy('apply');
+    try {
+      const data = await post<{ message: string }>('/updates/apply', {
+        current_version: BUILD,
+      });
+      session.toast(data.message);
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'التحديث فشل', 'error');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section className="card p-5">
+      <h2 className="mb-1 flex items-center gap-2 font-bold">
+        <RefreshCw size={19} className="text-brand-700" />
+        تحديثات البرنامج
+      </h2>
+      <p className="mb-4 text-sm leading-6 text-stone-500">
+        نسختك الحالية <span dir="ltr" className="font-bold">{BUILD}</span>. الفحص بيقارنها
+        بالنسخة المنشورة على السيرفر الأونلاين، والتحديث بيتنزل ويتنصب لوحده من غير ما
+        يمس بيانات المحل.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button className="btn-outline" onClick={check} disabled={busy !== null}>
+          {busy === 'check' ? 'بيفحص…' : 'فحص التحديثات'}
+        </button>
+        {result?.update_available && result.installer_ready && (
+          <button className="btn-primary" onClick={apply} disabled={busy !== null}>
+            <Download size={17} />
+            {busy === 'apply' ? 'بينزّل ويثبّت…' : `حدّث دلوقتي لنسخة ${result.latest_version}`}
+          </button>
+        )}
+      </div>
+      {result && !result.update_available && (
+        <p className="mt-3 text-sm text-emerald-700">انت على أحدث نسخة ({result.latest_version}).</p>
+      )}
+      {result?.update_available && (
+        <p className="mt-3 text-sm leading-6 text-stone-600">
+          في نسخة جديدة <span dir="ltr" className="font-bold">{result.latest_version}</span>
+          {result.notes ? ` — ${result.notes}` : ''}
+          {!result.installer_ready && ' (ملف التثبيت لسه ما اترفعش على السيرفر)'}
+        </p>
+      )}
     </section>
   );
 }

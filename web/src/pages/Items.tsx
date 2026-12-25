@@ -185,7 +185,7 @@ export default function Items() {
               void reload();
             }}
           />
-          <WholesalePrices detail={detail} onSaved={() => void reload()} />
+          {session.advanced && <WholesalePrices detail={detail} onSaved={() => void reload()} />}
           <h3 className="mb-2 mt-5 font-bold">الوحدات</h3>
           <table className="w-full">
             <thead className="border-b border-stone-100">

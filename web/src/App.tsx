@@ -1,6 +1,5 @@
 import {
   BarChart3,
-  Boxes,
   CheckCircle2,
   LayoutDashboard,
   LogOut,
@@ -8,21 +7,11 @@ import {
   CloudOff,
   ReceiptText,
   RefreshCw,
-  Upload,
   Settings as SettingsIcon,
   ShoppingCart,
   Truck,
-  Undo2,
-  Redo2,
-  Users,
   Wallet,
-  Landmark,
-  CalendarClock,
-  History,
-  Clock3,
-  Receipt,
   XCircle,
-  ScrollText,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -40,43 +29,79 @@ import { SessionContext, type Page, type Session } from './context';
 import Auth from './pages/Auth';
 import Dashboard from './pages/Dashboard';
 import InvoiceBuilder from './pages/InvoiceBuilder';
-import Items from './pages/Items';
-import Parties from './pages/Parties';
-import Payments from './pages/Payments';
-import Expenses from './pages/Expenses';
-import Cheques from './pages/Cheques';
-import Shift from './pages/Shift';
-import Installments from './pages/Installments';
-import SalesHistory from './pages/SalesHistory';
-import AuditLog from './pages/AuditLog';
 import logo from './assets/logo.png';
 import { BUILD } from './build';
-import ImportPage from './pages/Import';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
-import Stock from './pages/Stock';
+import { GoodsPage, MoneyPage, PosPage } from './pages/Grouped';
 import { pendingOperations, syncOutbox } from './offline';
 
-const NAV: Array<{ page: Page; label: string; icon: typeof LayoutDashboard; permission?: string }> = [
+const NAV: Array<{
+  page: Page;
+  label: string;
+  icon: typeof LayoutDashboard;
+  /** Visible when the user has ANY of these permissions. */
+  permissions?: string[];
+}> = [
   { page: 'dashboard', label: 'لوحة المتابعة', icon: LayoutDashboard },
-  { page: 'pos', label: 'نقطة البيع', icon: ShoppingCart, permission: 'sell' },
-  { page: 'sales_history', label: 'سجل المبيعات', icon: History, permission: 'sales_history' },
-  { page: 'purchase', label: 'المشتريات', icon: Truck, permission: 'purchase' },
-  { page: 'sale_return', label: 'مرتجع بيع', icon: Undo2, permission: 'returns' },
-  { page: 'purchase_return', label: 'مرتجع شراء', icon: Redo2, permission: 'returns' },
-  { page: 'items', label: 'الأصناف', icon: Package, permission: 'items' },
-  { page: 'parties', label: 'العملاء والموردين', icon: Users, permission: 'parties' },
-  { page: 'payments', label: 'سندات قبض وصرف', icon: Wallet, permission: 'payments' },
-  { page: 'expenses', label: 'المصروفات', icon: Receipt, permission: 'expenses' },
-  { page: 'cheques', label: 'الشيكات', icon: Landmark, permission: 'cheques' },
-  { page: 'installments', label: 'الأقساط', icon: CalendarClock, permission: 'installments' },
-  { page: 'shift', label: 'الوردية وإقفال الدرج', icon: Clock3, permission: 'shift' },
-  { page: 'stock', label: 'المخزون', icon: Boxes, permission: 'stock' },
-  { page: 'reports', label: 'التقارير', icon: BarChart3, permission: 'reports' },
-  { page: 'import', label: 'الاستيراد والترحيل', icon: Upload, permission: 'import' },
-  { page: 'audit_log', label: 'سجل النشاط', icon: ScrollText, permission: 'users' },
-  { page: 'settings', label: 'الإعدادات', icon: SettingsIcon },
+  { page: 'pos', label: 'نقطة البيع', icon: ShoppingCart, permissions: ['sell'] },
+  { page: 'goods', label: 'البضاعة', icon: Package, permissions: ['items', 'stock'] },
+  { page: 'purchase', label: 'المشتريات', icon: Truck, permissions: ['purchase'] },
+  {
+    page: 'money',
+    label: 'الفلوس',
+    icon: Wallet,
+    permissions: ['shift', 'expenses', 'payments', 'parties', 'cheques', 'installments'],
+  },
+  { page: 'reports', label: 'التقارير', icon: BarChart3, permissions: ['reports'] },
+  {
+    page: 'settings',
+    label: 'الإعدادات',
+    icon: SettingsIcon,
+    permissions: ['settings', 'users', 'backup', 'period_lock', 'import'],
+  },
 ];
+
+/** Old page values still work for internal navigation; they render the
+ * grouped page with the right tab and highlight that nav item. */
+const NAV_PARENT: Partial<Record<Page, Page>> = {
+  sales_history: 'pos',
+  sale_return: 'pos',
+  purchase_return: 'purchase',
+  items: 'goods',
+  stock: 'goods',
+  parties: 'money',
+  payments: 'money',
+  expenses: 'money',
+  cheques: 'money',
+  installments: 'money',
+  shift: 'money',
+  import: 'settings',
+  audit_log: 'settings',
+};
+
+/** Permissions (any-of) each page needs; used to fall back to the
+ * dashboard when a permission is revoked mid-session. */
+const PAGE_PERMISSIONS: Partial<Record<Page, string[]>> = {
+  pos: ['sell'],
+  purchase: ['purchase'],
+  sale_return: ['returns'],
+  purchase_return: ['returns'],
+  sales_history: ['sales_history'],
+  goods: ['items', 'stock'],
+  items: ['items'],
+  stock: ['stock'],
+  money: ['shift', 'expenses', 'payments', 'parties', 'cheques', 'installments'],
+  shift: ['shift'],
+  expenses: ['expenses'],
+  payments: ['payments'],
+  parties: ['parties'],
+  cheques: ['cheques'],
+  installments: ['installments'],
+  reports: ['reports'],
+  import: ['import'],
+  audit_log: ['users'],
+};
 
 const roleLabel: Record<string, string> = {
   owner: 'مالك',
@@ -100,6 +125,13 @@ export default function App() {
   const [warehouseId, setWarehouseId] = useState(
     () => localStorage.getItem('dokkan.warehouse_id') ?? '',
   );
+  const [advanced, setAdvancedState] = useState(
+    () => localStorage.getItem('dokkan.advanced') === '1',
+  );
+  const setAdvanced = useCallback((value: boolean) => {
+    setAdvancedState(value);
+    localStorage.setItem('dokkan.advanced', value ? '1' : '0');
+  }, []);
   const [toastState, setToastState] = useState<{ message: string; kind: 'success' | 'error' } | null>(
     null,
   );
@@ -253,14 +285,20 @@ export default function App() {
   }, [authenticated]);
 
   // If the owner revokes the permission for the page being viewed,
-  // fall back to the dashboard instead of leaving a dead screen open.
+  // fall back instead of leaving a dead screen open. Turning advanced
+  // mode off while on cheques/installments lands on the money page.
   useEffect(() => {
-    if (!org?.me.permissions) return;
-    const item = NAV.find((entry) => entry.page === page);
-    if (item?.permission && !org.me.permissions.includes(item.permission)) {
+    if (!advanced && (page === 'cheques' || page === 'installments')) {
+      setPage('money');
+      return;
+    }
+    const permissions = org?.me.permissions;
+    if (!permissions) return;
+    const required = PAGE_PERMISSIONS[page];
+    if (required && !required.some((key) => permissions.includes(key))) {
       setPage('dashboard');
     }
-  }, [org, page]);
+  }, [org, page, advanced]);
 
   useEffect(() => {
     if (branchId) localStorage.setItem('dokkan.branch_id', branchId);
@@ -291,9 +329,11 @@ export default function App() {
       setWarehouseId,
       refreshOrg: loadOrg,
       navigate: setPage,
+      advanced,
+      setAdvanced,
       toast,
     };
-  }, [org, branchId, warehouseId, loadOrg, toast]);
+  }, [org, branchId, warehouseId, loadOrg, toast, advanced, setAdvanced]);
 
   async function logout() {
     const tokens = storedTokens();
@@ -349,19 +389,14 @@ export default function App() {
           <nav className="flex-1 space-y-1 overflow-y-auto" aria-label="التنقل الرئيسي">
             {NAV.filter((item) => {
               const permissions = session.me.permissions;
-              if (!permissions) return true;
-              if (item.page === 'settings') {
-                return ['settings', 'users', 'backup', 'period_lock'].some((key) =>
-                  permissions.includes(key),
-                );
-              }
-              return !item.permission || permissions.includes(item.permission);
+              if (!permissions || !item.permissions) return true;
+              return item.permissions.some((key) => permissions.includes(key));
             }).map((item) => (
               <button
                 key={item.page}
                 onClick={() => setPage(item.page)}
-                className={`nav-item ${page === item.page ? 'nav-item-active' : ''} max-lg:justify-center max-lg:px-2`}
-                aria-current={page === item.page ? 'page' : undefined}
+                className={`nav-item ${(NAV_PARENT[page] ?? page) === item.page ? 'nav-item-active' : ''} max-lg:justify-center max-lg:px-2`}
+                aria-current={(NAV_PARENT[page] ?? page) === item.page ? 'page' : undefined}
                 title={item.label}
               >
                 <item.icon className="h-5 w-5 shrink-0" />
@@ -440,22 +475,24 @@ export default function App() {
 
           <main className="mx-auto max-w-[1440px] p-5">
             {page === 'dashboard' && <Dashboard />}
-            {page === 'pos' && <InvoiceBuilder kind="sale" />}
+            {page === 'pos' && <PosPage />}
+            {page === 'sales_history' && <PosPage key="history" initialTab="history" />}
             {page === 'purchase' && <InvoiceBuilder kind="purchase" />}
             {page === 'sale_return' && <InvoiceBuilder kind="sale_return" />}
             {page === 'purchase_return' && <InvoiceBuilder kind="purchase_return" />}
-            {page === 'items' && <Items />}
-            {page === 'parties' && <Parties />}
-            {page === 'payments' && <Payments />}
-            {page === 'expenses' && <Expenses />}
-            {page === 'cheques' && <Cheques />}
-            {page === 'shift' && <Shift />}
-            {page === 'installments' && <Installments />}
-            {page === 'sales_history' && <SalesHistory />}
-            {page === 'stock' && <Stock />}
+            {page === 'goods' && <GoodsPage />}
+            {page === 'items' && <GoodsPage key="items" initialTab="items" />}
+            {page === 'stock' && <GoodsPage key="stock" initialTab="stock" />}
+            {page === 'money' && <MoneyPage />}
+            {(page === 'shift' ||
+              page === 'expenses' ||
+              page === 'payments' ||
+              page === 'parties' ||
+              page === 'cheques' ||
+              page === 'installments') && <MoneyPage key={page} initialTab={page} />}
             {page === 'reports' && <Reports />}
-            {page === 'import' && <ImportPage />}
-            {page === 'audit_log' && <AuditLog />}
+            {page === 'import' && <Settings key="import" initialTab="import" />}
+            {page === 'audit_log' && <Settings key="audit" initialTab="audit" />}
             {page === 'settings' && <Settings />}
           </main>
         </div>

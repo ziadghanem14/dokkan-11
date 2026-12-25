@@ -19,7 +19,9 @@ export type Page =
   | 'reports'
   | 'import'
   | 'audit_log'
-  | 'settings';
+  | 'settings'
+  | 'goods'
+  | 'money';
 
 export interface Session {
   me: Me;
@@ -31,6 +33,10 @@ export interface Session {
   setWarehouseId: (id: string) => void;
   refreshOrg: () => Promise<void>;
   navigate: (page: Page) => void;
+  /** Advanced mode shows rarely-used features (cheques, installments,
+   * wholesale prices, branches, accountant reports). Default off. */
+  advanced: boolean;
+  setAdvanced: (advanced: boolean) => void;
   toast: (message: string, kind?: 'success' | 'error') => void;
 }
 

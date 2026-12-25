@@ -30,6 +30,8 @@ interface TrialBalance {
 }
 
 function AccountsTab() {
+  const session = useSession();
+  const advanced = session.advanced;
   const [partyId, setPartyId] = useState(() => sessionStorage.getItem('dokkan.statement_party') ?? '');
   const [from, setFrom] = useState(addDaysIso(todayIso(), -90));
   const [to, setTo] = useState(todayIso());
@@ -40,11 +42,11 @@ function AccountsTab() {
   const { state, reload } = useLoad(async () => {
     const [parties, aging, trial] = await Promise.all([
       get<Party[]>('/parties'),
-      get<Aging>(`/aging?as_of=${todayIso()}`),
-      get<TrialBalance>('/trial-balance'),
+      advanced ? get<Aging>(`/aging?as_of=${todayIso()}`) : Promise.resolve(null),
+      advanced ? get<TrialBalance>('/trial-balance') : Promise.resolve(null),
     ]);
     return { parties, aging, trial };
-  });
+  }, [advanced]);
 
   useEffect(() => {
     if (!partyId) {
@@ -65,8 +67,8 @@ function AccountsTab() {
   if (state.status === 'error') return <ErrorBox message={state.message} onRetry={reload} />;
 
   const { parties, aging, trial } = state.data;
-  const totalDebit = trial.accounts.reduce((s, a) => s.plus(a.debit), new Decimal(0));
-  const totalCredit = trial.accounts.reduce((s, a) => s.plus(a.credit), new Decimal(0));
+  const totalDebit = (trial?.accounts ?? []).reduce((s, a) => s.plus(a.debit), new Decimal(0));
+  const totalCredit = (trial?.accounts ?? []).reduce((s, a) => s.plus(a.credit), new Decimal(0));
   const selectedParty = parties.find((p) => p.id === partyId);
 
   return (
@@ -144,6 +146,7 @@ function AccountsTab() {
           )}
         </section>
 
+        {advanced && aging && trial && (
         <div className="space-y-4">
           <section className="card p-5">
             <h2 className="mb-4 font-bold">أعمار ديون العملاء (النهاردة)</h2>
@@ -204,21 +207,22 @@ function AccountsTab() {
             )}
           </section>
         </div>
+        )}
       </div>
     </div>
   );
 }
 
 
-type ReportTab = 'accounts' | 'profit' | 'analysis' | 'movement';
+type ReportTab = 'accounts' | 'profit' | 'analysis';
 
 export default function Reports() {
+  const session = useSession();
   const [tab, setTab] = useState<ReportTab>('profit');
   const tabs: Array<[ReportTab, string]> = [
     ['profit', 'أرباح وخسائر'],
     ['analysis', 'تحليل مبيعات ومشتريات'],
-    ['movement', 'حركة الأصناف'],
-    ['accounts', 'كشف حساب وميزان'],
+    ['accounts', session.advanced ? 'كشف حساب وميزان' : 'كشف حساب'],
   ];
   return (
     <div>
@@ -237,7 +241,6 @@ export default function Reports() {
       {tab === 'accounts' && <AccountsTab />}
       {tab === 'profit' && <ProfitLossTab />}
       {tab === 'analysis' && <AnalysisTab />}
-      {tab === 'movement' && <ItemMovementTab />}
     </div>
   );
 }
@@ -498,7 +501,7 @@ interface ItemMovement {
   rows: MovementRow[];
 }
 
-function ItemMovementTab() {
+export function ItemMovementTab() {
   const session = useSession();
   const [itemId, setItemId] = useState('');
   const [search, setSearch] = useState('');
