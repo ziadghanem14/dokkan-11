@@ -1,4 +1,5 @@
-import { AlertTriangle, BarChart3, Boxes, Package, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
+import { useState } from 'react';
+import { AlertTriangle, BarChart3, Boxes, Package, RefreshCw, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
 import { get, type Item, type Party, type Shortage, type StockPosition } from '../api';
 import { Empty, ErrorBox, Loading, PageHeader } from '../components/ui';
 import { useSession } from '../context';
@@ -34,6 +35,20 @@ export default function Dashboard() {
     return { cashBalance: cash?.balance ?? null, items, parties, positions, shortages, hourly };
   }, [session.warehouseId]);
 
+  const [cashOverride, setCashOverride] = useState<string | null>(null);
+  const [refreshingCash, setRefreshingCash] = useState(false);
+  const refreshCash = async () => {
+    setRefreshingCash(true);
+    try {
+      const cash = await get<{ balance: string }>('/cash-balance');
+      setCashOverride(cash.balance);
+    } catch {
+      session.toast('تعذّر تحديث رصيد الدرج، تأكد من الاتصال', 'error');
+    } finally {
+      setRefreshingCash(false);
+    }
+  };
+
   if (state.status === 'loading') return <Loading />;
   if (state.status === 'error') return <ErrorBox message={state.message} onRetry={reload} />;
 
@@ -50,10 +65,11 @@ export default function Dashboard() {
       ? [
           {
             label: 'الموجود في الدرج الآن',
-            value: money(cashBalance),
+            value: money(cashOverride ?? cashBalance),
             hint: 'مبيعات نقدية وسندات قبض، مطروحًا منها المصروفات والسحوبات المسجلة',
             icon: Wallet,
             accent: 'bg-amber-50 text-amber2',
+            refreshable: true,
           },
         ]
       : []),
@@ -104,8 +120,22 @@ export default function Dashboard() {
           <div key={card.label} className="card p-5">
             <div className="flex items-start justify-between">
               <p className="text-sm font-semibold text-stone-500">{card.label}</p>
-              <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${card.accent}`}>
-                <card.icon className="h-5 w-5" />
+              <span className="flex items-center gap-1.5">
+                {'refreshable' in card && card.refreshable ? (
+                  <button
+                    type="button"
+                    onClick={() => void refreshCash()}
+                    disabled={refreshingCash}
+                    title="تحديث رصيد الدرج الآن"
+                    aria-label="تحديث رصيد الدرج الآن"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl text-stone-400 transition hover:bg-stone-100 hover:text-brand-700 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-[18px] w-[18px] ${refreshingCash ? 'animate-spin' : ''}`} />
+                  </button>
+                ) : null}
+                <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${card.accent}`}>
+                  <card.icon className="h-5 w-5" />
+                </span>
               </span>
             </div>
             <p className="mt-2 text-[26px] font-bold leading-none">{card.value}</p>
