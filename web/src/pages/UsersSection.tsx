@@ -10,13 +10,13 @@ export const PERMISSION_LABELS: Array<[string, string]> = [
   ['purchase', 'المشتريات'],
   ['returns', 'المرتجعات'],
   ['items', 'إدارة الأصناف والأسعار'],
-  ['parties', 'العملاء والموردين وكشوفهم'],
+  ['parties', 'العملاء والموردون وكشوفهم'],
   ['payments', 'سندات قبض وصرف'],
   ['expenses', 'المصروفات'],
   ['cheques', 'الشيكات'],
   ['installments', 'الأقساط'],
   ['shift', 'الوردية وإقفال الدرج'],
-  ['stock', 'المخزون والنواقص'],
+  ['stock', 'المخزون والأصناف الناقصة'],
   ['reports', 'التقارير والأرباح'],
   ['import', 'الاستيراد والترحيل'],
   ['settings', 'الفروع والمخازن'],
@@ -26,7 +26,7 @@ export const PERMISSION_LABELS: Array<[string, string]> = [
   ['void_invoice', 'إلغاء الفواتير'],
   ['stock_adjust', 'جرد وتسوية وتحويل مخزون'],
   ['drawer', 'سحب وإيداع خزنة'],
-  ['below_cost', 'البيع تحت التكلفة'],
+  ['below_cost', 'البيع دون التكلفة'],
   ['price_override', 'تغيير سعر البيع والخصم'],
 ];
 
@@ -39,7 +39,7 @@ const ROLE_DEFAULTS: Record<string, string[]> = {
 const ROLE_LABEL: Record<string, string> = {
   owner: 'مالك',
   admin: 'مدير',
-  cashier: 'كاشير',
+  cashier: 'أمين الصندوق',
   accountant: 'محاسب',
 };
 
@@ -63,10 +63,10 @@ export default function UsersSection() {
   async function toggleActive(user: ManagedUser) {
     try {
       await patch(`/users/${user.id}`, { is_active: !user.is_active });
-      session.toast(user.is_active ? `اتعطّل حساب ${user.name || user.email}` : `اتفعّل حساب ${user.name || user.email}`);
+      session.toast(user.is_active ? `عُطّل حساب ${user.name || user.email}` : `فُعّل حساب ${user.name || user.email}`);
       void reload();
     } catch (error) {
-      session.toast(error instanceof Error ? error.message : 'حصلت مشكلة', 'error');
+      session.toast(error instanceof Error ? error.message : 'حدثت مشكلة', 'error');
     }
   }
 
@@ -83,15 +83,15 @@ export default function UsersSection() {
         </button>
       </div>
       <p className="mb-4 text-sm leading-relaxed text-stone-500">
-        أنت المالك وتتحكم في كل واحد يقدر يعمل إيه بالظبط. أي تغيير في الصلاحيات بيشتغل
-        فورًا، حتى لو المستخدم مسجل دخول دلوقتي.
+        أنت المالك وتتحكم فيما يستطيع كل مستخدم فعله بالضبط. أي تغيير في الصلاحيات يعمل
+        فورًا، حتى لو كان المستخدم مسجلًا دخوله الآن.
       </p>
 
       {state.status === 'loading' && <Loading />}
       {state.status === 'error' && <ErrorBox message={state.message} onRetry={reload} />}
       {state.status === 'ready' &&
         (state.data.length === 0 ? (
-          <Empty title="مفيش مستخدمين" />
+          <Empty title="لا يوجد مستخدمون" />
         ) : (
           <ul className="divide-y divide-stone-100">
             {state.data.map((user) => (
@@ -114,7 +114,7 @@ export default function UsersSection() {
                     </span>
                     <span className="mt-0.5 block text-[13px] text-stone-500">
                       {user.role === 'owner'
-                        ? 'صلاحيات كاملة دايمًا'
+                        ? 'صلاحيات كاملة دائمًا'
                         : `${user.effective_permissions.length} صلاحية مفعّلة`}
                     </span>
                   </span>
@@ -126,7 +126,7 @@ export default function UsersSection() {
                       <button
                         className="btn-ghost !py-1.5 text-[13px]"
                         onClick={() => setResetting(user)}
-                        title="تغيير كلمة السر"
+                        title="تغيير كلمة المرور"
                       >
                         <KeyRound className="h-4 w-4" />
                       </button>
@@ -149,7 +149,7 @@ export default function UsersSection() {
           onClose={() => setShowCreate(false)}
           onCreated={() => {
             setShowCreate(false);
-            session.toast('اتعمل حساب المستخدم');
+            session.toast('أُنشئ حساب المستخدم');
             void reload();
           }}
         />
@@ -159,7 +159,7 @@ export default function UsersSection() {
           user={editing}
           onSaved={() => {
             setEditing(null);
-            session.toast('اتحفظت الصلاحيات وبتشتغل فورًا');
+            session.toast('حُفظت الصلاحيات وتعمل فورًا');
             void reload();
           }}
         />
@@ -170,7 +170,7 @@ export default function UsersSection() {
           onClose={() => setResetting(null)}
           onSaved={() => {
             setResetting(null);
-            session.toast('اتغيرت كلمة السر واتقفلت جلساته القديمة');
+            session.toast('غُيّرت كلمة المرور وأُغلقت جلساته القديمة');
           }}
         />
       )}
@@ -266,11 +266,11 @@ function CreateUser({ onClose, onCreated }: { onClose: () => void; onCreated: ()
       <form onSubmit={submit} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="الاسم">
-            <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: أحمد الكاشير" required />
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="مثال: أحمد أمين الصندوق" required />
           </Field>
           <Field label="الدور">
             <select className="input" value={role} onChange={(e) => changeRole(e.target.value)}>
-              <option value="cashier">كاشير</option>
+              <option value="cashier">أمين الصندوق</option>
               <option value="accountant">محاسب</option>
               <option value="admin">مدير</option>
             </select>
@@ -278,20 +278,20 @@ function CreateUser({ onClose, onCreated }: { onClose: () => void; onCreated: ()
           <Field label="البريد الإلكتروني (للدخول)">
             <input className="input" type="email" dir="ltr" value={email} onChange={(e) => setEmail(e.target.value)} required />
           </Field>
-          <Field label="كلمة السر">
+          <Field label="كلمة المرور">
             <input className="input" type="password" dir="ltr" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} />
           </Field>
         </div>
         <div>
           <span className="mb-1.5 block text-sm font-semibold text-stone-600">
-            الصلاحيات — علّم على اللي يقدر يعمله بس
+            الصلاحيات — حدّد ما يستطيع فعله فقط
           </span>
           <PermissionCheckboxes role={role} selected={selected} onChange={setSelected} />
         </div>
         {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
         <div className="flex gap-2">
           <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? 'جاري الإنشاء…' : 'إنشاء المستخدم'}
+            {busy ? 'جارٍ الإنشاء…' : 'إنشاء المستخدم'}
           </button>
           <button type="button" className="btn-ghost" onClick={onClose}>إلغاء</button>
         </div>
@@ -360,16 +360,16 @@ function EditUser({
               }}
             />
           </Field>
-          <Field label="الدور (بيغيّر الافتراضي)">
+          <Field label="الدور (يغيّر الصلاحيات الافتراضية)">
             <select className="input" value={role} onChange={(e) => changeRole(e.target.value)}>
-              <option value="cashier">كاشير</option>
+              <option value="cashier">أمين الصندوق</option>
               <option value="accountant">محاسب</option>
               <option value="admin">مدير</option>
             </select>
           </Field>
         </div>
         <p className="text-sm text-stone-500">
-          كل علامة بتتحفظ في لحظتها، مفيش زرار حفظ تدوسه.
+          كل علامة تُحفظ في لحظتها، ولا يوجد زر حفظ تضغطه.
         </p>
         <PermissionCheckboxes role={role} selected={selected} onChange={changeSelected} />
         {error && (
@@ -382,7 +382,7 @@ function EditUser({
             إغلاق
           </button>
           <span className="text-sm font-semibold text-brand-700" aria-live="polite">
-            {saveState === 'saving' ? 'بيتحفظ…' : saveState === 'saved' ? 'اتحفظت ✓' : ''}
+            {saveState === 'saving' ? 'جارٍ الحفظ…' : saveState === 'saved' ? 'حُفظت ✓' : ''}
           </span>
         </div>
       </div>
@@ -411,23 +411,23 @@ function ResetPassword({
       await post(`/users/${user.id}/reset-password`, { password });
       onSaved();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'مشكلة في تغيير كلمة السر');
+      setError(err instanceof Error ? err.message : 'مشكلة في تغيير كلمة المرور');
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Modal title={`كلمة سر جديدة لـ ${user.name || user.email}`} onClose={onClose}>
+    <Modal title={`كلمة مرور جديدة لـ ${user.name || user.email}`} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
-        <Field label="كلمة السر الجديدة (8 حروف على الأقل)">
+        <Field label="كلمة المرور الجديدة (8 أحرف على الأقل)">
           <input className="input" type="password" dir="ltr" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} />
         </Field>
-        <p className="text-[13px] text-stone-500">جلساته المفتوحة هتتقفل وهيحتاج يدخل بالكلمة الجديدة.</p>
+        <p className="text-[13px] text-stone-500">ستُغلق جلساته المفتوحة وسيحتاج إلى الدخول بالكلمة الجديدة.</p>
         {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
         <div className="flex gap-2">
           <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? 'جاري الحفظ…' : 'تغيير كلمة السر'}
+            {busy ? 'جارٍ الحفظ…' : 'تغيير كلمة المرور'}
           </button>
           <button type="button" className="btn-ghost" onClick={onClose}>إلغاء</button>
         </div>

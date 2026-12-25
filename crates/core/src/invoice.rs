@@ -79,21 +79,21 @@ pub enum InvoiceError {
 impl fmt::Display for InvoiceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            InvoiceError::EmptyInvoice => write!(f, "invoice has no lines"),
+            InvoiceError::EmptyInvoice => write!(f, "الفاتورة دون سطور"),
             InvoiceError::NonPositiveQuantity { quantity } => {
-                write!(f, "line quantity must be positive, got {quantity}")
+                write!(f, "يجب أن تكون كمية السطر موجبة، والقيمة {quantity}")
             }
             InvoiceError::NegativeUnitPrice { unit_price } => {
-                write!(f, "unit price cannot be negative, got {unit_price}")
+                write!(f, "لا يجوز أن يكون سعر الوحدة سالبًا، والقيمة {unit_price}")
             }
             InvoiceError::InvalidDiscountPercent { percent } => {
-                write!(f, "discount percent must be 0..=100, got {percent}")
+                write!(f, "يجب أن تكون نسبة الخصم من 0 إلى 100، والقيمة {percent}")
             }
             InvoiceError::DiscountExceedsGross { discount, gross } => {
-                write!(f, "discount {discount} exceeds line gross {gross}")
+                write!(f, "الخصم {discount} يتجاوز إجمالي السطر {gross}")
             }
             InvoiceError::NegativeTaxRate { tax_rate_percent } => {
-                write!(f, "tax rate cannot be negative, got {tax_rate_percent}")
+                write!(f, "لا يجوز أن تكون نسبة الضريبة سالبة، والقيمة {tax_rate_percent}")
             }
         }
     }

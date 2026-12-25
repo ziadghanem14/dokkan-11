@@ -38,7 +38,7 @@ export default function Payments() {
     <div>
       <PageHeader
         title="سندات القبض والصرف"
-        subtitle="تحصيل من العملاء ودفع للموردين، بتخصيص على الفواتير المفتوحة"
+        subtitle="تحصيل من العملاء ودفع للموردين، مع التخصيص على الفواتير المفتوحة"
         actions={
           <button className="btn-primary" onClick={() => setShowCreate(true)}>
             <Plus className="h-4 w-4" />
@@ -52,7 +52,7 @@ export default function Payments() {
       {state.status === 'ready' &&
         (state.data.payments.length === 0 ? (
           <div className="card">
-            <Empty title="لسه مفيش سندات" hint="أول تحصيل أو دفعة هيظهر هنا" />
+            <Empty title="لا توجد سندات بعد" hint="سيظهر هنا أول تحصيل أو دفعة" />
           </div>
         ) : (
           <div className="card overflow-x-auto">
@@ -103,9 +103,9 @@ export default function Payments() {
           onCreated={(posted) => {
             setShowCreate(false);
             session.toast(
-              `اتسجل السند ${posted.document_number}` +
+              `سُجّل السند ${posted.document_number}` +
                 (new Decimal(posted.unallocated).gt(0)
-                  ? `، وفيه ${money(posted.unallocated)} مقدم غير مخصص`
+                  ? `، ويوجد ${money(posted.unallocated)} دفعة مقدمة غير مخصصة`
                   : ''),
             );
             void reload();
@@ -182,7 +182,7 @@ function CreatePayment({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!partyId) {
-      setError(kind === 'receipt' ? 'اختار العميل' : 'اختار المورد');
+      setError(kind === 'receipt' ? 'اختر العميل' : 'اختر المورد');
       return;
     }
     if (allocatedTotal.gt(amount || '0')) {
@@ -266,12 +266,12 @@ function CreatePayment({
             <div className="mb-2 flex items-center justify-between">
               <h3 className="font-bold">تخصيص على فواتير مفتوحة</h3>
               <button type="button" className="btn-ghost !py-1.5 text-[13px]" onClick={autoAllocate} disabled={!amount}>
-                خصص الأقدم أولًا
+                خصّص الأقدم أولًا
               </button>
             </div>
             {openInvoices.length === 0 ? (
               <p className="rounded-xl bg-paper px-4 py-3 text-sm text-stone-500">
-                مفيش فواتير مفتوحة للطرف ده، المبلغ هيتسجل مقدم
+                لا توجد فواتير مفتوحة لهذا الطرف، وسيُسجَّل المبلغ دفعة مقدمة
               </p>
             ) : (
               <ul className="divide-y divide-stone-100 rounded-2xl border border-stone-200">
@@ -284,7 +284,7 @@ function CreatePayment({
                       استحقاق {invoice.due_date ?? invoice.business_date}
                     </span>
                     <span className="ms-auto font-semibold text-brick">
-                      باقي {money(invoice.remaining_amount)}
+                      المتبقي {money(invoice.remaining_amount)}
                     </span>
                     <input
                       className="input !w-32 !py-1.5 text-center"
@@ -306,7 +306,7 @@ function CreatePayment({
             <p className="mt-2 text-[13px] text-stone-500">
               المخصص {money(allocatedTotal)}
               {amount && allocatedTotal.lt(amount) && (
-                <>، والباقي {money(new Decimal(amount).minus(allocatedTotal))} هيبقى مقدم</>
+                <>، والمتبقي {money(new Decimal(amount).minus(allocatedTotal))} سيكون دفعة مقدمة</>
               )}
             </p>
           </div>
@@ -315,7 +315,7 @@ function CreatePayment({
         {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
         <div className="flex gap-2">
           <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? 'جاري التسجيل…' : 'تسجيل السند'}
+            {busy ? 'جارٍ التسجيل…' : 'تسجيل السند'}
           </button>
           <button type="button" className="btn-ghost" onClick={onClose}>
             إلغاء

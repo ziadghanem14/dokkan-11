@@ -11,7 +11,7 @@ const accountNames: Record<string, string> = {
   '103': 'المخزون',
   '104': 'ضريبة مدخلات',
   '105': 'أوراق قبض',
-  '201': 'الموردين',
+  '201': 'الموردون',
   '202': 'ضريبة مخرجات',
   '203': 'أوراق دفع',
   '204': 'ضريبة جدول مستحقة',
@@ -96,8 +96,8 @@ function AccountsTab() {
             </Field>
           </div>
 
-          {!partyId && <Empty title="اختار عميل أو مورد" hint="هيظهر كشف حركته ورصيده الجاري" />}
-          {partyId && loadingStatement && <Loading label="جاري تحميل كشف الحساب…" />}
+          {!partyId && <Empty title="اختر عميلًا أو موردًا" hint="سيظهر كشف حركته ورصيده الجاري" />}
+          {partyId && loadingStatement && <Loading label="جارٍ تحميل كشف الحساب…" />}
           {statementError && <ErrorBox message={statementError} />}
           {statement && !loadingStatement && (
             <div className="mt-4">
@@ -110,12 +110,12 @@ function AccountsTab() {
                 </span>
                 {selectedParty && (
                   <span className="text-stone-400">
-                    {selectedParty.kind === 'customer' ? 'المبلغ عليه' : 'المبلغ ليه عندنا'}
+                    {selectedParty.kind === 'customer' ? 'المبلغ عليه' : 'المبلغ له عندنا'}
                   </span>
                 )}
               </div>
               {statement.lines.length === 0 ? (
-                <Empty title="مفيش حركة في الفترة دي" />
+                <Empty title="لا توجد حركة في هذه الفترة" />
               ) : (
                 <table className="w-full">
                   <thead className="border-b border-stone-100">
@@ -149,14 +149,14 @@ function AccountsTab() {
         {advanced && aging && trial && (
         <div className="space-y-4">
           <section className="card p-5">
-            <h2 className="mb-4 font-bold">أعمار ديون العملاء (النهاردة)</h2>
+            <h2 className="mb-4 font-bold">أعمار ديون العملاء (اليوم)</h2>
             <dl className="space-y-2.5 text-sm">
               {[
-                ['لسه ما استحققتش', aging.current, false],
-                ['متأخرة 1–30 يوم', aging.days_1_30, true],
-                ['متأخرة 31–60 يوم', aging.days_31_60, true],
-                ['متأخرة 61–90 يوم', aging.days_61_90, true],
-                ['متأخرة أكتر من 90 يوم', aging.over_90, true],
+                ['لم يحن موعدها بعد', aging.current, false],
+                ['متأخرة 1–30 يومًا', aging.days_1_30, true],
+                ['متأخرة 31–60 يومًا', aging.days_31_60, true],
+                ['متأخرة 61–90 يومًا', aging.days_61_90, true],
+                ['متأخرة أكثر من 90 يومًا', aging.over_90, true],
               ].map(([label, value, isOverdue]) => (
                 <div key={label as string} className="flex items-center justify-between">
                   <dt className="text-stone-500">{label}</dt>
@@ -176,10 +176,10 @@ function AccountsTab() {
             <h2 className="mb-1 font-bold">ميزان المراجعة</h2>
             <p className="mb-4 text-[13px] text-stone-400">
               مجموع المدين {money(totalDebit)} = مجموع الدائن {money(totalCredit)}
-              {totalDebit.equals(totalCredit) ? ' — الميزان مقفول' : ' — فيه فرق، راجع القيود'}
+              {totalDebit.equals(totalCredit) ? ' — الميزان متوازن' : ' — يوجد فرق، راجع القيود'}
             </p>
             {trial.accounts.length === 0 ? (
-              <Empty title="لسه مفيش قيود" hint="أول فاتورة هتظهر هنا" />
+              <Empty title="لا توجد قيود بعد" hint="ستظهر أول فاتورة هنا" />
             ) : (
               <table className="w-full">
                 <thead className="border-b border-stone-100">
@@ -226,7 +226,7 @@ export default function Reports() {
   ];
   return (
     <div>
-      <PageHeader title="التقارير" subtitle="كل الأرقام من القيود والفواتير نفسها، مش حسابات موازية" />
+      <PageHeader title="التقارير" subtitle="كل الأرقام من القيود والفواتير نفسها، لا من حسابات موازية" />
       <div className="mb-5 flex flex-wrap gap-1 rounded-2xl bg-stone-200/60 p-1 text-sm font-semibold sm:inline-flex">
         {tabs.map(([value, label]) => (
           <button
@@ -274,7 +274,7 @@ function PeriodPicker({
           الشهر الحالي
         </button>
         <button className="btn-ghost !py-1.5 text-[13px]" onClick={() => { setFrom(addDaysIso(todayIso(), -90)); setTo(todayIso()); }}>
-          آخر 90 يوم
+          آخر 90 يومًا
         </button>
         <button className="btn-ghost !py-1.5 text-[13px]" onClick={() => { setFrom(`${new Date().getFullYear()}-01-01`); setTo(todayIso()); }}>
           السنة الحالية
@@ -424,7 +424,7 @@ function AnalysisTab() {
       {state.status === 'error' && <ErrorBox message={state.message} onRetry={reload} />}
       {state.status === 'ready' &&
         (state.data.length === 0 ? (
-          <Empty title="مفيش فواتير في الفترة دي" />
+          <Empty title="لا توجد فواتير في هذه الفترة" />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px]">
@@ -475,7 +475,7 @@ const MOVEMENT_LABEL: Record<string, string> = {
   purchase_return: 'مرتجع شراء',
   opening_stock: 'رصيد افتتاحي',
   stock_adjustment: 'جرد وتسوية',
-  stock_transfer: 'تحويل مخزن',
+  stock_transfer: 'تحويل بين المخازن',
   invoice_void: 'إلغاء فاتورة',
 };
 
@@ -533,12 +533,12 @@ export function ItemMovementTab() {
     <div>
       <div className="card mb-4 flex flex-wrap items-end gap-3 p-4">
         <label className="block min-w-[180px] flex-1">
-          <span className="mb-1 block text-[13px] font-bold text-stone-500">دور على صنف</span>
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">ابحث عن صنف</span>
           <input
             className="input"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="الاسم أو الكود"
+            placeholder="الاسم أو الرمز"
           />
         </label>
         <label className="block min-w-[220px] flex-1">
@@ -572,7 +572,7 @@ export function ItemMovementTab() {
           <input type="date" className="input !w-auto" value={from} onChange={(e) => setFrom(e.target.value)} />
         </label>
         <label className="block">
-          <span className="mb-1 block text-[13px] font-bold text-stone-500">لحد</span>
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">إلى</span>
           <input type="date" className="input !w-auto" value={to} onChange={(e) => setTo(e.target.value)} />
         </label>
       </div>
@@ -584,8 +584,8 @@ export function ItemMovementTab() {
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             {[
               ['رصيد أول الفترة', state.data.opening],
-              ['دخل', state.data.total_in],
-              ['خرج', state.data.total_out],
+              ['الوارد', state.data.total_in],
+              ['الصادر', state.data.total_out],
               ['رصيد آخر الفترة', state.data.closing],
             ].map(([label, value]) => (
               <div key={label} className="card p-4">
@@ -597,7 +597,7 @@ export function ItemMovementTab() {
             ))}
           </div>
           {state.data.rows.length === 0 ? (
-            <Empty title="مفيش حركة على الصنف ده في الفترة دي" />
+            <Empty title="لا توجد حركة على هذا الصنف في هذه الفترة" />
           ) : (
             <div className="card overflow-x-auto">
               <table className="w-full min-w-[820px]">
@@ -609,8 +609,8 @@ export function ItemMovementTab() {
                     <th className="th">العميل/المورد</th>
                     <th className="th">الكمية</th>
                     <th className="th">تكلفة الوحدة</th>
-                    <th className="th">الرصيد بعدها</th>
-                    <th className="th">بواسطة</th>
+                    <th className="th">الرصيد بعد الحركة</th>
+                    <th className="th">المستخدم</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100">

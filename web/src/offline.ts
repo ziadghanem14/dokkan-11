@@ -93,7 +93,7 @@ export async function syncOutbox(): Promise<SyncSummary | null> {
       const result = byUuid.get(operation.client_uuid);
       if (!result || result.status === 'error') {
         summary.failed += 1;
-        remaining.push({ ...operation, last_error: result?.error ?? 'مفيش نتيجة من السيرفر' });
+        remaining.push({ ...operation, last_error: result?.error ?? 'لا توجد نتيجة من الخادم' });
         continue;
       }
       if (result.status === 'duplicate') summary.duplicates += 1;
@@ -102,7 +102,7 @@ export async function syncOutbox(): Promise<SyncSummary | null> {
         summary.warnings.push(`فاتورة ${operation.local_number}: العميل تجاوز حد الائتمان`);
       }
       for (const item of result.negative_stock_items) {
-        summary.warnings.push(`المخزون بقى سالب في «${item}» بعد مزامنة ${operation.local_number} — محتاج جرد أو شراء`);
+        summary.warnings.push(`أصبح المخزون سالبًا في «${item}» بعد مزامنة ${operation.local_number} — يحتاج إلى جرد أو شراء`);
       }
     }
     saveOperations(remaining);

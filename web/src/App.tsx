@@ -19,6 +19,7 @@ import {
   clearTokens,
   get,
   post,
+  rememberAccount,
   storedTokens,
   type Branch,
   type Me,
@@ -33,7 +34,7 @@ import logo from './assets/logo.png';
 import { BUILD } from './build';
 import Reports from './pages/Reports';
 import Settings from './pages/Settings';
-import { GoodsPage, MoneyPage, PosPage } from './pages/Grouped';
+import { GoodsPage, MoneyPage, MultiInvoice, PosPage } from './pages/Grouped';
 import { pendingOperations, syncOutbox } from './offline';
 
 const NAV: Array<{
@@ -49,7 +50,7 @@ const NAV: Array<{
   { page: 'purchase', label: 'المشتريات', icon: Truck, permissions: ['purchase'] },
   {
     page: 'money',
-    label: 'الفلوس',
+    label: 'الأموال',
     icon: Wallet,
     permissions: ['shift', 'expenses', 'payments', 'parties', 'cheques', 'installments'],
   },
@@ -106,7 +107,7 @@ const PAGE_PERMISSIONS: Partial<Record<Page, string[]>> = {
 const roleLabel: Record<string, string> = {
   owner: 'مالك',
   admin: 'مدير',
-  cashier: 'كاشير',
+  cashier: 'أمين الصندوق',
   accountant: 'محاسب',
 };
 
@@ -156,9 +157,9 @@ export default function App() {
       if (summary) {
         setOnline(true);
         const done = summary.posted + summary.duplicates;
-        if (done > 0) toast(`اتزامن ${done} فاتورة أوفلاين`);
+        if (done > 0) toast(`زُومنت ${done} فاتورة سُجّلت دون اتصال`);
         if (summary.failed > 0) {
-          toast(`${summary.failed} فاتورة لسه ما اتزامنتش، راجعها وحاول تاني`, 'error');
+          toast(`${summary.failed} فاتورة لم تُزامَن بعد، راجعها وحاول مرة أخرى`, 'error');
         }
         for (const warning of summary.warnings) toast(warning, 'error');
       }
@@ -230,6 +231,7 @@ export default function App() {
         get<Branch[]>('/branches'),
         get<Warehouse[]>('/warehouses'),
       ]);
+      rememberAccount(me);
       setOrg({ me, branches, warehouses });
       setBranchId((current) =>
         branches.some((b) => b.id === current) ? current : (branches[0]?.id ?? ''),
@@ -244,8 +246,8 @@ export default function App() {
       }
       setOrgError(
         error instanceof Error
-          ? `مش قادر أوصل للسيرفر: ${error.message}`
-          : 'مش قادر أوصل للسيرفر',
+          ? `لا أستطيع الوصول إلى الخادم: ${error.message}`
+          : 'لا أستطيع الوصول إلى الخادم',
       );
     }
   }, []);
@@ -368,7 +370,7 @@ export default function App() {
   if (!session) {
     return (
       <div className="flex min-h-full items-center justify-center">
-        <Loading label="جاري تجهيز محلك…" />
+        <Loading label="جارٍ تجهيز محلك…" />
       </div>
     );
   }
@@ -424,7 +426,7 @@ export default function App() {
           <header className="sticky top-0 z-30 flex flex-wrap items-center gap-3 border-b border-stone-200/80 bg-paper/90 px-5 py-3 backdrop-blur">
             <span className="flex items-center gap-2 text-sm font-semibold text-stone-500">
               <ReceiptText className="h-4 w-4 text-brand-700" />
-              الفرع والمخزن الحاليين
+              الفرع والمخزن الحاليان
             </span>
             <select
               className="input !w-auto !py-1.5 font-semibold"
@@ -456,7 +458,7 @@ export default function App() {
               {!online && (
                 <span className="flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1.5 text-[13px] font-bold text-amber-800">
                   <CloudOff className="h-4 w-4" />
-                  أوفلاين — البيع شغال
+                  دون اتصال — البيع يعمل
                 </span>
               )}
               {pendingCount > 0 && (
@@ -464,10 +466,10 @@ export default function App() {
                   className="btn-outline !py-1.5 text-[13px]"
                   disabled={syncing}
                   onClick={() => void runSync()}
-                  title="مزامنة فواتير الأوفلاين دلوقتي"
+                  title="مزامنة الفواتير المسجلة دون اتصال الآن"
                 >
                   <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-                  {syncing ? 'بيزامن…' : `${pendingCount} فاتورة مستنية مزامنة`}
+                  {syncing ? 'جارٍ المزامنة…' : `${pendingCount} فاتورة بانتظار المزامنة`}
                 </button>
               )}
             </span>
@@ -477,7 +479,7 @@ export default function App() {
             {page === 'dashboard' && <Dashboard />}
             {page === 'pos' && <PosPage />}
             {page === 'sales_history' && <PosPage key="history" initialTab="history" />}
-            {page === 'purchase' && <InvoiceBuilder kind="purchase" />}
+            {page === 'purchase' && <MultiInvoice kind="purchase" />}
             {page === 'sale_return' && <InvoiceBuilder kind="sale_return" />}
             {page === 'purchase_return' && <InvoiceBuilder kind="purchase_return" />}
             {page === 'goods' && <GoodsPage />}

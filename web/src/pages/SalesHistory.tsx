@@ -96,15 +96,15 @@ export default function SalesHistory() {
             <option value="purchase_return">مرتجع شراء</option>
           </select>
         </Field>
-        <Field label="من يوم">
+        <Field label="من تاريخ">
           <input type="date" className="input !w-44" value={from} onChange={(e) => setFrom(e.target.value)} />
         </Field>
-        <Field label="ليوم">
+        <Field label="إلى تاريخ">
           <input type="date" className="input !w-44" value={to} onChange={(e) => setTo(e.target.value)} />
         </Field>
         <div className="flex gap-1.5 pb-0.5">
           <button className="btn-ghost !py-2 text-[13px]" onClick={() => { setFrom(todayIso()); setTo(todayIso()); }}>
-            النهاردة
+            اليوم
           </button>
           <button
             className="btn-ghost !py-2 text-[13px]"
@@ -114,14 +114,14 @@ export default function SalesHistory() {
               setTo(todayIso());
             }}
           >
-            الشهر ده
+            هذا الشهر
           </button>
         </div>
         <div className="relative min-w-52 flex-1">
           <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
           <input
             className="input !ps-9"
-            placeholder="دور برقم الفاتورة…"
+            placeholder="ابحث برقم الفاتورة…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -133,7 +133,7 @@ export default function SalesHistory() {
       {state.status === 'ready' &&
         (state.data.length === 0 ? (
           <div className="card">
-            <Empty title="مفيش فواتير في الفترة دي" hint="جرّب توسع التاريخ أو تغيّر النوع" />
+            <Empty title="لا توجد فواتير في هذه الفترة" hint="جرّب توسيع التاريخ أو تغيير النوع" />
           </div>
         ) : (
           <div className="card overflow-x-auto">
@@ -161,16 +161,16 @@ export default function SalesHistory() {
                     <td className="td text-stone-500">
                       {row.business_date} · {new Date(row.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
                     </td>
-                    <td className="td">{row.party_name ?? 'نقدي بدون طرف'}</td>
+                    <td className="td">{row.party_name ?? 'نقدي دون طرف'}</td>
                     <td className="td text-stone-500">
-                      {row.settlement === 'cash' ? 'نقدي' : `آجل${new Decimal(row.remaining_amount).gt(0) ? ` (باقي ${money(row.remaining_amount)})` : ' (اتسدد)'}`}
+                      {row.settlement === 'cash' ? 'نقدي' : `آجل${new Decimal(row.remaining_amount).gt(0) ? ` (المتبقي ${money(row.remaining_amount)})` : ' (سُدّد)'}`}
                     </td>
                     <td className="td text-stone-500">{row.sales_rep ?? '—'}</td>
                     <td className="td font-bold tabular-nums">{money(row.total)}</td>
                     <td className="td">
                       {row.status === 'void' ? (
                         <span className="rounded-full bg-red-50 px-2.5 py-1 text-[13px] font-bold text-brick" title={row.void_reason ?? ''}>
-                          ملغية
+                          ملغاة
                         </span>
                       ) : (
                         <span className="rounded-full bg-brand-50 px-2.5 py-1 text-[13px] font-bold text-brand-700">مسجلة</span>
@@ -200,9 +200,9 @@ export default function SalesHistory() {
       {detail && (
         <Modal title={`${TYPE_LABEL[detail.invoice.invoice_type] ?? ''} — ${detail.invoice.document_number}`} onClose={() => setDetail(null)}>
           <p className="mb-3 text-sm text-stone-500">
-            {detail.invoice.business_date} · {detail.invoice.party_name ?? 'نقدي بدون طرف'} ·{' '}
+            {detail.invoice.business_date} · {detail.invoice.party_name ?? 'نقدي دون طرف'} ·{' '}
             {detail.invoice.settlement === 'cash' ? 'نقدي' : 'آجل'}
-            {detail.invoice.status === 'void' && ` · ملغية: ${detail.invoice.void_reason ?? ''}`}
+            {detail.invoice.status === 'void' && ` · ملغاة: ${detail.invoice.void_reason ?? ''}`}
           </p>
           <table className="w-full">
             <tbody className="divide-y divide-stone-100">
@@ -248,7 +248,7 @@ export default function SalesHistory() {
           onClose={() => setVoiding(null)}
           onDone={() => {
             setVoiding(null);
-            session.toast('اتلغت الفاتورة ورجعت البضاعة والفلوس لحالتهم');
+            session.toast('أُلغيت الفاتورة وعادت البضاعة والنقود إلى حالتهما');
             void reload();
           }}
         />
@@ -288,17 +288,17 @@ function VoidInvoice({
     <Modal title="إلغاء فاتورة" onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
         <p className="leading-relaxed text-stone-600">
-          هتلغي فاتورة <b dir="ltr">{row.document_number}</b> بإجمالي {money(row.total)}.
-          البضاعة والحسابات هترجع زي ما كانت قبلها، والفاتورة هتفضل باينة في السجل
-          مكتوب عليها ملغية وسببها.
+          ستُلغي فاتورة <b dir="ltr">{row.document_number}</b> بإجمالي {money(row.total)}.
+          ستعود البضاعة والحسابات كما كانت قبلها، وستظل الفاتورة ظاهرة في السجل
+          ومكتوب عليها أنها ملغاة وسبب إلغائها.
         </p>
         <Field label="سبب الإلغاء">
-          <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="مثال: اتسجلت مرتين بالغلط" required />
+          <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="مثال: سُجّلت مرتين بالخطأ" required />
         </Field>
         {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
         <div className="flex gap-2">
           <button type="submit" className="btn-primary !bg-brick hover:!bg-brick" disabled={busy}>
-            {busy ? 'جاري الإلغاء…' : 'أيوه، إلغي الفاتورة'}
+            {busy ? 'جارٍ الإلغاء…' : 'نعم، ألغِ الفاتورة'}
           </button>
           <button type="button" className="btn-ghost" onClick={onClose}>تراجع</button>
         </div>

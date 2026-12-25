@@ -21,7 +21,7 @@ export function PageHeader({
   );
 }
 
-export function Loading({ label = 'جاري التحميل…' }: { label?: string }) {
+export function Loading({ label = 'جارٍ التحميل…' }: { label?: string }) {
   return (
     <div className="flex items-center justify-center gap-2 py-16 text-stone-500">
       <Loader2 className="h-5 w-5 animate-spin" />
@@ -45,12 +45,12 @@ export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () =
     <div className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3.5 text-sm text-brick">
       <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
       <div className="flex-1">
-        <p className="font-semibold">حصلت مشكلة</p>
+        <p className="font-semibold">حدثت مشكلة</p>
         <p className="mt-0.5">{message}</p>
       </div>
       {onRetry && (
         <button className="btn-outline !py-1.5" onClick={onRetry}>
-          حاول تاني
+          حاول مرة أخرى
         </button>
       )}
     </div>

@@ -81,7 +81,7 @@ impl Db {
         }
         let mut payload = operation.payload;
         if !matches!(payload.invoice_type, InvoiceKind::Sale) {
-            return fail("المزامنة الأوفلاين لفواتير البيع بس".into());
+            return fail("المزامنة دون اتصال لفواتير البيع فقط".into());
         }
         // Company and creator always come from the token, never the payload.
         payload.company_id = company_id;

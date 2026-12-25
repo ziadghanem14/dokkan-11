@@ -24,18 +24,18 @@ interface CurrentShift {
 }
 
 const MOVEMENT_LABEL: Record<string, string> = {
-  sale: 'مبيعات نقدي',
-  sale_return: 'مرتجعات بيع نقدي',
-  purchase: 'مشتريات نقدي',
-  purchase_return: 'مرتجعات شراء نقدي',
-  expense: 'مصروفات نقدي',
-  cheque: 'شيكات اتحصلت/اتصرفت',
-  receipt: 'سندات قبض من عملاء',
-  payment: 'سندات صرف لموردين',
+  sale: 'مبيعات نقدية',
+  sale_return: 'مرتجعات بيع نقدية',
+  purchase: 'مشتريات نقدية',
+  purchase_return: 'مرتجعات شراء نقدية',
+  expense: 'مصروفات نقدية',
+  cheque: 'شيكات حُصّلت/صُرفت',
+  receipt: 'سندات قبض من العملاء',
+  payment: 'سندات صرف للموردين',
   drawer_movement: 'سحب وإيداع خزنة',
-  installment_plan: 'مقدم أقساط',
+  installment_plan: 'دفعات مقدمة للأقساط',
   installment_payment: 'سداد أقساط',
-  other: 'حركات تانية',
+  other: 'حركات أخرى',
 };
 
 export default function Shift() {
@@ -66,7 +66,7 @@ export default function Shift() {
     setBusy(true);
     try {
       await post('/shifts/open', { branch_id: session.branchId, opening_cash: openingCash || '0' });
-      session.toast('اتفتحت الوردية، بيع براحتك واقفلها آخر اليوم');
+      session.toast('فُتحت الوردية، وأغلقها في آخر اليوم');
       void reload();
     } catch (error) {
       session.toast(error instanceof Error ? error.message : 'مشكلة في فتح الوردية', 'error');
@@ -87,10 +87,10 @@ export default function Shift() {
       const diff = new Decimal(closed.difference ?? '0');
       session.toast(
         diff.eq(0)
-          ? 'اتقفلت الوردية والدرج مظبوط على القرش'
+          ? 'أُقفلت الوردية والدرج مضبوط تمامًا'
           : diff.gt(0)
-            ? `اتقفلت الوردية وفي زيادة ${money(diff)} عن المتوقع`
-            : `اتقفلت الوردية وفي عجز ${money(diff.abs())} عن المتوقع`,
+            ? `أُقفلت الوردية وتوجد زيادة ${money(diff)} عن المتوقع`
+            : `أُقفلت الوردية ويوجد عجز ${money(diff.abs())} عن المتوقع`,
         diff.eq(0) ? 'success' : 'error',
       );
       setCountedCash('');
@@ -107,16 +107,16 @@ export default function Shift() {
     <div>
       <PageHeader
         title="الوردية وإقفال الدرج"
-        subtitle="افتح الوردية برصيد الدرج، وآخر اليوم عد الفلوس والبرنامج يقولك الفرق"
+        subtitle="افتح الوردية برصيد الدرج، وفي آخر اليوم عُدّ النقود وسيخبرك البرنامج بالفرق"
       />
 
       <div className="grid items-start gap-4 lg:grid-cols-2">
         {!current ? (
           <section className="card p-5">
-            <h2 className="mb-1 font-bold">مفيش وردية مفتوحة</h2>
+            <h2 className="mb-1 font-bold">لا توجد وردية مفتوحة</h2>
             <p className="mb-4 text-sm leading-relaxed text-stone-500">
-              عد الفلوس اللي في الدرج دلوقتي واكتبها، وكل حركة نقدي بعد كده هتتحسب على الوردية دي
-              لحد ما تقفلها.
+              عُدّ النقود الموجودة في الدرج الآن واكتبها، وستُحسب كل حركة نقدية بعد ذلك على هذه الوردية
+              حتى تغلقها.
             </p>
             <form onSubmit={openShift} className="space-y-4">
               <Field label="رصيد بداية الوردية في الدرج">
@@ -132,7 +132,7 @@ export default function Shift() {
                 />
               </Field>
               <button type="submit" className="btn-amber w-full !py-3" disabled={busy}>
-                {busy ? 'جاري الفتح…' : 'فتح الوردية'}
+                {busy ? 'جارٍ الفتح…' : 'فتح الوردية'}
               </button>
             </form>
           </section>
@@ -161,13 +161,13 @@ export default function Shift() {
                 );
               })}
               <div className="flex items-center justify-between border-t border-stone-200 pt-2.5">
-                <dt className="font-bold">المفروض في الدرج دلوقتي</dt>
+                <dt className="font-bold">المفترض وجوده في الدرج الآن</dt>
                 <dd className="text-2xl font-extrabold tabular-nums text-brand-800">{money(expected)}</dd>
               </div>
             </dl>
 
             <form onSubmit={closeShift} className="mt-5 space-y-4">
-              <Field label="عد الفلوس اللي في الدرج واكتبها هنا">
+              <Field label="عُدّ النقود الموجودة في الدرج واكتبها هنا">
                 <input
                   className="input text-center text-lg font-bold"
                   dir="ltr"
@@ -191,26 +191,26 @@ export default function Shift() {
                   }`}
                 >
                   {difference.eq(0)
-                    ? 'الدرج مظبوط، مفيش فرق'
+                    ? 'الدرج مضبوط، لا يوجد فرق'
                     : difference.gt(0)
-                      ? `في زيادة ${money(difference)} عن المتوقع`
-                      : `في عجز ${money(difference.abs())} عن المتوقع`}
+                      ? `توجد زيادة ${money(difference)} عن المتوقع`
+                      : `يوجد عجز ${money(difference.abs())} عن المتوقع`}
                 </p>
               )}
               <Field label="ملحوظة (اختياري)">
-                <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: العجز من باقي اتدفع غلط" />
+                <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: العجز من متبقٍّ دُفع خطأ" />
               </Field>
               <button type="submit" className="btn-amber w-full !py-3" disabled={busy || !counted}>
-                {busy ? 'جاري القفل…' : 'إقفال الوردية'}
+                {busy ? 'جارٍ القفل…' : 'إقفال الوردية'}
               </button>
             </form>
           </section>
         )}
 
         <section className="card p-5">
-          <h2 className="mb-4 font-bold">ورديات مقفولة قبل كده</h2>
+          <h2 className="mb-4 font-bold">ورديات مقفلة سابقة</h2>
           {state.data.history.length === 0 ? (
-            <Empty title="لسه مفيش ورديات مقفولة" hint="أول وردية تقفلها هتظهر هنا بفرقها" />
+            <Empty title="لا توجد ورديات مقفلة بعد" hint="ستظهر هنا أول وردية تقفلها مع فرقها" />
           ) : (
             <ul className="divide-y divide-stone-100">
               {state.data.history.map((shift) => {
@@ -226,7 +226,7 @@ export default function Shift() {
                           diff.eq(0) ? 'bg-brand-50 text-brand-700' : diff.gt(0) ? 'bg-amber-50 text-amber-800' : 'bg-red-50 text-brick'
                         }`}
                       >
-                        {diff.eq(0) ? 'مظبوطة' : diff.gt(0) ? `زيادة ${money(diff)}` : `عجز ${money(diff.abs())}`}
+                        {diff.eq(0) ? 'مضبوطة' : diff.gt(0) ? `زيادة ${money(diff)}` : `عجز ${money(diff.abs())}`}
                       </span>
                     </div>
                     <p className="mt-1 text-stone-500 tabular-nums">
@@ -281,7 +281,7 @@ function DrawerMovements() {
         note: '',
         business_date: todayIso(),
       });
-      session.toast(direction === 'out' ? 'اتسجل السحب من الخزنة' : 'اتسجل الإيداع في الخزنة');
+      session.toast(direction === 'out' ? 'سُجّل السحب من الخزنة' : 'سُجّل الإيداع في الخزنة');
       setAmount('');
       void reload();
     } catch (error) {
@@ -295,8 +295,8 @@ function DrawerMovements() {
     <section className="card mt-4 p-5">
       <h2 className="mb-1 font-bold">سحب وإيداع خزنة</h2>
       <p className="mb-4 text-sm leading-relaxed text-stone-500">
-        فلوس بتخرج أو تدخل الدرج مش بيع ولا مصروف: توريد للمالك، عهدة، أو المالك بيحط فلوس
-        في الدرج. بتتحسب في إقفال الوردية ومش بتأثر على الربح.
+        نقود تخرج من الدرج أو تدخله وليست بيعًا ولا مصروفًا: توريد للمالك، أو عهدة، أو نقود يضعها المالك
+        في الدرج. تُحسب في إقفال الوردية ولا تؤثر في الربح.
       </p>
       <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
         <div className="grid grid-cols-2 rounded-xl bg-stone-200/60 p-1 text-sm font-semibold">
@@ -324,12 +324,12 @@ function DrawerMovements() {
             <option>توريد للمالك</option>
             <option>عهدة</option>
             <option>إيداع من المالك</option>
-            <option>فكة للدرج</option>
+            <option>فئات نقدية صغيرة للدرج</option>
             <option>أخرى</option>
           </select>
         </Field>
         <button type="submit" className="btn-primary" disabled={busy}>
-          {busy ? 'جاري التسجيل…' : 'تسجيل'}
+          {busy ? 'جارٍ التسجيل…' : 'تسجيل'}
         </button>
       </form>
       {state.status === 'ready' && state.data.length > 0 && (
@@ -344,7 +344,7 @@ function DrawerMovements() {
                 {movement.direction === 'out' ? 'سحب' : 'إيداع'}
               </span>
               <span className="flex-1">
-                {movement.reason || 'بدون سبب'}
+                {movement.reason || 'دون سبب'}
                 <span className="block text-[13px] text-stone-400">
                   {movement.business_date} · {new Date(movement.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
                 </span>

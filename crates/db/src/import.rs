@@ -105,7 +105,7 @@ impl Db {
             let row_no = index + 1;
             let sku = row.sku.trim().to_string();
             if sku.is_empty() || row.name.trim().is_empty() || row.base_unit.trim().is_empty() {
-                result.fail(row_no, "الكود والاسم والوحدة الأساسية مطلوبين");
+                result.fail(row_no, "الرمز والاسم والوحدة الأساسية مطلوبة");
                 continue;
             }
             if !seen.insert(sku.to_lowercase()) {
@@ -164,7 +164,7 @@ impl Db {
             let kind = row.kind.trim().to_lowercase();
             let name = row.name.trim().to_string();
             if !matches!(kind.as_str(), "customer" | "supplier") || name.is_empty() {
-                result.fail(row_no, "النوع لازم customer أو supplier والاسم مطلوب");
+                result.fail(row_no, "يجب أن يكون النوع customer أو supplier والاسم مطلوب");
                 continue;
             }
             if !seen.insert((kind.clone(), name.to_lowercase())) {
@@ -221,7 +221,7 @@ impl Db {
     ) -> DbResult<()> {
         if row.quantity <= Decimal::ZERO || row.unit_cost < Decimal::ZERO {
             return Err(DbError::Validation(
-                "الكمية لازم تكون أكبر من صفر والتكلفة صفر أو أكتر".into(),
+                "يجب أن تكون الكمية أكبر من صفر والتكلفة صفرًا أو أكثر".into(),
             ));
         }
         let mut tx = self.pool.begin().await?;
@@ -235,12 +235,12 @@ impl Db {
         .await?;
         let (item_id, track_stock) = item.ok_or_else(|| {
             DbError::Validation(format!(
-                "صنف بالكود {} مش موجود، استورد الأصناف الأول",
+                "صنف بالرمز {} غير موجود، استورد الأصناف أولًا",
                 row.sku
             ))
         })?;
         if !track_stock {
-            return Err(DbError::Validation("الصنف ده بدون تتبع مخزون".into()));
+            return Err(DbError::Validation("هذا الصنف دون تتبع مخزون".into()));
         }
         sqlx::query(
             "INSERT INTO stock_positions (company_id, warehouse_id, item_id)
@@ -387,10 +387,10 @@ impl Db {
     ) -> DbResult<()> {
         let kind = row.kind.trim().to_lowercase();
         if !matches!(kind.as_str(), "customer" | "supplier") {
-            return Err(DbError::Validation("النوع لازم customer أو supplier".into()));
+            return Err(DbError::Validation("يجب أن يكون النوع customer أو supplier".into()));
         }
         if row.amount <= Decimal::ZERO {
-            return Err(DbError::Validation("المبلغ لازم يكون أكبر من صفر".into()));
+            return Err(DbError::Validation("يجب أن يكون المبلغ أكبر من صفر".into()));
         }
         let amount = row.amount.round_dp(2);
         let mut tx = self.pool.begin().await?;
@@ -406,7 +406,7 @@ impl Db {
         .await?;
         let party_id = party_id.ok_or_else(|| {
             DbError::Validation(format!(
-                "{} بالاسم {} مش موجود، استورد العملاء والموردين الأول",
+                "{} بالاسم {} غير موجود، استورد العملاء والموردون أولًا",
                 if kind == "customer" {
                     "عميل"
                 } else {

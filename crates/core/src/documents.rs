@@ -110,11 +110,11 @@ impl fmt::Display for PeriodError {
                 locked_through_day,
             } => write!(
                 f,
-                "cannot post on day {day}: period locked through day {locked_through_day}"
+                "لا يجوز التسجيل في اليوم {day}: الفترة مقفلة حتى اليوم {locked_through_day}"
             ),
             PeriodError::LockWouldMoveBackwards { current, requested } => write!(
                 f,
-                "period lock cannot move backwards from {current} to {requested}"
+                "لا يجوز أن يرجع قفل الفترة من {current} إلى {requested}"
             ),
         }
     }

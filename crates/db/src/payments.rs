@@ -49,7 +49,7 @@ impl Db {
     pub async fn post_payment(&self, input: &PostPayment) -> DbResult<PostedPayment> {
         if input.amount <= Decimal::ZERO {
             return Err(DbError::Validation(
-                "payment amount must be positive".into(),
+                "يجب أن يكون مبلغ السند موجبًا".into(),
             ));
         }
         let (expected_party_kind, expected_invoice_type, prefix) = match input.kind.as_str() {
@@ -57,27 +57,27 @@ impl Db {
             "payment" => ("supplier", "purchase", "PAY"),
             other => {
                 return Err(DbError::Validation(format!(
-                    "payment kind must be receipt or payment, got {other}"
+                    "يجب أن يكون نوع السند قبضًا أو صرفًا، والقيمة {other}"
                 )))
             }
         };
         if !["cash", "bank", "cheque"].contains(&input.method.as_str()) {
             return Err(DbError::Validation(format!(
-                "method must be cash/bank/cheque, got {}",
+                "يجب أن تكون الطريقة نقدية أو بنكية أو شيكًا، والقيمة {}",
                 input.method
             )));
         }
         let allocated_total: Decimal = input.allocations.iter().map(|a| a.amount).sum();
         if allocated_total > input.amount {
             return Err(DbError::Validation(format!(
-                "allocations {allocated_total} exceed payment amount {}",
+                "التخصيصات {allocated_total} تتجاوز مبلغ السند {}",
                 input.amount
             )));
         }
         for allocation in &input.allocations {
             if allocation.amount <= Decimal::ZERO {
                 return Err(DbError::Validation(
-                    "allocation amount must be positive".into(),
+                    "يجب أن يكون مبلغ التخصيص موجبًا".into(),
                 ));
             }
         }
@@ -91,7 +91,7 @@ impl Db {
                 .bind(input.party_id)
                 .fetch_optional(&mut *tx)
                 .await?
-                .ok_or(DbError::NotFound("party"))?;
+                .ok_or(DbError::NotFound("الطرف"))?;
         if party_kind != expected_party_kind {
             return Err(DbError::Validation(format!(
                 "{} party must be a {expected_party_kind}, got {party_kind}",
@@ -112,7 +112,7 @@ impl Db {
             .fetch_optional(&mut *tx)
             .await?;
             let (invoice_type, invoice_party, remaining, status) =
-                row.ok_or(DbError::NotFound("invoice"))?;
+                row.ok_or(DbError::NotFound("الفاتورة"))?;
             // Opening-balance documents are open items for both sides.
             if invoice_type != expected_invoice_type && invoice_type != "opening_balance" {
                 return Err(DbError::Validation(format!(
@@ -122,15 +122,15 @@ impl Db {
             }
             if invoice_party != Some(input.party_id) {
                 return Err(DbError::Validation(
-                    "invoice belongs to a different party".into(),
+                    "الفاتورة تخص طرفًا آخر".into(),
                 ));
             }
             if status != "posted" {
-                return Err(DbError::Validation("invoice is not posted".into()));
+                return Err(DbError::Validation("الفاتورة غير مسجلة".into()));
             }
             if allocation.amount > remaining {
                 return Err(DbError::Validation(format!(
-                    "allocation {} exceeds invoice remaining {remaining}",
+                    "التخصيص {} يتجاوز المتبقي من الفاتورة {remaining}",
                     allocation.amount
                 )));
             }

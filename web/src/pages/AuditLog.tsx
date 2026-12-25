@@ -42,7 +42,7 @@ const ACTION_LABEL: Record<string, string> = {
   'party.updated': 'تعديل عميل/مورد',
   'user.created': 'إنشاء مستخدم',
   'user.updated': 'تعديل مستخدم/صلاحيات',
-  'user.password_reset': 'تغيير كلمة سر مستخدم',
+  'user.password_reset': 'تغيير كلمة مرور مستخدم',
   'backup.created': 'نسخة احتياطية',
   'backup.restored': 'استرجاع نسخة احتياطية',
   'shift.opened': 'فتح وردية',
@@ -60,7 +60,7 @@ const INVOICE_TYPE_LABEL: Record<string, string> = {
 const ROLE_LABEL: Record<string, string> = {
   owner: 'مالك',
   admin: 'مدير',
-  cashier: 'كاشير',
+  cashier: 'أمين الصندوق',
   accountant: 'محاسب',
 };
 
@@ -73,7 +73,7 @@ function summarize(entry: AuditEntry): string {
     if (value !== null) parts.push(`${label} ${money(value)}`);
   };
   if (text('name')) parts.push(text('name')!);
-  if (text('sku')) parts.push(`كود ${text('sku')}`);
+  if (text('sku')) parts.push(`الرمز ${text('sku')}`);
   if (text('type')) parts.push(INVOICE_TYPE_LABEL[text('type')!] ?? text('type')!);
   if (text('kind')) parts.push(d.kind === 'receipt' ? 'قبض' : d.kind === 'payment' ? 'صرف' : String(d.kind));
   if (text('role')) parts.push(ROLE_LABEL[text('role')!] ?? text('role')!);
@@ -95,15 +95,15 @@ function summarize(entry: AuditEntry): string {
       .join('، ');
     if (changed) parts.push(changed);
   }
-  if (d.is_active === false) parts.push('اتعطّل');
+  if (d.is_active === false) parts.push('عُطّل');
   amount('total', 'الإجمالي');
   amount('amount', 'المبلغ');
-  amount('opening_cash', 'فتح الدرج بـ');
+  amount('opening_cash', 'رصيد فتح الدرج');
   amount('expected_cash', 'المتوقع');
   amount('counted_cash', 'المعدود');
   amount('difference', 'الفرق');
   amount('quantity', 'الكمية');
-  if (text('before') && text('counted')) parts.push(`كان ${text('before')} بقى ${text('counted')}`);
+  if (text('before') && text('counted')) parts.push(`كان ${text('before')} فأصبح ${text('counted')}`);
   if (text('note')) parts.push(text('note')!);
   if (text('action')) parts.push(text('action')!);
   if (text('state')) parts.push(text('state')!);
@@ -119,7 +119,7 @@ const FILTERS: Array<[string, string]> = [
   ['invoice.', 'فواتير وإلغاء'],
   ['drawer_movement.', 'خزنة'],
   ['item.', 'أصناف وأسعار'],
-  ['user.', 'مستخدمين وصلاحيات'],
+  ['user.', 'مستخدمون وصلاحيات'],
   ['shift.', 'ورديات'],
   ['expense.', 'مصروفات'],
   ['stock.', 'مخزون وجرد'],
@@ -158,7 +158,7 @@ export default function AuditLog() {
     <div>
       <PageHeader
         title="سجل النشاط"
-        subtitle="مين عمل إيه وامتى — الشاشة دي للمالك بس، وآخر 300 حركة في الفترة المختارة"
+        subtitle="من فعل ماذا ومتى — هذه الشاشة للمالك فقط، وآخر 300 حركة في الفترة المختارة"
       />
 
       <div className="card mb-4 flex flex-wrap items-end gap-3 p-4">
@@ -167,7 +167,7 @@ export default function AuditLog() {
           <input type="date" className="input !w-auto" value={from} onChange={(e) => setFrom(e.target.value)} />
         </label>
         <label className="block">
-          <span className="mb-1 block text-[13px] font-bold text-stone-500">لحد</span>
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">إلى</span>
           <input type="date" className="input !w-auto" value={to} onChange={(e) => setTo(e.target.value)} />
         </label>
         <label className="block">
@@ -193,7 +193,7 @@ export default function AuditLog() {
           </select>
         </label>
         <label className="block min-w-[200px] flex-1">
-          <span className="mb-1 block text-[13px] font-bold text-stone-500">دور في النتائج</span>
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">ابحث في النتائج</span>
           <input
             className="input"
             value={search}
@@ -209,7 +209,7 @@ export default function AuditLog() {
               setTo(todayIso());
             }}
           >
-            النهاردة
+            اليوم
           </button>
           <button
             className="btn-ghost !py-1.5 text-[13px]"
@@ -236,15 +236,15 @@ export default function AuditLog() {
       {state.status === 'error' && <ErrorBox message={state.message} onRetry={reload} />}
       {state.status === 'ready' &&
         (rows.length === 0 ? (
-          <Empty title="مفيش حركات في الفترة دي" />
+          <Empty title="لا توجد حركات في هذه الفترة" />
         ) : (
           <div className="card overflow-x-auto">
             <table className="w-full min-w-[760px]">
               <thead className="border-b border-stone-100 bg-stone-50/70">
                 <tr>
-                  <th className="th">امتى</th>
-                  <th className="th">مين</th>
-                  <th className="th">عمل إيه</th>
+                  <th className="th">متى</th>
+                  <th className="th">من</th>
+                  <th className="th">ماذا فعل</th>
                   <th className="th">التفاصيل</th>
                 </tr>
               </thead>

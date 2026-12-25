@@ -16,7 +16,7 @@ interface Expense {
   note: string;
 }
 
-const PRESETS = ['إيجار', 'كهرباء ومياه', 'مرتبات', 'نقل ومشاوير', 'صيانة', 'تسويق', 'أدوات ومستهلكات', 'أخرى'];
+const PRESETS = ['إيجار', 'كهرباء ومياه', 'رواتب', 'نقل وتنقلات', 'صيانة', 'تسويق', 'أدوات ومستهلكات', 'أخرى'];
 
 export default function Expenses() {
   const session = useSession();
@@ -41,7 +41,7 @@ export default function Expenses() {
     <div>
       <PageHeader
         title="المصروفات"
-        subtitle={`مصروفات الشهر ده لحد دلوقتي: ${money(monthTotal)} — وبتتخصم من صافي الربح في التقارير`}
+        subtitle={`مصروفات هذا الشهر حتى الآن: ${money(monthTotal)} — وتُخصم من صافي الربح في التقارير`}
         actions={
           <button className="btn-primary" onClick={() => setShowCreate(true)}>
             <Plus className="h-4 w-4" />
@@ -52,7 +52,7 @@ export default function Expenses() {
 
       {state.data.expenses.length === 0 ? (
         <div className="card">
-          <Empty title="لسه مفيش مصروفات مسجلة" hint="سجل الإيجار والكهرباء والمرتبات عشان صافي ربحك يبان صح" />
+          <Empty title="لا توجد مصروفات مسجلة بعد" hint="سجّل الإيجار والكهرباء والرواتب ليظهر صافي ربحك صحيحًا" />
         </div>
       ) : (
         <div className="card overflow-x-auto">
@@ -89,7 +89,7 @@ export default function Expenses() {
           onClose={() => setShowCreate(false)}
           onCreated={() => {
             setShowCreate(false);
-            session.toast('اتسجل المصروف');
+            session.toast('سُجّل المصروف');
             void reload();
           }}
         />
@@ -122,11 +122,11 @@ function CreateExpense({
     event.preventDefault();
     const finalCategory = category === 'أخرى' && customCategory.trim() ? customCategory.trim() : category;
     if (!amount || new Decimal(amount).lte(0)) {
-      setError('دخل مبلغ أكبر من صفر');
+      setError('أدخل مبلغًا أكبر من صفر');
       return;
     }
     if (settlement === 'credit' && !partyId) {
-      setError('اختار المورد اللي المصروف آجل عنده');
+      setError('اختر المورد الذي المصروف آجل عنده');
       return;
     }
     setBusy(true);
@@ -218,7 +218,7 @@ function CreateExpense({
         {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
         <div className="flex gap-2">
           <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? 'جاري الحفظ…' : 'تسجيل المصروف'}
+            {busy ? 'جارٍ الحفظ…' : 'تسجيل المصروف'}
           </button>
           <button type="button" className="btn-ghost" onClick={onClose}>إلغاء</button>
         </div>

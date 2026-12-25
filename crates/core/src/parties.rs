@@ -205,7 +205,7 @@ impl fmt::Display for PartyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PartyError::NegativeCreditLimit { limit } => {
-                write!(f, "credit limit cannot be negative, got {limit}")
+                write!(f, "لا يجوز أن يكون حد الائتمان سالبًا، والقيمة {limit}")
             }
         }
     }

@@ -62,7 +62,7 @@ export default function Installments() {
     setBusyId(installment.id);
     try {
       await post(`/installments/${installment.id}/pay`, { amount: null, business_date: todayIso() });
-      session.toast('اتسجل سداد القسط ودخل الدرج');
+      session.toast('سُجّل سداد القسط ودخل الدرج');
       void reload();
     } catch (error) {
       session.toast(error instanceof Error ? error.message : 'مشكلة في سداد القسط', 'error');
@@ -80,7 +80,7 @@ export default function Installments() {
     <div>
       <PageHeader
         title="الأقساط"
-        subtitle={`باقي أقساط بره: ${money(summary.remaining)}${summary.overdue ? ` — منها ${summary.overdue} قسط فات ميعاده` : ''}`}
+        subtitle={`إجمالي الأقساط المتبقية لدى العملاء: ${money(summary.remaining)}${summary.overdue ? ` — منها ${summary.overdue} قسط فات موعده` : ''}`}
         actions={
           <button className="btn-primary" onClick={() => setShowCreate(true)}>
             <Plus className="h-4 w-4" />
@@ -92,8 +92,8 @@ export default function Installments() {
       {state.data.plans.length === 0 ? (
         <div className="card">
           <Empty
-            title="لسه مفيش خطط تقسيط"
-            hint="قسّط حساب عميل على دفعات شهرية، والبرنامج يفكرك باللي فات ميعاده"
+            title="لا توجد خطط تقسيط بعد"
+            hint="قسّط حساب عميل على دفعات شهرية، وسيذكّرك البرنامج بما فات موعده"
           />
         </div>
       ) : (
@@ -118,23 +118,23 @@ export default function Installments() {
                     <span className="block font-bold">{plan.party_name}</span>
                     <span className="block text-[13px] text-stone-500">
                       إجمالي {money(plan.total)}
-                      {new Decimal(plan.down_payment).gt(0) && ` · مقدم ${money(plan.down_payment)}`}
+                      {new Decimal(plan.down_payment).gt(0) && ` · دفعة مقدمة ${money(plan.down_payment)}`}
                       {new Decimal(plan.interest_amount).gt(0) &&
-                        ` · فايدة ${money(plan.interest_amount)} (${plan.interest_percent}%)`}
+                        ` · فائدة ${money(plan.interest_amount)} (${plan.interest_percent}%)`}
                       {plan.note && ` · ${plan.note}`}
                     </span>
                   </span>
                   <span className="text-sm text-stone-500">
-                    اتدفع {paidCount} من {installments.length} قسط
+                    دُفع {paidCount} من {installments.length} قسط
                   </span>
                   {remaining.gt(0) ? (
                     <span className="rounded-full bg-amber-50 px-3 py-1 text-sm font-bold tabular-nums text-amber-800">
-                      باقي {money(remaining)}
-                      {next && ` · الجاي ${next.due_date}`}
+                      المتبقي {money(remaining)}
+                      {next && ` · التالي ${next.due_date}`}
                     </span>
                   ) : (
                     <span className="rounded-full bg-brand-50 px-3 py-1 text-sm font-bold text-brand-700">
-                      خلصت كلها
+                      اكتملت كلها
                     </span>
                   )}
                   <ChevronDown className={`h-5 w-5 text-stone-400 transition-transform ${expanded ? 'rotate-180' : ''}`} />
@@ -151,7 +151,7 @@ export default function Installments() {
                           <span className={`tabular-nums ${overdue ? 'font-bold text-brick' : 'text-stone-500'}`} dir="ltr">
                             {installment.due_date}
                           </span>
-                          {overdue && <span className="text-[13px] font-bold text-brick">فات ميعاده</span>}
+                          {overdue && <span className="text-[13px] font-bold text-brick">فات موعده</span>}
                           <span className="flex-1" />
                           <span className="font-bold tabular-nums">{money(installment.amount)}</span>
                           {done ? (
@@ -164,7 +164,7 @@ export default function Installments() {
                               disabled={busyId === installment.id}
                               onClick={() => void pay(installment)}
                             >
-                              {busyId === installment.id ? 'جاري التسجيل…' : `سداد ${money(left)}`}
+                              {busyId === installment.id ? 'جارٍ التسجيل…' : `سداد ${money(left)}`}
                             </button>
                           )}
                         </li>
@@ -184,7 +184,7 @@ export default function Installments() {
           onClose={() => setShowCreate(false)}
           onCreated={() => {
             setShowCreate(false);
-            session.toast('اتعملت خطة التقسيط');
+            session.toast('أُنشئت خطة التقسيط');
             void reload();
           }}
         />
@@ -226,7 +226,7 @@ function CreatePlan({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!partyId) {
-      setError('اختار العميل');
+      setError('اختر العميل');
       return;
     }
     setBusy(true);
@@ -262,39 +262,39 @@ function CreatePlan({
           </select>
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="المبلغ اللي هيتقسط">
+          <Field label="المبلغ الذي سيُقسَّط">
             <input className="input text-center font-bold" dir="ltr" type="number" min="0" step="any" required value={total} onChange={(e) => setTotal(e.target.value)} placeholder="0.00" />
           </Field>
-          <Field label="المقدم (بيتاخد نقدي دلوقتي)">
+          <Field label="الدفعة المقدمة (تُؤخذ نقدًا الآن)">
             <input className="input text-center" dir="ltr" type="number" min="0" step="any" value={downPayment} onChange={(e) => setDownPayment(e.target.value)} />
           </Field>
           <Field label="عدد الأقساط الشهرية">
             <input className="input text-center" dir="ltr" type="number" min="1" max="120" required value={count} onChange={(e) => setCount(e.target.value)} />
           </Field>
-          <Field label="فايدة % على الباقي (0 لو مفيش)">
+          <Field label="فائدة % على المتبقي (0 إن لم توجد)">
             <input className="input text-center" dir="ltr" type="number" min="0" step="any" value={interest} onChange={(e) => setInterest(e.target.value)} />
           </Field>
-          <Field label="ميعاد أول قسط">
+          <Field label="موعد أول قسط">
             <input className="input" type="date" required value={firstDue} onChange={(e) => setFirstDue(e.target.value)} />
           </Field>
           <Field label="ملحوظة (اختياري)">
-            <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: تقسيط موبايل" />
+            <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: تقسيط هاتف" />
           </Field>
         </div>
         {preview && (
           <p className="rounded-xl bg-paper px-4 py-3 text-sm font-semibold">
             القسط الشهري تقريبًا {money(preview.perInstallment)}
-            {preview.interestAmount.gt(0) && ` (منها فايدة إجمالي ${money(preview.interestAmount)})`}
+            {preview.interestAmount.gt(0) && ` (منها فائدة إجمالية ${money(preview.interestAmount)})`}
           </p>
         )}
         <p className="text-[13px] leading-relaxed text-stone-500">
-          المبلغ ده المفروض يكون على العميل أصلًا من بيع آجل. المقدم هيتسجل نقدي في الدرج،
-          وكل قسط تسدده بعد كده هيدخل الدرج ويقلل اللي على العميل.
+          يُفترض أن هذا المبلغ على العميل أصلًا من بيع آجل. ستُسجَّل الدفعة المقدمة نقدًا في الدرج،
+          وكل قسط تسدده بعد ذلك سيدخل الدرج ويقلل ما على العميل.
         </p>
         {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
         <div className="flex gap-2">
           <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? 'جاري الإنشاء…' : 'إنشاء الخطة'}
+            {busy ? 'جارٍ الإنشاء…' : 'إنشاء الخطة'}
           </button>
           <button type="button" className="btn-ghost" onClick={onClose}>إلغاء</button>
         </div>

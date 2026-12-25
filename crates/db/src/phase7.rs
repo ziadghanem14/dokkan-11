@@ -99,7 +99,7 @@ fn incoming_state(state: &str) -> DbResult<IncomingChequeState> {
         "cleared" => IncomingChequeState::Cleared,
         "bounced" => IncomingChequeState::Bounced,
         "postponed" => IncomingChequeState::Postponed,
-        other => return Err(DbError::Validation(format!("unknown cheque state {other}"))),
+        other => return Err(DbError::Validation(format!("حالة شيك غير معروفة: {other}"))),
     })
 }
 
@@ -118,7 +118,7 @@ fn outgoing_state(state: &str) -> DbResult<OutgoingChequeState> {
         "issued" => OutgoingChequeState::Issued,
         "paid" => OutgoingChequeState::Paid,
         "bounced" => OutgoingChequeState::Bounced,
-        other => return Err(DbError::Validation(format!("unknown cheque state {other}"))),
+        other => return Err(DbError::Validation(format!("حالة شيك غير معروفة: {other}"))),
     })
 }
 
@@ -189,7 +189,7 @@ impl Db {
         }
         if new.amount <= Decimal::ZERO {
             return Err(DbError::Validation(
-                "مبلغ المصروف لازم يكون أكبر من صفر".into(),
+                "يجب أن يكون مبلغ المصروف أكبر من صفر".into(),
             ));
         }
         let settlement = match new.settlement.as_str() {
@@ -197,12 +197,12 @@ impl Db {
             "credit" => Settlement::Credit,
             other => {
                 return Err(DbError::Validation(format!(
-                    "settlement must be cash or credit, got {other}"
+                    "يجب أن يكون السداد نقديًا أو آجلًا، والقيمة {other}"
                 )))
             }
         };
         if settlement == Settlement::Credit && new.party_id.is_none() {
-            return Err(DbError::Validation("المصروف الآجل لازم يتربط بمورد".into()));
+            return Err(DbError::Validation("يجب ربط المصروف الآجل بمورد".into()));
         }
 
         let mut tx = self.pool.begin().await?;
@@ -218,10 +218,10 @@ impl Db {
                 Some("supplier") => {}
                 Some(_) => {
                     return Err(DbError::Validation(
-                        "المصروف الآجل يتربط بمورد مش عميل".into(),
+                        "يُربط المصروف الآجل بمورد لا بعميل".into(),
                     ))
                 }
-                None => return Err(DbError::NotFound("party")),
+                None => return Err(DbError::NotFound("الطرف")),
             }
         }
 
@@ -285,7 +285,7 @@ impl Db {
         .bind(expense_id)
         .fetch_optional(&self.pool)
         .await?
-        .ok_or(DbError::NotFound("expense"))
+        .ok_or(DbError::NotFound("المصروف"))
     }
 
     pub async fn list_expenses(
@@ -320,7 +320,7 @@ impl Db {
     ) -> DbResult<Cheque> {
         if new.amount <= Decimal::ZERO {
             return Err(DbError::Validation(
-                "مبلغ الشيك لازم يكون أكبر من صفر".into(),
+                "يجب أن يكون مبلغ الشيك أكبر من صفر".into(),
             ));
         }
         let expected_kind = match new.direction.as_str() {
@@ -328,7 +328,7 @@ impl Db {
             "out" => "supplier",
             other => {
                 return Err(DbError::Validation(format!(
-                    "direction must be in or out, got {other}"
+                    "يجب أن يكون الاتجاه واردًا أو صادرًا، والقيمة {other}"
                 )))
             }
         };
@@ -350,7 +350,7 @@ impl Db {
                     "الشيك الصادر يكون لمورد".into()
                 }))
             }
-            None => return Err(DbError::NotFound("party")),
+            None => return Err(DbError::NotFound("الطرف")),
         }
 
         let party = PartyId(new.party_id.as_u128());
@@ -431,7 +431,7 @@ impl Db {
         .bind(cheque_id)
         .fetch_optional(&self.pool)
         .await?
-        .ok_or(DbError::NotFound("cheque"))
+        .ok_or(DbError::NotFound("الشيك"))
     }
 
     pub async fn list_cheques(
@@ -477,7 +477,7 @@ impl Db {
         .bind(cheque_id)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or(DbError::NotFound("cheque"))?;
+        .ok_or(DbError::NotFound("الشيك"))?;
 
         let party = PartyId(row.party_id.as_u128());
         let due_day = row
@@ -502,7 +502,7 @@ impl Db {
                 "postpone" => {
                     let due = transition
                         .due_date
-                        .ok_or_else(|| DbError::Validation("اختار تاريخ الاستحقاق الجديد".into()))?;
+                        .ok_or_else(|| DbError::Validation("اختر تاريخ الاستحقاق الجديد".into()))?;
                     cheque
                         .postpone(due.signed_duration_since(NaiveDate::default()).num_days())
                         .map_err(|e| DbError::Validation(e.to_string()))?;
@@ -521,7 +521,7 @@ impl Db {
                 ),
                 other => {
                     return Err(DbError::Validation(format!(
-                        "action {other} not valid for an incoming cheque"
+                        "الإجراء {other} غير صالح لشيك وارد"
                     )))
                 }
             };
@@ -546,7 +546,7 @@ impl Db {
                 ),
                 other => {
                     return Err(DbError::Validation(format!(
-                        "action {other} not valid for an outgoing cheque"
+                        "الإجراء {other} غير صالح لشيك صادر"
                     )))
                 }
             };
@@ -604,7 +604,7 @@ impl Db {
     ) -> DbResult<Shift> {
         if open.opening_cash < Decimal::ZERO {
             return Err(DbError::Validation(
-                "رصيد بداية الوردية ماينفعش يكون سالب".into(),
+                "لا يجوز أن يكون رصيد بداية الوردية سالبًا".into(),
             ));
         }
         sqlx::query_as::<_, Shift>(
@@ -620,7 +620,7 @@ impl Db {
         .await
         .map_err(|e| match DbError::map_conflict(e) {
             DbError::Conflict(_) => {
-                DbError::Validation("في وردية مفتوحة أصلًا على الفرع ده، اقفلها الأول".into())
+                DbError::Validation("توجد وردية مفتوحة أصلًا في هذا الفرع، أغلقها أولًا".into())
             }
             other => other,
         })
@@ -697,7 +697,7 @@ impl Db {
     ) -> DbResult<Shift> {
         if close.counted_cash < Decimal::ZERO {
             return Err(DbError::Validation(
-                "المبلغ المعدود ماينفعش يكون سالب".into(),
+                "لا يجوز أن يكون المبلغ المعدود سالبًا".into(),
             ));
         }
         let shift = sqlx::query_as::<_, Shift>(
@@ -707,7 +707,7 @@ impl Db {
         .bind(shift_id)
         .fetch_optional(&self.pool)
         .await?
-        .ok_or(DbError::NotFound("open shift"))?;
+        .ok_or(DbError::NotFound("وردية مفتوحة"))?;
         let closed_at = Utc::now();
         let movements = self
             .cash_movements(company_id, shift.opened_at, Some(closed_at))
@@ -731,7 +731,7 @@ impl Db {
         .bind(closed_at)
         .fetch_optional(&self.pool)
         .await?
-        .ok_or(DbError::NotFound("open shift"))
+        .ok_or(DbError::NotFound("وردية مفتوحة"))
     }
 
     pub async fn list_shifts(&self, company_id: Uuid, branch_id: Uuid) -> DbResult<Vec<Shift>> {
@@ -815,7 +815,7 @@ impl Db {
 
         if new.count == 0 || new.count > 120 {
             return Err(DbError::Validation(
-                "عدد الأقساط لازم يكون من 1 لـ 120".into(),
+                "يجب أن يكون عدد الأقساط من 1 إلى 120".into(),
             ));
         }
         let first_due_day = new
@@ -844,8 +844,8 @@ impl Db {
                 .await?;
         match kind.as_deref() {
             Some("customer") => {}
-            Some(_) => return Err(DbError::Validation("التقسيط للعملاء بس".into())),
-            None => return Err(DbError::NotFound("party")),
+            Some(_) => return Err(DbError::Validation("التقسيط للعملاء فقط".into())),
+            None => return Err(DbError::NotFound("الطرف")),
         }
 
         let plan_id = Uuid::now_v7();
@@ -939,7 +939,7 @@ impl Db {
         .bind(plan_id)
         .fetch_optional(&self.pool)
         .await?
-        .ok_or(DbError::NotFound("installment plan"))?;
+        .ok_or(DbError::NotFound("خطة التقسيط"))?;
         let installments = sqlx::query_as::<_, InstallmentRow>(
             "SELECT id, plan_id, sequence, due_date, amount, paid_amount, paid_at
                FROM installments WHERE company_id = $1 AND plan_id = $2 ORDER BY sequence",
@@ -995,15 +995,15 @@ impl Db {
         .bind(installment_id)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or(DbError::NotFound("installment"))?;
+        .ok_or(DbError::NotFound("القسط"))?;
         let remaining = row.amount - row.paid_amount;
         if remaining <= Decimal::ZERO {
-            return Err(DbError::Validation("القسط ده مدفوع بالكامل أصلًا".into()));
+            return Err(DbError::Validation("هذا القسط مدفوع بالكامل أصلًا".into()));
         }
         let amount = pay.amount.unwrap_or(remaining);
         if amount <= Decimal::ZERO || amount > remaining {
             return Err(DbError::Validation(format!(
-                "المبلغ لازم يكون أكبر من صفر ومايزيدش عن الباقي {remaining}"
+                "يجب أن يكون المبلغ أكبر من صفر وألا يزيد على المتبقي {remaining}"
             )));
         }
         let fully_paid = row.paid_amount + amount >= row.amount;
@@ -1126,10 +1126,10 @@ impl Db {
     ) -> DbResult<DrawerMovement> {
         use dokkan_core::accounting::{Account, JournalLine};
         if new.amount <= Decimal::ZERO {
-            return Err(DbError::Validation("المبلغ لازم يكون أكبر من صفر".into()));
+            return Err(DbError::Validation("يجب أن يكون المبلغ أكبر من صفر".into()));
         }
         if !matches!(new.direction.as_str(), "in" | "out") {
-            return Err(DbError::Validation("direction must be in or out".into()));
+            return Err(DbError::Validation("يجب أن يكون الاتجاه واردًا أو صادرًا".into()));
         }
         let mut tx = self.pool.begin().await?;
         check_period_lock(&mut tx, company_id, new.business_date).await?;
@@ -1230,7 +1230,7 @@ impl Db {
 
         if adjustment.counted_quantity < Decimal::ZERO {
             return Err(DbError::Validation(
-                "الكمية المعدودة ماينفعش تكون سالبة".into(),
+                "لا يجوز أن تكون الكمية المعدودة سالبة".into(),
             ));
         }
         let mut tx = self.pool.begin().await?;
@@ -1242,7 +1242,7 @@ impl Db {
         .bind(adjustment.item_id)
         .fetch_optional(&mut *tx)
         .await?;
-        let item_name = item_name.ok_or(DbError::NotFound("tracked item"))?;
+        let item_name = item_name.ok_or(DbError::NotFound("صنف متتبع المخزون"))?;
 
         sqlx::query(
             "INSERT INTO stock_positions (company_id, warehouse_id, item_id)
@@ -1265,7 +1265,7 @@ impl Db {
         let difference = adjustment.counted_quantity - before;
         if difference == Decimal::ZERO {
             return Err(DbError::Validation(format!(
-                "العد مطابق للرصيد ({before})، مفيش تسوية تتعمل"
+                "العدّ مطابق للرصيد ({before})، ولا توجد تسوية تُجرى"
             )));
         }
 
@@ -1393,11 +1393,11 @@ impl Db {
 
         if transfer.quantity <= Decimal::ZERO {
             return Err(DbError::Validation(
-                "كمية التحويل لازم تكون أكبر من صفر".into(),
+                "يجب أن تكون كمية التحويل أكبر من صفر".into(),
             ));
         }
         if transfer.from_warehouse_id == transfer.to_warehouse_id {
-            return Err(DbError::Validation("اختار مخزن تاني للتحويل ليه".into()));
+            return Err(DbError::Validation("اختر مخزنًا آخر للتحويل إليه".into()));
         }
         let mut tx = self.pool.begin().await?;
         check_period_lock(&mut tx, company_id, transfer.business_date).await?;
@@ -1431,7 +1431,7 @@ impl Db {
         let (from_quantity, from_cost) = positions[&transfer.from_warehouse_id];
         if from_quantity < transfer.quantity {
             return Err(DbError::Validation(format!(
-                "المتاح في المخزن {from_quantity} بس، ماينفعش تحوّل {}",
+                "المتاح في المخزن {from_quantity} فقط، ولا يجوز تحويل {}",
                 transfer.quantity
             )));
         }

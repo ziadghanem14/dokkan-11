@@ -243,6 +243,12 @@ pub struct User {
     pub permissions: serde_json::Value,
     #[serde(skip_serializing)]
     pub password_hash: String,
+    #[serde(skip_serializing)]
+    pub pin_hash: Option<String>,
+    #[serde(skip_serializing)]
+    pub pin_attempts: i32,
+    #[serde(skip_serializing)]
+    pub pin_locked_until: Option<DateTime<Utc>>,
     pub role: String,
     pub is_active: bool,
     pub created_at: DateTime<Utc>,

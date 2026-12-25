@@ -34,10 +34,10 @@ impl fmt::Display for ChequeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ChequeError::NonPositiveAmount { amount } => {
-                write!(f, "cheque amount must be positive, got {amount}")
+                write!(f, "يجب أن يكون مبلغ الشيك موجبًا، والقيمة {amount}")
             }
             ChequeError::InvalidTransition { from, to } => {
-                write!(f, "cheque cannot move from {from} to {to}")
+                write!(f, "لا يجوز انتقال الشيك من {from} إلى {to}")
             }
             ChequeError::Accounting(e) => write!(f, "{e}"),
         }
@@ -254,18 +254,18 @@ impl fmt::Display for InstallmentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             InstallmentError::NonPositiveTotal { total } => {
-                write!(f, "installment total must be positive, got {total}")
+                write!(f, "يجب أن يكون إجمالي التقسيط موجبًا، والقيمة {total}")
             }
             InstallmentError::DownPaymentExceedsTotal {
                 down_payment,
                 total,
-            } => write!(f, "down payment {down_payment} exceeds total {total}"),
-            InstallmentError::ZeroCount => write!(f, "installment count cannot be zero"),
+            } => write!(f, "الدفعة المقدمة {down_payment} تتجاوز الإجمالي {total}"),
+            InstallmentError::ZeroCount => write!(f, "لا يجوز أن يكون عدد الأقساط صفرًا"),
             InstallmentError::NegativeInterest { percent } => {
-                write!(f, "interest percent cannot be negative, got {percent}")
+                write!(f, "لا يجوز أن تكون نسبة الفائدة سالبة، والقيمة {percent}")
             }
             InstallmentError::NonPositiveInterval { interval_days } => {
-                write!(f, "interval must be positive days, got {interval_days}")
+                write!(f, "يجب أن يكون الفاصل أيامًا موجبة، والقيمة {interval_days}")
             }
         }
     }

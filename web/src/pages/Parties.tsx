@@ -39,8 +39,8 @@ export default function Parties() {
   return (
     <div>
       <PageHeader
-        title="العملاء والموردين"
-        subtitle="الأرصدة طالعة من القيود المحاسبية مباشرة"
+        title="العملاء والموردون"
+        subtitle="تأتي الأرصدة من القيود المحاسبية مباشرة"
         actions={
           <button className="btn-primary" onClick={() => setShowCreate(true)}>
             <Plus className="h-4 w-4" />
@@ -70,7 +70,7 @@ export default function Parties() {
           <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
           <input
             className="input !ps-9"
-            placeholder="دور بالاسم أو التليفون…"
+            placeholder="ابحث بالاسم أو الهاتف…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -82,7 +82,7 @@ export default function Parties() {
       {state.status === 'ready' &&
         (filtered.length === 0 ? (
           <div className="card">
-            <Empty title={`لسه مفيش ${kindLabel}`} hint="ضيف أول واحد عشان تقدر تبيع أو تشتري بالآجل" />
+            <Empty title={`لا يوجد ${kindLabel} بعد`} hint="أضف أول واحد لتتمكن من البيع أو الشراء بالآجل" />
           </div>
         ) : (
           <div className="card overflow-x-auto">
@@ -90,10 +90,10 @@ export default function Parties() {
               <thead className="border-b border-stone-100 bg-stone-50/70">
                 <tr>
                   <th className="th">الاسم</th>
-                  <th className="th">التليفون</th>
+                  <th className="th">الهاتف</th>
                   <th className="th">الرقم الضريبي</th>
                   <th className="th">حد الائتمان</th>
-                  <th className="th">{kind === 'customer' ? 'عليه' : 'ليه عندنا'}</th>
+                  <th className="th">{kind === 'customer' ? 'عليه' : 'له عندنا'}</th>
                   <th className="th" />
                 </tr>
               </thead>
@@ -105,7 +105,7 @@ export default function Parties() {
                       <td className="td font-semibold">
                         {party.name}
                         {!party.is_active && (
-                          <span className="ms-2 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطل</span>
+                          <span className="ms-2 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطّل</span>
                         )}
                       </td>
                       <td className="td text-stone-500" dir="ltr">
@@ -117,7 +117,7 @@ export default function Parties() {
                       <td className="td">
                         {party.credit_limit
                           ? `${money(party.credit_limit)} (${party.credit_policy === 'block' ? 'منع' : 'تحذير'})`
-                          : 'بدون حد'}
+                          : 'دون حد'}
                       </td>
                       <td className={`td font-bold ${balance.gt(0) ? 'text-brick' : 'text-stone-500'}`}>
                         {money(balance)}
@@ -145,9 +145,9 @@ export default function Parties() {
                                 party.phone,
                                 balance.gt(0)
                                   ? kind === 'customer'
-                                    ? `أهلًا ${party.name}، بنفكرك إن باقي حسابك عندنا ${money(balance)}. شكرًا لتعاملك معنا.`
-                                    : `أهلًا ${party.name}، بنأكد إن باقي حسابكم عندنا ${money(balance)}.`
-                                  : `أهلًا ${party.name}، حسابك عندنا مظبوط ومفيش باقي. شكرًا لتعاملك معنا.`,
+                                    ? `مرحبًا ${party.name}، نذكّرك بأن المتبقي من حسابك عندنا ${money(balance)}. شكرًا لتعاملك معنا.`
+                                    : `مرحبًا ${party.name}، نؤكد أن المتبقي من حسابكم عندنا ${money(balance)}.`
+                                  : `مرحبًا ${party.name}، حسابك عندنا مضبوط ولا يوجد مبلغ متبقٍّ. شكرًا لتعاملك معنا.`,
                               )}
                               target="_blank"
                               rel="noreferrer"
@@ -173,7 +173,7 @@ export default function Parties() {
           onClose={() => setEditing(null)}
           onCreated={() => {
             setEditing(null);
-            session.toast('اتحفظ التعديل');
+            session.toast('حُفظ التعديل');
             void reload();
           }}
         />
@@ -184,7 +184,7 @@ export default function Parties() {
           onClose={() => setShowCreate(false)}
           onCreated={() => {
             setShowCreate(false);
-            session.toast(kind === 'customer' ? 'اتضاف العميل' : 'اتضاف المورد');
+            session.toast(kind === 'customer' ? 'أُضيف العميل' : 'أُضيف المورد');
             void reload();
           }}
         />
@@ -252,18 +252,18 @@ function CreateParty({
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} required />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="التليفون">
+          <Field label="الهاتف">
             <input className="input" dir="ltr" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="01…" />
           </Field>
           <Field label="الرقم الضريبي">
             <input className="input" dir="ltr" value={taxId} onChange={(e) => setTaxId(e.target.value)} />
           </Field>
           <Field label="حد الائتمان (اختياري)">
-            <input className="input" type="number" min="0" step="any" value={creditLimit} onChange={(e) => setCreditLimit(e.target.value)} placeholder="بدون حد" />
+            <input className="input" type="number" min="0" step="any" value={creditLimit} onChange={(e) => setCreditLimit(e.target.value)} placeholder="دون حد" />
           </Field>
           <Field label="عند تجاوز الحد">
             <select className="input" value={creditPolicy} onChange={(e) => setCreditPolicy(e.target.value as 'warn' | 'block')}>
-              <option value="warn">تحذير بس</option>
+              <option value="warn">تحذير فقط</option>
               <option value="block">منع البيع</option>
             </select>
           </Field>
@@ -271,13 +271,13 @@ function CreateParty({
         {existing && (
           <label className="flex items-center gap-2 text-sm font-medium">
             <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} className="h-4 w-4 accent-brand-700" />
-            نشط (شيل العلامة لتعطيله من قوائم البيع والشراء)
+            نشط (أزل العلامة لتعطيله من قوائم البيع والشراء)
           </label>
         )}
         {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
         <div className="flex gap-2">
           <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? 'جاري الحفظ…' : existing ? 'حفظ التعديل' : 'حفظ'}
+            {busy ? 'جارٍ الحفظ…' : existing ? 'حفظ التعديل' : 'حفظ'}
           </button>
           <button type="button" className="btn-ghost" onClick={onClose}>
             إلغاء

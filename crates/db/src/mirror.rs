@@ -96,7 +96,7 @@ impl Db {
             .await?;
         if existing.iter().any(|id| *id != snapshot.company_id) {
             return Err(DbError::Validation(
-                "السيرفر الأونلاين عليه شركة مختلفة، المزامنة اترفضت عشان البيانات ما تختلطش"
+                "على الخادم عبر الإنترنت شركة مختلفة، ورُفضت المزامنة حتى لا تختلط البيانات"
                     .to_string(),
             ));
         }

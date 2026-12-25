@@ -318,17 +318,17 @@ impl Db {
     ) -> DbResult<Vec<AnalysisRow>> {
         if !matches!(invoice_type, "sale" | "purchase") {
             return Err(DbError::Validation(
-                "invoice_type must be sale or purchase".into(),
+                "يجب أن يكون نوع الفاتورة بيعًا أو شراءً".into(),
             ));
         }
         let group_expr = match group_by {
             "day" => "i.business_date::text",
             "item" => "COALESCE(it.name, l.description)",
-            "party" => "COALESCE(p.name, 'نقدي بدون طرف')",
-            "rep" => "COALESCE(i.sales_rep, 'بدون مندوب')",
+            "party" => "COALESCE(p.name, 'نقدي دون طرف')",
+            "rep" => "COALESCE(i.sales_rep, 'دون مندوب')",
             _ => {
                 return Err(DbError::Validation(
-                    "group_by must be day, item, party, or rep".into(),
+                    "يجب أن يكون التجميع حسب اليوم أو الصنف أو الطرف أو المندوب".into(),
                 ))
             }
         };
@@ -435,7 +435,7 @@ impl Db {
         .fetch_all(&self.pool)
         .await
         .map_err(|e| match e {
-            sqlx::Error::RowNotFound => DbError::NotFound("journal"),
+            sqlx::Error::RowNotFound => DbError::NotFound("القيد"),
             other => DbError::Sqlx(other),
         })?;
         Ok(rows)

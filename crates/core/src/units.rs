@@ -66,19 +66,19 @@ pub enum UnitError {
 impl fmt::Display for UnitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            UnitError::EmptyUnitSet => write!(f, "item has no units"),
-            UnitError::NoBaseUnit => write!(f, "item needs exactly one base unit (factor 1)"),
-            UnitError::MultipleBaseUnits => write!(f, "item has more than one base unit"),
+            UnitError::EmptyUnitSet => write!(f, "الصنف دون وحدات"),
+            UnitError::NoBaseUnit => write!(f, "يحتاج الصنف إلى وحدة أساسية واحدة بالضبط (عاملها 1)"),
+            UnitError::MultipleBaseUnits => write!(f, "للصنف أكثر من وحدة أساسية"),
             UnitError::NonPositiveFactor { unit, factor } => {
-                write!(f, "unit {unit} factor must be positive, got {factor}")
+                write!(f, "يجب أن يكون عامل الوحدة {unit} موجبًا، والقيمة {factor}")
             }
-            UnitError::DuplicateUnitName { name } => write!(f, "duplicate unit name {name}"),
+            UnitError::DuplicateUnitName { name } => write!(f, "اسم وحدة مكرر: {name}"),
             UnitError::DuplicateBarcode { barcode } => {
-                write!(f, "duplicate barcode {barcode}")
+                write!(f, "رمز شريطي مكرر: {barcode}")
             }
-            UnitError::UnknownUnit { name } => write!(f, "unknown unit {name}"),
+            UnitError::UnknownUnit { name } => write!(f, "وحدة غير معروفة: {name}"),
             UnitError::NegativePrice { unit } => {
-                write!(f, "unit {unit} selling price cannot be negative")
+                write!(f, "لا يجوز أن يكون سعر بيع الوحدة {unit} سالبًا")
             }
         }
     }

@@ -71,14 +71,14 @@ impl Db {
     pub async fn create_party(&self, company_id: Uuid, new: &NewParty) -> DbResult<Party> {
         if new.kind != "customer" && new.kind != "supplier" {
             return Err(DbError::Validation(format!(
-                "party kind must be customer or supplier, got {}",
+                "يجب أن يكون نوع الطرف customer أو supplier، والقيمة {}",
                 new.kind
             )));
         }
         let credit_policy = new.credit_policy.as_deref().unwrap_or("warn");
         if credit_policy != "warn" && credit_policy != "block" {
             return Err(DbError::Validation(format!(
-                "credit_policy must be warn or block, got {credit_policy}"
+                "يجب أن تكون سياسة الائتمان warn أو block، والقيمة {credit_policy}"
             )));
         }
         dokkan_core::parties::validate_credit_limit(new.credit_limit)
@@ -107,7 +107,7 @@ impl Db {
             .bind(party_id)
             .fetch_optional(&self.pool)
             .await?
-            .ok_or(DbError::NotFound("party"))
+            .ok_or(DbError::NotFound("الطرف"))
     }
 
     pub async fn list_parties(&self, company_id: Uuid, kind: Option<&str>) -> DbResult<Vec<Party>> {
@@ -158,14 +158,14 @@ impl Db {
         let validated = ItemUnits::new(core_units)?;
         if validated.base_unit().name != base_unit_name {
             return Err(DbError::Validation(format!(
-                "base unit is {} but base_unit_name is {base_unit_name}",
+                "الوحدة الأساسية هي {} لكن اسم الوحدة الأساسية {base_unit_name}",
                 validated.base_unit().name
             )));
         }
         for unit in &units_input {
             if unit.is_base != (unit.factor_to_base == Decimal::ONE) {
                 return Err(DbError::Validation(format!(
-                    "unit {} is_base flag does not match its factor",
+                    "علامة الوحدة الأساسية للوحدة {} لا تطابق عاملها",
                     unit.name
                 )));
             }
@@ -224,10 +224,10 @@ impl Db {
         update: &UpdateItem,
     ) -> DbResult<ItemDetail> {
         if update.name.trim().is_empty() {
-            return Err(DbError::Validation("item name is required".into()));
+            return Err(DbError::Validation("اسم الصنف مطلوب".into()));
         }
         if update.tax_rate_percent < Decimal::ZERO {
-            return Err(DbError::Validation("tax rate cannot be negative".into()));
+            return Err(DbError::Validation("لا يجوز أن تكون نسبة الضريبة سالبة".into()));
         }
         let existing = self.get_item(company_id, item_id).await?;
         // Existing units keep name+factor (invoice lines reference them);
@@ -236,7 +236,7 @@ impl Db {
             match update.units.iter().find(|u| u.name == old.name) {
                 None => {
                     return Err(DbError::Validation(format!(
-                        "unit {} already exists and cannot be removed",
+                        "الوحدة {} موجودة أصلًا ولا يجوز حذفها",
                         old.name
                     )))
                 }
@@ -244,7 +244,7 @@ impl Db {
                     if new.factor_to_base != old.factor_to_base || new.is_base != old.is_base =>
                 {
                     return Err(DbError::Validation(format!(
-                        "unit {} factor cannot change after creation",
+                        "لا يجوز تغيير عامل الوحدة {} بعد إنشائها",
                         old.name
                     )))
                 }
@@ -268,7 +268,7 @@ impl Db {
         let validated = ItemUnits::new(core_units)?;
         if validated.base_unit().name != existing.item.base_unit_name {
             return Err(DbError::Validation(
-                "base unit cannot change after creation".into(),
+                "لا يجوز تغيير الوحدة الأساسية بعد إنشائها".into(),
             ));
         }
 
@@ -332,7 +332,7 @@ impl Db {
                 .bind(item_id)
                 .fetch_optional(&self.pool)
                 .await?
-                .ok_or(DbError::NotFound("item"))?;
+                .ok_or(DbError::NotFound("الصنف"))?;
         let units = sqlx::query_as::<_, ItemUnit>(
             "SELECT * FROM item_units WHERE company_id = $1 AND item_id = $2 ORDER BY factor_to_base",
         )
@@ -371,7 +371,7 @@ impl Db {
         price: Decimal,
     ) -> DbResult<()> {
         if price < Decimal::ZERO {
-            return Err(DbError::Validation("price cannot be negative".into()));
+            return Err(DbError::Validation("لا يجوز أن يكون السعر سالبًا".into()));
         }
         sqlx::query(
             "INSERT INTO item_prices (company_id, item_id, list_type, price)
@@ -396,7 +396,7 @@ impl Db {
         price: Decimal,
     ) -> DbResult<()> {
         if price < Decimal::ZERO {
-            return Err(DbError::Validation("price cannot be negative".into()));
+            return Err(DbError::Validation("لا يجوز أن يكون السعر سالبًا".into()));
         }
         sqlx::query(
             "INSERT INTO customer_prices (company_id, item_id, party_id, price)
@@ -437,12 +437,12 @@ impl Db {
         update: &UpdateParty,
     ) -> DbResult<Party> {
         if update.name.trim().is_empty() {
-            return Err(DbError::Validation("party name is required".into()));
+            return Err(DbError::Validation("اسم الطرف مطلوب".into()));
         }
         let credit_policy = update.credit_policy.as_deref().unwrap_or("warn");
         if credit_policy != "warn" && credit_policy != "block" {
             return Err(DbError::Validation(format!(
-                "credit_policy must be warn or block, got {credit_policy}"
+                "يجب أن تكون سياسة الائتمان warn أو block، والقيمة {credit_policy}"
             )));
         }
         dokkan_core::parties::validate_credit_limit(update.credit_limit)
@@ -463,7 +463,7 @@ impl Db {
         .fetch_optional(&self.pool)
         .await
         .map_err(DbError::map_conflict)?
-        .ok_or(DbError::NotFound("party"))
+        .ok_or(DbError::NotFound("الطرف"))
     }
 
     /// Active tracked items at or below their minimum stock level.

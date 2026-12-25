@@ -25,32 +25,32 @@ interface KindSpec {
 const KINDS: Record<ImportKind, KindSpec> = {
   items: {
     label: 'أصناف',
-    hint: 'الكود المكرر بيتم تخطيه، فتقدر تعيد الاستيراد بأمان بعد تصليح الأخطاء',
+    hint: 'يُتخطّى الرمز المكرر، فيمكنك إعادة الاستيراد بأمان بعد تصحيح الأخطاء',
     endpoint: '/import/items',
     columns: [
-      { key: 'sku', label: 'الكود', type: 'text', required: true },
+      { key: 'sku', label: 'الرمز', type: 'text', required: true },
       { key: 'name', label: 'الاسم', type: 'text', required: true },
       { key: 'base_unit', label: 'الوحدة الأساسية', type: 'text', required: true },
       { key: 'selling_price', label: 'سعر البيع', type: 'number' },
-      { key: 'barcode', label: 'الباركود', type: 'text' },
+      { key: 'barcode', label: 'الرمز الشريطي', type: 'text' },
       { key: 'big_unit', label: 'وحدة كبيرة', type: 'text' },
       { key: 'big_factor', label: 'عامل الوحدة الكبيرة', type: 'number' },
       { key: 'big_price', label: 'سعر الوحدة الكبيرة', type: 'number' },
-      { key: 'big_barcode', label: 'باركود الوحدة الكبيرة', type: 'text' },
+      { key: 'big_barcode', label: 'الرمز الشريطي للوحدة الكبيرة', type: 'text' },
     ],
     template:
       'sku,name,base_unit,selling_price,barcode,tax_rate_percent,price_includes_tax,big_unit,big_factor,big_price,big_barcode\n' +
       'SUG-1KG,سكر أبيض 1 كجم,قطعة,45,6221001001,14,no,كرتونة,12,510,6221001012\n' +
-      'RICE-5KG,أرز مصري 5 كجم,شوال,210,6221002001,14,no,,,,\n',
+      'RICE-5KG,أرز مصري 5 كجم,عبوة كبيرة,210,6221002001,14,no,,,,\n',
   },
   parties: {
-    label: 'عملاء وموردين',
-    hint: 'النوع customer للعميل وsupplier للمورد، والتكرار بالاسم والنوع بيتم تخطيه',
+    label: 'عملاء وموردون',
+    hint: 'النوع customer للعميل وsupplier للمورد، ويُتخطّى التكرار بالاسم والنوع',
     endpoint: '/import/parties',
     columns: [
       { key: 'kind', label: 'النوع', type: 'text', required: true },
       { key: 'name', label: 'الاسم', type: 'text', required: true },
-      { key: 'phone', label: 'التليفون', type: 'text' },
+      { key: 'phone', label: 'الهاتف', type: 'text' },
       { key: 'tax_id', label: 'الرقم الضريبي', type: 'text' },
       { key: 'credit_limit', label: 'حد الائتمان', type: 'number' },
     ],
@@ -61,10 +61,10 @@ const KINDS: Record<ImportKind, KindSpec> = {
   },
   'opening-stock': {
     label: 'مخزون افتتاحي',
-    hint: 'بيتسجل حركة مخزون وقيد محاسبي مقابل حساب الأرصدة الافتتاحية، وبيندمج في متوسط التكلفة. استورد الأصناف الأول',
+    hint: 'تُسجَّل حركة مخزون وقيد محاسبي مقابل حساب الأرصدة الافتتاحية، وتندمج في متوسط التكلفة. استورد الأصناف أولًا',
     endpoint: '/import/opening-stock',
     columns: [
-      { key: 'sku', label: 'كود الصنف', type: 'text', required: true },
+      { key: 'sku', label: 'رمز الصنف', type: 'text', required: true },
       { key: 'quantity', label: 'الكمية بالوحدة الأساسية', type: 'number', required: true },
       { key: 'unit_cost', label: 'تكلفة الوحدة', type: 'number', required: true },
     ],
@@ -72,7 +72,7 @@ const KINDS: Record<ImportKind, KindSpec> = {
   },
   'opening-balances': {
     label: 'أرصدة افتتاحية',
-    hint: 'ديون العملاء والموردين من النظام القديم: بتظهر في أعمار الديون وكشف الحساب وقابلة للتحصيل بسندات، من غير ما تدخل في المبيعات. استورد العملاء والموردين الأول',
+    hint: 'ديون العملاء والموردون من النظام القديم: بتظهر في أعمار الديون وكشف الحساب وقابلة للتحصيل بسندات، من غير ما تدخل في المبيعات. استورد العملاء والموردون الأول',
     endpoint: '/import/opening-balances',
     columns: [
       { key: 'party_name', label: 'اسم العميل / المورد', type: 'text', required: true },
@@ -180,7 +180,7 @@ export default function ImportPage() {
       const parsed = parseCsv(text);
       if (parsed.length < 2) {
         setRows([]);
-        setParseError('الملف فاضي أو فيه عنوان بس من غير صفوف بيانات');
+        setParseError('الملف فارغ أو فيه عنوان فقط دون صفوف بيانات');
         return;
       }
       const headers = parsed[0].map((h) => h.trim().toLowerCase());
@@ -196,7 +196,7 @@ export default function ImportPage() {
       });
       setRows(dataRows);
     } catch {
-      setParseError('مش قادر أقرأ الملف، اتأكد إنه CSV محفوظ من Excel');
+      setParseError('لا أستطيع قراءة الملف، تأكد أنه ملف CSV محفوظ من Excel');
     }
   }
 
@@ -227,7 +227,7 @@ export default function ImportPage() {
       const imported = await post<ImportResult>(spec.endpoint, body);
       setResult(imported);
       if (imported.created > 0) {
-        session.toast(`اتستورد ${imported.created} صف بنجاح`);
+        session.toast(`استُورد ${imported.created} صف بنجاح`);
       }
     } catch (error) {
       session.toast(error instanceof Error ? error.message : 'مشكلة في الاستيراد', 'error');
@@ -245,7 +245,7 @@ export default function ImportPage() {
 
       {!canImport && (
         <p className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-          الاستيراد للمالك والمدير بس، دورك الحالي يقدر يشوف القوالب والمعاينة فقط
+          الاستيراد للمالك والمدير فقط، ودورك الحالي يستطيع رؤية القوالب والمعاينة فقط
         </p>
       )}
 
@@ -309,9 +309,9 @@ export default function ImportPage() {
         </div>
 
         <ol className="mt-4 list-decimal space-y-1 ps-5 text-sm text-stone-500">
-          <li>حمل القالب واملاه في Excel، أو جهز ملفك بنفس عناوين الأعمدة</li>
+          <li>نزّل القالب واملأه في Excel، أو جهّز ملفك بعناوين الأعمدة نفسها</li>
           <li>احفظ الملف بصيغة CSV وارفعه هنا وراجع المعاينة</li>
-          <li>نفذ الاستيراد: الصف الغلط بيترفض لوحده وباقي الصفوف تكمل</li>
+          <li>نفّذ الاستيراد: يُرفض الصف الخاطئ وحده وتكمل بقية الصفوف</li>
         </ol>
 
         {parseError && (
@@ -351,7 +351,7 @@ export default function ImportPage() {
             </div>
             {rows.length > 10 && (
               <p className="mt-2 text-[13px] text-stone-400">
-                المعاينة لأول 10 صفوف من {rows.length}، والاستيراد هيشمل الكل
+                المعاينة لأول 10 صفوف من {rows.length}، وسيشمل الاستيراد الجميع
               </p>
             )}
             <button
@@ -359,20 +359,20 @@ export default function ImportPage() {
               disabled={busy || !canImport}
               onClick={submit}
             >
-              {busy ? 'جاري الاستيراد…' : `استيراد ${rows.length} صف`}
+              {busy ? 'جارٍ الاستيراد…' : `استيراد ${rows.length} صف`}
             </button>
           </>
         )}
 
         {rows.length === 0 && !parseError && (
-          <Empty title="لسه مفيش ملف" hint="حمل القالب أو ارفع ملف CSV جاهز عشان تشوف المعاينة هنا" />
+          <Empty title="لا يوجد ملف بعد" hint="نزّل القالب أو ارفع ملف CSV جاهزًا لترى المعاينة هنا" />
         )}
 
         {result && (
           <div className="mt-5 rounded-2xl border border-brand-100 bg-brand-50 p-4">
             <p className="flex items-center gap-2 font-bold text-brand-900">
               <CheckCircle2 className="h-5 w-5 text-brand-700" />
-              اتعمل {result.created}، واتخطى {result.skipped} مكرر، و{result.errors.length} صف فيه مشكلة
+              أُنشئ {result.created}، وتُخطّي {result.skipped} مكررًا، وفي {result.errors.length} صف مشكلة
             </p>
             {result.errors.length > 0 && (
               <ul className="mt-3 space-y-1.5 text-sm text-brick">
@@ -385,7 +385,7 @@ export default function ImportPage() {
             )}
             {result.errors.length > 0 && (
               <p className="mt-3 text-sm text-stone-500">
-                صلح الصفوف دي في الملف وارفعه تاني، اللي اتستورد قبل كده هيتم تخطيه كمكرر
+                صحّح هذه الصفوف في الملف وارفعه مرة أخرى، وسيُتخطّى ما استُورد من قبل بوصفه مكررًا
               </p>
             )}
           </div>

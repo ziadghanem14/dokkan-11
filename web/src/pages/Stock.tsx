@@ -49,7 +49,7 @@ export default function Stock() {
       )}
       {state.data.positions.length === 0 ? (
         <div className="card">
-          <Empty title="المخزن فاضي" hint="اعمل فاتورة شراء عشان البضاعة تدخل المخزن" />
+          <Empty title="المخزن فارغ" hint="أنشئ فاتورة شراء لتدخل البضاعة إلى المخزن" />
         </div>
       ) : (
         <div className="card overflow-x-auto">
@@ -125,8 +125,8 @@ function CountAdjustment({
       const diff = new Decimal(result.difference);
       session.toast(
         diff.gt(0)
-          ? `اتسجلت زيادة جرد ${qty(result.difference)} بقيمة ${money(result.value)}`
-          : `اتسجل عجز جرد ${qty(diff.abs().toString())} بقيمة ${money(result.value)}`,
+          ? `سُجّلت زيادة جرد ${qty(result.difference)} بقيمة ${money(result.value)}`
+          : `سُجّل عجز جرد ${qty(diff.abs().toString())} بقيمة ${money(result.value)}`,
         diff.gt(0) ? 'success' : 'error',
       );
       setCounted('');
@@ -142,7 +142,7 @@ function CountAdjustment({
     <section className="card p-5">
       <h2 className="mb-1 font-bold">جرد وتسوية</h2>
       <p className="mb-4 text-sm text-stone-500">
-        عد الصنف فعليًا واكتب اللي لقيته، والفرق هيتسجل عجز أو زيادة بقيمته في الحسابات.
+        عُدّ الصنف فعليًا واكتب ما وجدته، وسيُسجَّل الفرق عجزًا أو زيادة بقيمته في الحسابات.
       </p>
       <form onSubmit={submit} className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
@@ -166,16 +166,16 @@ function CountAdjustment({
         </div>
         {item && (
           <p className="text-sm text-stone-500">
-            الرصيد في البرنامج دلوقتي:{' '}
+            الرصيد في البرنامج الآن:{' '}
             <b className="tabular-nums text-ink">{qty(current?.quantity ?? '0')} {item.base_unit_name}</b>
           </p>
         )}
         <div className="flex items-end gap-3">
-          <Field label="الكمية اللي عديتها فعليًا">
+          <Field label="الكمية التي عددتها فعليًا">
             <input className="input !w-44 text-center font-bold" dir="ltr" type="number" min="0" step="any" required value={counted} onChange={(e) => setCounted(e.target.value)} placeholder="0" />
           </Field>
           <button type="submit" className="btn-primary" disabled={busy || !itemId}>
-            {busy ? 'جاري التسوية…' : 'تسجيل الجرد'}
+            {busy ? 'جارٍ التسوية…' : 'تسجيل الجرد'}
           </button>
         </div>
       </form>
@@ -213,7 +213,7 @@ function TransferStock({
         quantity,
         business_date: todayIso(),
       });
-      session.toast('اتحوّلت البضاعة للمخزن التاني');
+      session.toast('حُوّلت البضاعة إلى المخزن الآخر');
       setQuantity('');
       onDone();
     } catch (error) {
@@ -228,7 +228,7 @@ function TransferStock({
       <section className="card p-5">
         <h2 className="mb-1 font-bold">تحويل بين مخازن</h2>
         <p className="text-sm leading-relaxed text-stone-500">
-          عندك مخزن واحد بس دلوقتي. ضيف مخزن تاني من الإعدادات عشان تقدر تحوّل بضاعة بينهم.
+          لديك مخزن واحد فقط الآن. أضف مخزنًا آخر من الإعدادات لتتمكن من تحويل البضاعة بينهما.
         </p>
       </section>
     );
@@ -237,7 +237,7 @@ function TransferStock({
   return (
     <section className="card p-5">
       <h2 className="mb-1 font-bold">تحويل بين مخازن</h2>
-      <p className="mb-4 text-sm text-stone-500">البضاعة بتتنقل بمتوسط تكلفتها، من غير ما تأثر على الأرباح.</p>
+      <p className="mb-4 text-sm text-stone-500">تُنقل البضاعة بمتوسط تكلفتها، دون أن تؤثر في الأرباح.</p>
       <form onSubmit={submit} className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="من مخزن">
@@ -279,7 +279,7 @@ function TransferStock({
             <input className="input !w-44 text-center font-bold" dir="ltr" type="number" min="0" step="any" required value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="0" />
           </Field>
           <button type="submit" className="btn-primary" disabled={busy || !itemId || !toWarehouse}>
-            {busy ? 'جاري التحويل…' : 'تحويل'}
+            {busy ? 'جارٍ التحويل…' : 'تحويل'}
           </button>
         </div>
       </form>

@@ -69,7 +69,7 @@ impl DiscountInput {
             "percent" => Ok(Discount::Percent(self.value)),
             "amount" => Ok(Discount::Amount(self.value)),
             other => Err(DbError::Validation(format!(
-                "discount type must be none/percent/amount, got {other}"
+                "يجب أن يكون نوع الخصم none أو percent أو amount، والقيمة {other}"
             ))),
         }
     }
@@ -370,19 +370,19 @@ impl Db {
             }
         }
         if input.lines.is_empty() {
-            return Err(DbError::Validation("invoice has no lines".into()));
+            return Err(DbError::Validation("الفاتورة دون سطور".into()));
         }
         let settlement = match input.settlement.as_str() {
             "cash" => Settlement::Cash,
             "credit" => Settlement::Credit,
             other => {
                 return Err(DbError::Validation(format!(
-                    "settlement must be cash or credit, got {other}"
+                    "يجب أن يكون السداد نقديًا أو آجلًا، والقيمة {other}"
                 )))
             }
         };
         if settlement == Settlement::Credit && input.party_id.is_none() {
-            return Err(DbError::Validation("credit invoice needs a party".into()));
+            return Err(DbError::Validation("الفاتورة الآجلة تحتاج إلى طرف".into()));
         }
 
         let mut tx = self.pool.begin().await?;
@@ -398,7 +398,7 @@ impl Db {
                 .bind(party_id)
                 .fetch_optional(&mut *tx)
                 .await?
-                .ok_or(DbError::NotFound("party"))?;
+                .ok_or(DbError::NotFound("الطرف"))?;
                 let expected = match input.invoice_type {
                     InvoiceKind::Sale | InvoiceKind::SaleReturn => "customer",
                     InvoiceKind::Purchase | InvoiceKind::PurchaseReturn => "supplier",
@@ -427,7 +427,7 @@ impl Db {
                     .bind(item_id)
                     .fetch_optional(&mut *tx)
                     .await?
-                    .ok_or(DbError::NotFound("item"))?;
+                    .ok_or(DbError::NotFound("الصنف"))?;
                     if !item.is_active
                         && matches!(
                             input.invoice_type,
@@ -435,7 +435,7 @@ impl Db {
                         )
                     {
                         return Err(DbError::Validation(format!(
-                            "item {} is disabled",
+                            "الصنف {} معطّل",
                             item.sku
                         )));
                     }
@@ -450,7 +450,7 @@ impl Db {
                     .await?
                     .ok_or_else(|| {
                         DbError::Validation(format!(
-                            "item {} has no unit named {}",
+                            "ليس للصنف {} وحدة باسم {}",
                             item.sku, line.unit_name
                         ))
                     })?;
@@ -521,7 +521,7 @@ impl Db {
         let (adjusted_lines, _) = adjusted_line_totals(&core_lines, &adjustments)?;
         if totals.total <= Decimal::ZERO {
             return Err(DbError::Validation(
-                "الإجمالي صفر: دخل سعر الوحدة قبل التسجيل".into(),
+                "الإجمالي صفر: أدخل سعر الوحدة قبل التسجيل".into(),
             ));
         }
 
@@ -537,26 +537,26 @@ impl Db {
             if input.invoice_discount.kind != "none" && input.invoice_discount.value > Decimal::ZERO
             {
                 return Err(DbError::Validation(
-                    "خصم الفاتورة محتاج صلاحية تغيير سعر البيع".into(),
+                    "خصم الفاتورة يحتاج إلى صلاحية تغيير سعر البيع".into(),
                 ));
             }
             for line in &prepared {
                 let Some(item) = &line.item else { continue };
                 if line.input.discount.kind != "none" && line.input.discount.value > Decimal::ZERO {
                     return Err(DbError::Validation(
-                        "الخصم محتاج صلاحية تغيير سعر البيع".into(),
+                        "الخصم يحتاج إلى صلاحية تغيير سعر البيع".into(),
                     ));
                 }
                 match line.system_price {
                     None => {
                         return Err(DbError::Validation(format!(
-                            "سعر بيع {} مش متسجل على السيستم، كلم المالك يسجله الأول",
+                            "سعر بيع {} غير مسجل في النظام، تواصل مع المالك ليسجله أولًا",
                             item.name
                         )));
                     }
                     Some(system_price) if line.input.unit_price != system_price => {
                         return Err(DbError::Validation(format!(
-                            "سعر {} على السيستم {} وماينفعش يتغير من غير صلاحية تغيير سعر البيع",
+                            "سعر {} في النظام {} ولا يجوز تغييره دون صلاحية تغيير سعر البيع",
                             item.name, system_price
                         )));
                     }
@@ -589,7 +589,7 @@ impl Db {
                 let net_per_base = adjusted.net / line.quantity_base;
                 if net_per_base < average_cost {
                     return Err(DbError::Validation(format!(
-                        "سعر بيع {} ({}) أقل من تكلفته ({}). ارفع السعر أو كلم المالك يديك صلاحية البيع تحت التكلفة",
+                        "سعر بيع {} ({}) أقل من تكلفته ({}). ارفع السعر أو تواصل مع المالك ليمنحك صلاحية البيع دون التكلفة",
                         item.name,
                         net_per_base.round_dp(2),
                         average_cost.round_dp(2)
@@ -1068,13 +1068,13 @@ impl Db {
         .bind(invoice_id)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or(DbError::NotFound("invoice"))?;
+        .ok_or(DbError::NotFound("الفاتورة"))?;
         if invoice.status != "posted" {
-            return Err(DbError::Validation("الفاتورة دي ملغية أصلًا".into()));
+            return Err(DbError::Validation("هذه الفاتورة ملغاة أصلًا".into()));
         }
         if invoice.invoice_type == "opening_balance" {
             return Err(DbError::Validation(
-                "رصيد افتتاحي مايتلغيش من هنا، عدّله من الاستيراد".into(),
+                "الرصيد الافتتاحي لا يُلغى من هنا، عدّله من الاستيراد".into(),
             ));
         }
         let allocated: Decimal = sqlx::query_scalar(
@@ -1087,7 +1087,7 @@ impl Db {
         .await?;
         if allocated > Decimal::ZERO {
             return Err(DbError::Validation(
-                "في سندات مخصصة على الفاتورة دي، ماينفعش تتلغي قبل ما تتفك".into(),
+                "توجد سندات مخصصة لهذه الفاتورة، ولا يجوز إلغاؤها قبل فك تخصيصها".into(),
             ));
         }
 
@@ -1273,7 +1273,7 @@ impl Db {
         .bind(invoice_id)
         .fetch_optional(&self.pool)
         .await?
-        .ok_or(DbError::NotFound("invoice"))?;
+        .ok_or(DbError::NotFound("الفاتورة"))?;
         let lines = sqlx::query_as::<_, InvoiceLineRow>(
             "SELECT * FROM invoice_lines WHERE company_id = $1 AND invoice_id = $2 ORDER BY line_no",
         )

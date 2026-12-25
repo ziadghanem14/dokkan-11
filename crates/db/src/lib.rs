@@ -21,28 +21,28 @@ use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
-    #[error("database error: {0}")]
+    #[error("خطأ في قاعدة البيانات: {0}")]
     Sqlx(#[from] sqlx::Error),
-    #[error("{0} not found")]
+    #[error("{0} غير موجود")]
     NotFound(&'static str),
-    #[error("validation: {0}")]
+    #[error("{0}")]
     Validation(String),
-    #[error("conflict: {0}")]
+    #[error("تعارض: {0}")]
     Conflict(String),
-    #[error("invoice calculation: {0}")]
+    #[error("{0}")]
     Invoice(#[from] dokkan_core::invoice::InvoiceError),
-    #[error("stock: {0}")]
+    #[error("{0}")]
     Stock(#[from] dokkan_core::stock::StockError),
-    #[error("accounting: {0}")]
+    #[error("{0}")]
     Accounting(#[from] dokkan_core::accounting::AccountingError),
-    #[error("units: {0}")]
+    #[error("{0}")]
     Units(#[from] dokkan_core::units::UnitError),
-    #[error("period locked through {locked_through}, cannot post on {business_date}")]
+    #[error("الفترة مقفلة حتى {locked_through}، ولا يجوز التسجيل بتاريخ {business_date}")]
     PeriodLocked {
         locked_through: chrono::NaiveDate,
         business_date: chrono::NaiveDate,
     },
-    #[error("credit limit exceeded: limit {limit}, balance would become {balance_after}")]
+    #[error("تُجاوز حد الائتمان: الحد {limit}، وسيصبح الرصيد {balance_after}")]
     CreditLimitExceeded {
         limit: rust_decimal::Decimal,
         balance_after: rust_decimal::Decimal,

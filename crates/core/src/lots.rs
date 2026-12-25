@@ -51,7 +51,7 @@ impl fmt::Display for LotError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             LotError::NonPositiveQuantity { quantity } => {
-                write!(f, "quantity must be positive, got {quantity}")
+                write!(f, "يجب أن تكون الكمية موجبة، والقيمة {quantity}")
             }
             LotError::InsufficientLots {
                 item_id,
@@ -59,15 +59,15 @@ impl fmt::Display for LotError {
                 requested,
             } => write!(
                 f,
-                "item {} lots hold {available}, cannot allocate {requested}",
+                "دفعات الصنف {} فيها {available}، ولا يجوز تخصيص {requested}",
                 item_id.0
             ),
             LotError::DuplicateSerial { serial } => {
-                write!(f, "serial {serial} is already registered")
+                write!(f, "الرقم التسلسلي {serial} مسجل أصلًا")
             }
-            LotError::UnknownSerial { serial } => write!(f, "serial {serial} is not registered"),
+            LotError::UnknownSerial { serial } => write!(f, "الرقم التسلسلي {serial} غير مسجل"),
             LotError::SerialAlreadySold { serial } => {
-                write!(f, "serial {serial} was already sold")
+                write!(f, "الرقم التسلسلي {serial} بيع أصلًا")
             }
         }
     }

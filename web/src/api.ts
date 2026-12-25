@@ -55,7 +55,7 @@ async function rawRequest(path: string, init: RequestInit, token?: string): Prom
   } catch {
     // status 0 = network unreachable (offline). Callers decide: reads
     // fall back to cache, POS sales go to the outbox.
-    throw new ApiError(0, 'مفيش اتصال بالسيرفر');
+    throw new ApiError(0, 'لا يوجد اتصال بالخادم');
   }
 }
 
@@ -81,17 +81,80 @@ function writeCache(path: string, data: unknown) {
   }
 }
 
-async function refreshTokens(): Promise<Tokens | null> {
-  const tokens = storedTokens();
-  if (!tokens) return null;
-  const response = await rawRequest('/auth/refresh', {
-    method: 'POST',
-    body: JSON.stringify({ refresh_token: tokens.refresh_token }),
-  });
-  if (!response.ok) return null;
-  const next = (await response.json()) as Tokens;
-  storeTokens(next);
-  return next;
+// Single-flight: parallel requests that all hit an expired access token
+// must share one refresh, otherwise rotation revokes the token the
+// second refresh presents and the user is signed out for no reason.
+let refreshInFlight: Promise<Tokens | null> | null = null;
+
+function refreshTokens(): Promise<Tokens | null> {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      const tokens = storedTokens();
+      if (!tokens) return null;
+      try {
+        const response = await rawRequest('/auth/refresh', {
+          method: 'POST',
+          body: JSON.stringify({ refresh_token: tokens.refresh_token }),
+        });
+        if (!response.ok) return null;
+        const next = (await response.json()) as Tokens;
+        storeTokens(next);
+        return next;
+      } catch {
+        return null;
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
+  }
+  return refreshInFlight;
+}
+
+// Accounts that signed in on this device, for one-tap + PIN sign-in.
+// Only name/email/role are kept, never credentials.
+export interface SavedAccount {
+  email: string;
+  name: string;
+  role: string;
+  has_pin: boolean;
+}
+
+const SAVED_ACCOUNTS_KEY = 'dokkan.saved_accounts';
+
+export function savedAccounts(): SavedAccount[] {
+  try {
+    const raw = localStorage.getItem(SAVED_ACCOUNTS_KEY);
+    return raw ? (JSON.parse(raw) as SavedAccount[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function rememberAccount(me: Me) {
+  if (!me.email) return;
+  const entry: SavedAccount = {
+    email: me.email,
+    name: me.name || me.email,
+    role: me.role,
+    has_pin: Boolean(me.has_pin),
+  };
+  const rest = savedAccounts().filter((a) => a.email !== entry.email);
+  try {
+    localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify([entry, ...rest].slice(0, 6)));
+  } catch {
+    // best-effort
+  }
+}
+
+export function forgetAccount(email: string) {
+  try {
+    localStorage.setItem(
+      SAVED_ACCOUNTS_KEY,
+      JSON.stringify(savedAccounts().filter((a) => a.email !== email)),
+    );
+  } catch {
+    // best-effort
+  }
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -141,6 +204,7 @@ async function apiOnline<T>(path: string, init: RequestInit, cacheable: boolean)
 }
 
 export const get = <T,>(path: string) => api<T>(path);
+export const del = <T,>(path: string) => api<T>(path, { method: 'DELETE' });
 export const post = <T,>(path: string, body: unknown) =>
   api<T>(path, { method: 'POST', body: JSON.stringify(body) });
 export const patch = <T,>(path: string, body: unknown) =>
@@ -157,6 +221,7 @@ export interface Me {
   name?: string;
   email?: string;
   permissions?: string[];
+  has_pin?: boolean;
 }
 
 export interface Branch {

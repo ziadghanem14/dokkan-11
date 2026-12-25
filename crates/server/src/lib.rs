@@ -59,6 +59,7 @@ pub struct AuthUser {
     pub name: String,
     pub email: String,
     pub permissions: std::collections::BTreeSet<String>,
+    pub has_pin: bool,
 }
 
 impl AuthUser {
@@ -70,7 +71,7 @@ impl AuthUser {
             Ok(())
         } else {
             Err(ApiError::forbidden(
-                "ماعندكش صلاحية تعمل العملية دي، كلم المالك يفعّلهالك",
+                "ليست لديك صلاحية لتنفيذ هذه العملية، تواصل مع المالك ليفعّلها لك",
             ))
         }
     }
@@ -87,7 +88,7 @@ impl FromRequestParts<AppState> for AuthUser {
             .headers
             .get(axum::http::header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
-            .ok_or_else(|| ApiError::unauthorized("missing Authorization header"))?;
+            .ok_or_else(|| ApiError::unauthorized("يلزم تسجيل الدخول"))?;
         let token = header
             .strip_prefix("Bearer ")
             .ok_or_else(|| ApiError::unauthorized("expected Bearer token"))?;
@@ -96,18 +97,18 @@ impl FromRequestParts<AppState> for AuthUser {
             &DecodingKey::from_secret(state.jwt_secret.as_bytes()),
             &Validation::default(),
         )
-        .map_err(|_| ApiError::unauthorized("invalid or expired token"))?;
+        .map_err(|_| ApiError::unauthorized("انتهت الجلسة، سجّل الدخول من جديد"))?;
         let user_id = Uuid::parse_str(&data.claims.sub)
-            .map_err(|_| ApiError::unauthorized("invalid token subject"))?;
+            .map_err(|_| ApiError::unauthorized("انتهت الجلسة، سجّل الدخول من جديد"))?;
         let company_id = Uuid::parse_str(&data.claims.company_id)
-            .map_err(|_| ApiError::unauthorized("invalid token company"))?;
+            .map_err(|_| ApiError::unauthorized("انتهت الجلسة، سجّل الدخول من جديد"))?;
         let record = state
             .db
             .get_user(user_id)
             .await
-            .map_err(|_| ApiError::unauthorized("cannot load user"))?
+            .map_err(|_| ApiError::unauthorized("تعذّر تحميل بيانات المستخدم"))?
             .filter(|u| u.is_active && u.company_id == company_id)
-            .ok_or_else(|| ApiError::unauthorized("user is inactive or unknown"))?;
+            .ok_or_else(|| ApiError::unauthorized("المستخدم غير نشط أو غير معروف"))?;
         Ok(AuthUser {
             user_id,
             company_id,
@@ -115,6 +116,7 @@ impl FromRequestParts<AppState> for AuthUser {
                 &record.role,
                 &record.permissions,
             ),
+            has_pin: record.pin_hash.is_some(),
             role: record.role,
             name: record.name,
             email: record.email,
@@ -169,7 +171,7 @@ impl From<DbError> for ApiError {
         };
         if status == StatusCode::INTERNAL_SERVER_ERROR {
             tracing::error!("internal error: {err}");
-            ApiError::new(status, "internal server error")
+            ApiError::new(status, "حدث خطأ داخلي في الخادم")
         } else {
             ApiError::new(status, err.to_string())
         }
@@ -178,17 +180,21 @@ impl From<DbError> for ApiError {
 
 type ApiResult<T> = Result<Json<T>, ApiError>;
 
+fn hash_secret(secret: &str) -> Result<String, ApiError> {
+    let salt = SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);
+    Argon2::default()
+        .hash_password(secret.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
 fn hash_password(password: &str) -> Result<String, ApiError> {
     if password.chars().count() < 8 {
         return Err(ApiError::bad_request(
-            "password must be at least 8 characters",
+            "كلمة المرور يجب أن تكون 8 أحرف على الأقل",
         ));
     }
-    let salt = SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);
-    Argon2::default()
-        .hash_password(password.as_bytes(), &salt)
-        .map(|h| h.to_string())
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    hash_secret(password)
 }
 
 fn verify_password(password: &str, hash: &str) -> bool {
@@ -275,7 +281,7 @@ async fn register_company(
     // DOKKAN_DISABLE_REGISTRATION=1 and restarts.
     if std::env::var("DOKKAN_DISABLE_REGISTRATION").is_ok_and(|v| v == "1") {
         return Err(ApiError::forbidden(
-            "إنشاء حسابات جديدة مقفول على السيرفر ده، سجل دخول بحسابك",
+            "إنشاء حسابات جديدة مغلق على هذا الخادم، سجّل الدخول بحسابك",
         ));
     }
     let password_hash = hash_password(&body.password)?;
@@ -312,14 +318,87 @@ async fn login(State(state): State<AppState>, Json(body): Json<Login>) -> ApiRes
     let user = state.db.get_user_by_email(&body.email).await?;
     // Same error for unknown email and wrong password.
     let Some(user) = user.filter(|u| u.is_active) else {
-        return Err(ApiError::unauthorized("invalid email or password"));
+        return Err(ApiError::unauthorized("البريد الإلكتروني أو كلمة المرور غير صحيحة"));
     };
     if !verify_password(&body.password, &user.password_hash) {
-        return Err(ApiError::unauthorized("invalid email or password"));
+        return Err(ApiError::unauthorized("البريد الإلكتروني أو كلمة المرور غير صحيحة"));
     }
     Ok(Json(
         issue_tokens(&state, user.id, user.company_id, &user.role).await?,
     ))
+}
+
+
+#[derive(Deserialize)]
+struct PinLogin {
+    email: String,
+    pin: String,
+}
+
+/// Quick PIN sign-in for the shop PC. Disabled on the online mirror:
+/// a 4-digit PIN is only acceptable on the shop's own machine/network,
+/// and five wrong tries lock it for 15 minutes.
+async fn pin_login(State(state): State<AppState>, Json(body): Json<PinLogin>) -> ApiResult<TokenResponse> {
+    if std::env::var("DOKKAN_MIRROR_READONLY").is_ok_and(|v| v == "1") {
+        return Err(ApiError::forbidden(
+            "الدخول بالرقم السري متاح على جهاز المحل فقط، سجّل الدخول هنا بالبريد وكلمة المرور",
+        ));
+    }
+    let user = state.db.get_user_by_email(&body.email).await?;
+    let Some(user) = user.filter(|u| u.is_active) else {
+        return Err(ApiError::unauthorized("الرقم السري غير صحيح"));
+    };
+    if let Some(until) = user.pin_locked_until {
+        if until > Utc::now() {
+            return Err(ApiError::unauthorized(
+                "الدخول بالرقم السري مقفل مؤقتًا بعد محاولات خاطئة، انتظر 15 دقيقة أو سجّل الدخول بكلمة المرور",
+            ));
+        }
+    }
+    let Some(pin_hash) = user.pin_hash.clone() else {
+        return Err(ApiError::unauthorized(
+            "لم يُفعَّل الرقم السري لهذا الحساب بعد، سجّل الدخول بكلمة المرور ثم فعّله من الإعدادات",
+        ));
+    };
+    if !verify_password(body.pin.trim(), &pin_hash) {
+        let _ = state.db.record_pin_attempt(user.id, false).await;
+        return Err(ApiError::unauthorized("الرقم السري غير صحيح"));
+    }
+    let _ = state.db.record_pin_attempt(user.id, true).await;
+    Ok(Json(
+        issue_tokens(&state, user.id, user.company_id, &user.role).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct SetPin {
+    pin: String,
+}
+
+async fn set_my_pin(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<SetPin>,
+) -> ApiResult<serde_json::Value> {
+    let pin = body.pin.trim();
+    if !(4..=6).contains(&pin.len()) || !pin.chars().all(|c| c.is_ascii_digit()) {
+        return Err(ApiError::bad_request(
+            "الرقم السري يجب أن يكون من 4 إلى 6 أرقام",
+        ));
+    }
+    state
+        .db
+        .set_user_pin(user.user_id, Some(&hash_secret(pin)?))
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true, "has_pin": true })))
+}
+
+async fn remove_my_pin(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<serde_json::Value> {
+    state.db.set_user_pin(user.user_id, None).await?;
+    Ok(Json(serde_json::json!({ "ok": true, "has_pin": false })))
 }
 
 #[derive(Deserialize)]
@@ -336,7 +415,7 @@ async fn refresh(
         .db
         .user_for_refresh_token(&hash)
         .await?
-        .ok_or_else(|| ApiError::unauthorized("invalid refresh token"))?;
+        .ok_or_else(|| ApiError::unauthorized("انتهت الجلسة، سجّل الدخول من جديد"))?;
     // Rotate: old token dies, new pair issued.
     state.db.revoke_refresh_token(&hash).await?;
     Ok(Json(
@@ -363,6 +442,7 @@ async fn me(user: AuthUser) -> ApiResult<serde_json::Value> {
         "name": user.name,
         "email": user.email,
         "permissions": user.permissions.iter().collect::<Vec<_>>(),
+        "has_pin": user.has_pin,
     })))
 }
 
@@ -402,7 +482,7 @@ async fn create_user(
 ) -> ApiResult<serde_json::Value> {
     user.require_permission("users")?;
     if body.password.chars().count() < 8 {
-        return Err(ApiError::bad_request("كلمة السر لازم تكون 8 حروف على الأقل"));
+        return Err(ApiError::bad_request("يجب أن تكون كلمة المرور 8 أحرف على الأقل"));
     }
     let password_hash = hash_password(&body.password)?;
     let created = state
@@ -483,7 +563,7 @@ async fn reset_user_password(
 ) -> ApiResult<serde_json::Value> {
     user.require_permission("users")?;
     if body.password.chars().count() < 8 {
-        return Err(ApiError::bad_request("كلمة السر لازم تكون 8 حروف على الأقل"));
+        return Err(ApiError::bad_request("يجب أن تكون كلمة المرور 8 أحرف على الأقل"));
     }
     let password_hash = hash_password(&body.password)?;
     state
@@ -1013,7 +1093,7 @@ async fn create_backup(State(state): State<AppState>, user: AuthUser) -> ApiResu
     std::fs::create_dir_all(&dir).map_err(|e| {
         ApiError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("backup dir: {e}"),
+            format!("مجلد النسخ الاحتياطي: {e}"),
         )
     })?;
     let filename = format!("dokkan-{}.dump", Utc::now().format("%Y%m%d-%H%M%S"));
@@ -1030,7 +1110,7 @@ async fn create_backup(State(state): State<AppState>, user: AuthUser) -> ApiResu
     )
     .await?;
     let info = backup_info(&path)
-        .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "backup file missing"))?;
+        .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "ملف النسخة الاحتياطية مفقود"))?;
     state
         .db
         .log_audit(
@@ -1081,10 +1161,10 @@ async fn restore_backup(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|n| n.ends_with(".dump"))
-        .ok_or_else(|| ApiError::bad_request("invalid backup filename"))?;
+        .ok_or_else(|| ApiError::bad_request("اسم ملف النسخة الاحتياطية غير صالح"))?;
     let path = backup_dir().join(&name);
     if !path.is_file() {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "backup not found"));
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "النسخة الاحتياطية غير موجودة"));
     }
     run_pg_tool(
         "pg_restore",
@@ -1175,7 +1255,7 @@ async fn cash_balance(
     // Staff dashboard shows the drawer total: shift or sell is enough.
     if !user.permissions.contains("shift") && !user.permissions.contains("sell") {
         return Err(ApiError::forbidden(
-            "ماعندكش صلاحية تعمل العملية دي، كلم المالك يفعّلهالك",
+            "ليست لديك صلاحية لتنفيذ هذه العملية، تواصل مع المالك ليفعّلها لك",
         ));
     }
     let balance = state.db.cash_balance(user.company_id).await?;
@@ -1286,7 +1366,7 @@ async fn item_movement(
 ) -> ApiResult<dokkan_db::reports::ItemMovement> {
     if !user.permissions.contains("reports") && !user.permissions.contains("stock") {
         return Err(ApiError::forbidden(
-            "ماعندكش صلاحية تعمل العملية دي، كلم المالك يفعّلهالك",
+            "ليست لديك صلاحية لتنفيذ هذه العملية، تواصل مع المالك ليفعّلها لك",
         ));
     }
     Ok(Json(
@@ -1755,7 +1835,7 @@ pub fn load_cloud_sync_status() -> serde_json::Value {
 /// Push a full snapshot of the local company to the cloud mirror.
 /// The shop PC stays the master; the cloud copy is for viewing.
 pub async fn run_cloud_sync(db: &Db, company_id: Uuid) -> Result<serde_json::Value, String> {
-    let config = load_cloud_sync_config().ok_or("المزامنة مش مظبوطة لسه")?;
+    let config = load_cloud_sync_config().ok_or("لم تُضبط المزامنة بعد")?;
     let attempt = Utc::now().to_rfc3339();
     let result = async {
         let snapshot = db
@@ -1773,7 +1853,7 @@ pub async fn run_cloud_sync(db: &Db, company_id: Uuid) -> Result<serde_json::Val
             .json(&snapshot)
             .send()
             .await
-            .map_err(|e| format!("مش قادر أوصل للسيرفر الأونلاين: {e}"))?;
+            .map_err(|e| format!("لا أستطيع الوصول إلى الخادم عبر الإنترنت: {e}"))?;
         let status = response.status();
         let body: serde_json::Value = response.json().await.unwrap_or_default();
         if !status.is_success() {
@@ -1781,7 +1861,7 @@ pub async fn run_cloud_sync(db: &Db, company_id: Uuid) -> Result<serde_json::Val
                 .get("error")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string())
-                .unwrap_or_else(|| format!("السيرفر الأونلاين رد بـ {status}")));
+                .unwrap_or_else(|| format!("ردّ الخادم عبر الإنترنت بـ {status}")));
         }
         Ok::<serde_json::Value, String>(body)
     }
@@ -1818,7 +1898,7 @@ async fn receive_mirror(
         .unwrap_or_default();
     if expected.len() < 16 || provided != expected {
         return Err(ApiError::forbidden(
-            "مفتاح المزامنة غلط أو مش مظبوط على السيرفر",
+            "مفتاح المزامنة خاطئ أو غير مضبوط على الخادم",
         ));
     }
     let rows = state.db.import_mirror(&snapshot).await?;
@@ -1858,12 +1938,12 @@ async fn save_cloud_sync_config(
         && !url.starts_with("http://localhost")
     {
         return Err(ApiError::bad_request(
-            "رابط الأونلاين لازم يكون https عشان مفتاح المزامنة والبيانات ما يمشوش مكشوفين",
+            "يجب أن يكون رابط النسخة المنشورة https حتى لا ينتقل مفتاح المزامنة والبيانات مكشوفة",
         ));
     }
     if body.key.trim().len() < 16 {
         return Err(ApiError::bad_request(
-            "مفتاح المزامنة لازم يكون 16 حرف على الأقل",
+            "يجب أن يكون مفتاح المزامنة 16 حرفًا على الأقل",
         ));
     }
     let config = CloudSyncConfig {
@@ -1952,21 +2032,21 @@ async fn fetch_update_manifest() -> Result<UpdateManifest, ApiError> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         .build()
-        .map_err(|e| ApiError::bad_request(format!("update client: {e}")))?;
+        .map_err(|e| ApiError::bad_request(format!("عميل التحديث: {e}")))?;
     let response = client
         .get(&url)
         .send()
         .await
-        .map_err(|_| ApiError::bad_request("مش قادر أوصل لسيرفر التحديثات، اتأكد من النت وحاول تاني"))?;
+        .map_err(|_| ApiError::bad_request("لا أستطيع الوصول إلى خادم التحديثات، تأكد من الإنترنت وحاول مرة أخرى"))?;
     if !response.status().is_success() {
         return Err(ApiError::bad_request(
-            "لسه مفيش تحديثات منشورة على السيرفر",
+            "لا توجد تحديثات منشورة على الخادم بعد",
         ));
     }
     response
         .json::<UpdateManifest>()
         .await
-        .map_err(|_| ApiError::bad_request("ملف التحديث على السيرفر مش مقروء"))
+        .map_err(|_| ApiError::bad_request("ملف التحديث على الخادم غير مقروء"))
 }
 
 #[derive(Deserialize)]
@@ -2000,16 +2080,16 @@ async fn apply_update(
     user.require_permission("users")?;
     let manifest = fetch_update_manifest().await?;
     if !version_newer(&manifest.version, &body.current_version) {
-        return Err(ApiError::bad_request("انت على أحدث نسخة أصلًا"));
+        return Err(ApiError::bad_request("أنت على أحدث نسخة أصلًا"));
     }
     let installer_url = manifest
         .installer_url
         .clone()
-        .ok_or_else(|| ApiError::bad_request("التحديث معروف بس ملف التثبيت لسه ما اترفعش على السيرفر"))?;
+        .ok_or_else(|| ApiError::bad_request("التحديث معروف لكن لم يُرفع ملف التثبيت إلى الخادم بعد"))?;
     let expected_sha = manifest
         .sha256
         .clone()
-        .ok_or_else(|| ApiError::bad_request("التحديث من غير بصمة تحقق، مش هنثبته"))?;
+        .ok_or_else(|| ApiError::bad_request("التحديث دون بصمة تحقق، ولن نثبّته"))?;
     // Installer must come from the same https host as the manifest.
     let base = update_base();
     let host_of = |u: &str| {
@@ -2018,53 +2098,53 @@ async fn apply_update(
     };
     if host_of(&installer_url).is_none() || host_of(&installer_url) != host_of(&base) {
         return Err(ApiError::bad_request(
-            "رابط ملف التثبيت مش من سيرفر التحديثات نفسه، وقفنا التحديث",
+            "رابط ملف التثبيت ليس من خادم التحديثات نفسه، فأوقفنا التحديث",
         ));
     }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(600))
         .build()
-        .map_err(|e| ApiError::bad_request(format!("update client: {e}")))?;
+        .map_err(|e| ApiError::bad_request(format!("عميل التحديث: {e}")))?;
     let bytes = client
         .get(&installer_url)
         .send()
         .await
-        .map_err(|_| ApiError::bad_request("تنزيل التحديث فشل، اتأكد من النت وحاول تاني"))?
+        .map_err(|_| ApiError::bad_request("فشل تنزيل التحديث، تأكد من الإنترنت وحاول مرة أخرى"))?
         .error_for_status()
-        .map_err(|_| ApiError::bad_request("ملف التثبيت مش موجود على السيرفر"))?
+        .map_err(|_| ApiError::bad_request("ملف التثبيت غير موجود على الخادم"))?
         .bytes()
         .await
-        .map_err(|_| ApiError::bad_request("تنزيل التحديث اتقطع في النص"))?;
+        .map_err(|_| ApiError::bad_request("انقطع تنزيل التحديث في المنتصف"))?;
     use sha2::Digest;
     let actual_sha = hex::encode(sha2::Sha256::digest(&bytes));
     if !actual_sha.eq_ignore_ascii_case(expected_sha.trim()) {
         return Err(ApiError::bad_request(
-            "بصمة ملف التثبيت مش مطابقة، الملف ممكن يكون تالف — ما ثبتناش حاجة",
+            "بصمة ملف التثبيت غير مطابقة، وقد يكون الملف تالفًا — لم نثبّت شيئًا",
         ));
     }
     let dir = cloud_sync_dir().join("updates-download");
     std::fs::create_dir_all(&dir)
-        .map_err(|e| ApiError::bad_request(format!("update dir: {e}")))?;
+        .map_err(|e| ApiError::bad_request(format!("مجلد التحديث: {e}")))?;
     let path = dir.join(format!("Dokkan_{}_setup.exe", manifest.version));
     std::fs::write(&path, &bytes)
-        .map_err(|e| ApiError::bad_request(format!("save installer: {e}")))?;
+        .map_err(|e| ApiError::bad_request(format!("حفظ المثبّت: {e}")))?;
     #[cfg(windows)]
     {
         std::process::Command::new(&path)
             .arg("/S")
             .spawn()
-            .map_err(|e| ApiError::bad_request(format!("تشغيل المثبت فشل: {e}")))?;
+            .map_err(|e| ApiError::bad_request(format!("تشغيل المثبّت فشل: {e}")))?;
         Ok(Json(serde_json::json!({
             "ok": true,
             "version": manifest.version,
-            "message": "التحديث بيتنصب دلوقتي، البرنامج هيقفل ويفتح بالنسخة الجديدة",
+            "message": "يُثبَّت التحديث الآن، وسيُغلق البرنامج ويُفتح بالنسخة الجديدة",
         })))
     }
     #[cfg(not(windows))]
     {
         let _ = path;
         Err(ApiError::bad_request(
-            "التثبيت التلقائي شغال على نسخة ويندوز بس، الملف اتنزل واتحقق منه",
+            "التثبيت التلقائي يعمل على نسخة ويندوز فقط، وقد نُزّل الملف وتُحقّق منه",
         ))
     }
 }
@@ -2074,7 +2154,7 @@ async fn apply_update(
 async fn serve_update_manifest() -> Result<Response, ApiError> {
     let path = cloud_sync_dir().join("updates").join("manifest.json");
     let text = std::fs::read_to_string(&path)
-        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "no update published"))?;
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "لا يوجد تحديث منشور"))?;
     Ok((
         [(axum::http::header::CONTENT_TYPE, "application/json")],
         text,
@@ -2089,11 +2169,11 @@ async fn serve_update_file(Path(name): Path<String>) -> Result<Response, ApiErro
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         && !name.contains("..");
     if !safe {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "not found"));
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "غير موجود"));
     }
     let path = cloud_sync_dir().join("updates").join(&name);
     let bytes = std::fs::read(&path)
-        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "not found"))?;
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "غير موجود"))?;
     let content_type = if name.ends_with(".json") {
         "application/json"
     } else {
@@ -2125,7 +2205,7 @@ async fn mirror_readonly(
         request.method() == Method::GET || path.starts_with("/auth/") || path == "/sync/mirror";
     if readonly && !allowed {
         return Err(ApiError::forbidden(
-            "النسخة الأونلاين للمتابعة بس، البيع والتعديل من جهاز المحل وبيوصلوا هنا بالمزامنة",
+            "النسخة المنشورة عبر الإنترنت للمتابعة فقط، والبيع والتعديل من جهاز المحل ويصلان إلى هنا بالمزامنة",
         ));
     }
     Ok(next.run(request).await)
@@ -2137,6 +2217,8 @@ pub fn router(state: AppState) -> Router {
         .route("/openapi.json", get(openapi))
         .route("/auth/register-company", post(register_company))
         .route("/auth/login", post(login))
+        .route("/auth/pin-login", post(pin_login))
+        .route("/me/pin", post(set_my_pin).delete(remove_my_pin))
         .route("/auth/refresh", post(refresh))
         .route("/auth/logout", post(logout))
         .route("/me", get(me))

@@ -45,13 +45,21 @@ function defaultPrice(detail: ItemDetail, unitName: string, priceList = 'retail'
 type InvoiceKind = 'sale' | 'purchase' | 'sale_return' | 'purchase_return';
 
 const TITLES: Record<InvoiceKind, { page: string; subtitle: string; cart: string; submit: string; receipt: string }> = {
-  sale: { page: 'نقطة البيع', subtitle: 'دور بالاسم أو الكود أو امسح الباركود، والسلة على الشمال', cart: 'فاتورة البيع', submit: 'تسجيل البيع', receipt: 'فاتورة بيع' },
-  purchase: { page: 'فاتورة شراء', subtitle: 'استلم بضاعة من مورد ودخلها المخزن بتكلفتها', cart: 'فاتورة الشراء', submit: 'تسجيل الشراء ودخول المخزن', receipt: 'فاتورة شراء' },
-  sale_return: { page: 'مرتجع بيع', subtitle: 'بضاعة راجعة من عميل: هترجع المخزن والفلوس ترجعله أو تتخصم من حسابه', cart: 'مرتجع البيع', submit: 'تسجيل المرتجع', receipt: 'مرتجع بيع' },
-  purchase_return: { page: 'مرتجع شراء', subtitle: 'بضاعة راجعة لمورد: هتخرج من المخزن وقيمتها ترجعلك أو تتخصم من حسابه', cart: 'مرتجع الشراء', submit: 'تسجيل المرتجع', receipt: 'مرتجع شراء' },
+  sale: { page: 'نقطة البيع', subtitle: 'ابحث بالاسم أو الرمز أو اقرأ الرمز الشريطي بالماسح، والسلة على اليسار', cart: 'فاتورة البيع', submit: 'تسجيل البيع', receipt: 'فاتورة بيع' },
+  purchase: { page: 'فاتورة شراء', subtitle: 'استلم بضاعة من مورد وأدخلها المخزن بتكلفتها', cart: 'فاتورة الشراء', submit: 'تسجيل الشراء ودخول المخزن', receipt: 'فاتورة شراء' },
+  sale_return: { page: 'مرتجع بيع', subtitle: 'بضاعة مرتجعة من عميل: ستعود إلى المخزن وتعود النقود إليه أو تُخصم من حسابه', cart: 'مرتجع البيع', submit: 'تسجيل المرتجع', receipt: 'مرتجع بيع' },
+  purchase_return: { page: 'مرتجع شراء', subtitle: 'بضاعة مرتجعة إلى مورد: ستخرج من المخزن وتعود قيمتها إليك أو تُخصم من حسابه', cart: 'مرتجع الشراء', submit: 'تسجيل المرتجع', receipt: 'مرتجع شراء' },
 };
 
-export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
+export default function InvoiceBuilder({
+  kind,
+  onCartSummary,
+  onSubmitted,
+}: {
+  kind: InvoiceKind;
+  onCartSummary?: (count: number, total: string) => void;
+  onSubmitted?: () => void;
+}) {
   const session = useSession();
   const isSale = kind === 'sale' || kind === 'sale_return';
   // Cashiers sell at the system price only: the price field, discounts
@@ -145,6 +153,11 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
     [cart, invoiceDiscountType, invoiceDiscountValue, tableTax],
   );
 
+  useEffect(() => {
+    onCartSummary?.(cart.length, totals.total.toString());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cart.length, totals.total.toString()]);
+
   function addToCart(detail: ItemDetail, unitName?: string) {
     const unit = unitName ?? detail.item.base_unit_name;
     setCart((lines) => {
@@ -205,26 +218,26 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
   async function submit() {
     setError(null);
     if (cart.length === 0) {
-      setError('ضيف صنف واحد على الأقل');
+      setError('أضف صنفًا واحدًا على الأقل');
       return;
     }
     if (kind === 'sale' && settlement === 'cash' && tendered && new Decimal(tendered).lt(totals.total)) {
-      setError(`العميل دفع ${money(tendered)} والإجمالي ${money(totals.total)}، ناقص ${money(totals.total.minus(tendered))}`);
+      setError(`العميل دفع ${money(tendered)} والإجمالي ${money(totals.total)}، وينقص ${money(totals.total.minus(tendered))}`);
       return;
     }
     if (settlement === 'credit' && !partyId) {
-      setError(isSale ? 'اختار العميل للتعامل الآجل' : 'اختار المورد للتعامل الآجل');
+      setError(isSale ? 'اختر العميل للتعامل الآجل' : 'اختر المورد للتعامل الآجل');
       return;
     }
     if (cart.some((l) => new Decimal(l.quantity || '0').lte(0))) {
-      setError('راجع الكميات: كل سطر لازم كمية أكبر من صفر');
+      setError('راجع الكميات: يجب أن تكون كمية كل سطر أكبر من صفر');
       return;
     }
     if (cart.some((l) => !l.unitPrice || new Decimal(l.unitPrice).lte(0))) {
       setError(
         kind === 'purchase' || kind === 'purchase_return'
-          ? 'دخل سعر شراء القطعة (التكلفة) قبل التسجيل. لو البضاعة عندك أصلًا وعاوز تدخلها بصفر، دخلها رصيد من شاشة الصنف نفسه'
-          : 'دخل سعر بيع القطعة قبل التسجيل، السعر صفر مش هينفع',
+          ? 'أدخل سعر شراء القطعة (التكلفة) قبل التسجيل. إذا كانت البضاعة لديك أصلًا وأردت إدخالها بصفر، فأدخلها رصيدًا من شاشة الصنف نفسه'
+          : 'أدخل سعر بيع القطعة قبل التسجيل، فالسعر صفر لا يصح',
       );
       return;
     }
@@ -268,6 +281,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
       setInvoiceDiscountValue('');
       setTableTax('');
       searchRef.current?.focus();
+      onSubmitted?.();
     };
     setBusy(true);
     try {
@@ -298,9 +312,9 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
           },
           true,
         );
-        session.toast('اتسجلت أوفلاين وهتتزامن أول ما النت يرجع');
+        session.toast('سُجّلت دون اتصال وستُزامَن فور عودة الإنترنت');
       } else if (err instanceof ApiError && err.status === 0) {
-        setError('مفيش اتصال بالسيرفر: العملية دي محتاجة نت، البيع بس اللي بيشتغل أوفلاين');
+        setError('لا يوجد اتصال بالخادم: هذه العملية تحتاج إلى إنترنت، والبيع وحده يعمل دون اتصال');
       } else {
         setError(err instanceof Error ? err.message : 'مشكلة في تسجيل الفاتورة');
       }
@@ -340,15 +354,15 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
       });
     }
     if (lines.length === 0) {
-      session.toast('أصناف الفاتورة دي مش موجودة دلوقتي، ما اتكررش حاجة', 'error');
+      session.toast('أصناف هذه الفاتورة غير موجودة الآن، ولم يُكرَّر شيء', 'error');
       return;
     }
     setCart(lines);
     setShowRecent(false);
     session.toast(
       skipped > 0
-        ? `اتكررت الفاتورة في السلة، و${skipped} صنف اتخطى عشان مش موجود`
-        : 'اتكررت الفاتورة في السلة، راجع وسجل',
+        ? `كُرّرت الفاتورة في السلة، وتُخطّي ${skipped} صنف لأنه غير موجود`
+        : 'كُرّرت الفاتورة في السلة، راجع وسجّل',
     );
   }
 
@@ -361,7 +375,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
           canSeeHistory ? (
             <button className="btn-outline" onClick={() => setShowRecent(true)}>
               <History className="h-4 w-4" />
-              الفواتير اللي فاتت
+              الفواتير السابقة
             </button>
           ) : undefined
         }
@@ -384,7 +398,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
               ref={searchRef}
               autoFocus
               className="input !py-3 !ps-10 text-base"
-              placeholder="ابحث بالاسم أو الكود أو امسح الباركود ثم Enter…"
+              placeholder="ابحث بالاسم أو الرمز أو اقرأ الرمز الشريطي بالماسح ثم اضغط Enter…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={onSearchEnter}
@@ -415,8 +429,8 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                 <span className="ms-auto flex rounded-full bg-stone-200/60 p-0.5 text-[13px] font-semibold">
                   {(
                     [
-                      ['retail', 'قطاعي'],
-                      ['half_wholesale', 'نص جملة'],
+                      ['retail', 'تجزئة'],
+                      ['half_wholesale', 'نصف جملة'],
                       ['wholesale', 'جملة'],
                     ] as const
                   ).map(([value, label]) => (
@@ -434,8 +448,8 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
           )}
           {filtered.length === 0 ? (
             <Empty
-              title={state.data.details.length === 0 ? 'لسه مفيش أصناف' : 'مفيش صنف مطابق'}
-              hint={state.data.details.length === 0 ? 'ضيف أصناف من شاشة الأصناف الأول' : undefined}
+              title={state.data.details.length === 0 ? 'لا توجد أصناف بعد' : 'لا يوجد صنف مطابق'}
+              hint={state.data.details.length === 0 ? 'أضف أصنافًا من شاشة الأصناف أولًا' : undefined}
             />
           ) : (
             <div className="grid max-h-[560px] grid-cols-2 gap-2 overflow-y-auto pe-1 sm:grid-cols-3 2xl:grid-cols-4">
@@ -470,11 +484,11 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                     <span className="mt-3 text-[16px] font-bold leading-snug">
                       {detail.item.name}
                       {!detail.item.is_active && (
-                        <span className="ms-1.5 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطل</span>
+                        <span className="ms-1.5 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطّل</span>
                       )}
                     </span>
                     <span className="text-[13px] tabular-nums text-stone-500">
-                      <b className="text-brand-700">{basePrice ? money(basePrice) : 'بدون سعر'}</b>
+                      <b className="text-brand-700">{basePrice ? money(basePrice) : 'دون سعر'}</b>
                       {detail.item.track_stock && (
                         <>
                           {' · '}
@@ -504,7 +518,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
           </h2>
 
           {cart.length === 0 ? (
-            <Empty title="السلة فاضية" hint="اختار صنف من القائمة أو امسح باركود" />
+            <Empty title="السلة فارغة" hint="اختر صنفًا من القائمة أو اقرأ رمزًا شريطيًا بالماسح" />
           ) : (
             <ul className="max-h-[340px] space-y-3 overflow-y-auto pe-1">
               {cart.map((line) => (
@@ -587,7 +601,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                     </label>
                     <label className="block">
                       <span className="mb-1 block text-[12px] font-bold text-stone-400">
-                        {priceLocked ? 'سعر الوحدة (من السيستم)' : 'سعر الوحدة'}
+                        {priceLocked ? 'سعر الوحدة (من النظام)' : 'سعر الوحدة'}
                       </span>
                       <input
                         className="input !py-1.5 text-center font-extrabold tabular-nums disabled:bg-stone-100 disabled:text-stone-500" dir="ltr"
@@ -595,7 +609,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                         min="0"
                         step="any"
                         disabled={priceLocked}
-                        title={priceLocked ? 'السعر من السيستم ومش بيتغير من هنا' : undefined}
+                        title={priceLocked ? 'السعر من النظام ولا يتغير من هنا' : undefined}
                         value={line.unitPrice}
                         onChange={(e) => updateLine(line.key, { unitPrice: e.target.value })}
                         placeholder="السعر"
@@ -615,7 +629,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                       }
                       aria-label="نوع خصم السطر"
                     >
-                      <option value="none">بدون خصم</option>
+                      <option value="none">دون خصم</option>
                       <option value="percent">خصم %</option>
                       <option value="amount">خصم مبلغ</option>
                     </select>
@@ -669,7 +683,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
 
             <Field label={isSale ? 'العميل' : 'المورد'}>
               <select className="input" value={partyId} onChange={(e) => setPartyId(e.target.value)}>
-                <option value="">{settlement === 'credit' ? 'اختر…' : 'بدون (نقدي)'}</option>
+                <option value="">{settlement === 'credit' ? 'اختر…' : 'دون (نقدي)'}</option>
                 {state.data.parties.map((party) => (
                   <option key={party.id} value={party.id}>
                     {party.name}
@@ -681,7 +695,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
             {kind === 'sale' && session.advanced && state.data.reps.length > 0 && (
               <Field label="المندوب (اختياري)">
                 <select className="input" value={salesRep} onChange={(e) => setSalesRep(e.target.value)}>
-                  <option value="">بدون مندوب</option>
+                  <option value="">دون مندوب</option>
                   {state.data.reps.map((rep) => (
                     <option key={rep} value={rep}>
                       {rep}
@@ -705,7 +719,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                 onChange={(e) => setInvoiceDiscountType(e.target.value as typeof invoiceDiscountType)}
                 aria-label="خصم الفاتورة"
               >
-                <option value="none">بدون خصم فاتورة</option>
+                <option value="none">دون خصم فاتورة</option>
                 <option value="percent">خصم فاتورة %</option>
                 <option value="amount">خصم فاتورة مبلغ</option>
               </select>
@@ -742,7 +756,7 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
 
             {kind === 'sale' && settlement === 'cash' && (
               <div className="rounded-2xl border border-stone-200 p-3.5">
-                <Field label="العميل دفع كام؟">
+                <Field label="كم دفع العميل؟">
                   <input
                     className="input text-center text-lg font-bold"
                     dir="ltr"
@@ -770,12 +784,12 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
                     className="rounded-full bg-brand-50 px-3 py-1 text-sm font-bold text-brand-700 hover:bg-brand-100"
                     onClick={() => setTendered(totals.total.toString())}
                   >
-                    بالظبط
+                    تمامًا
                   </button>
                 </div>
                 {tendered && new Decimal(tendered).gte(totals.total) && (
                   <p className="mt-2.5 flex items-center justify-between text-base font-extrabold">
-                    <span>الباقي للعميل</span>
+                    <span>المتبقي للعميل</span>
                     <span className="tabular-nums text-brand-800">
                       {money(new Decimal(tendered).minus(totals.total))}
                     </span>
@@ -795,10 +809,10 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
               disabled={busy || cart.length === 0}
               onClick={submit}
             >
-              {busy ? 'جاري التسجيل…' : titles.submit}
+              {busy ? 'جارٍ التسجيل…' : titles.submit}
             </button>
             <p className="text-center text-xs text-stone-400">
-              الإجمالي المعروض حساب مبدئي، والمبلغ النهائي من السيرفر بعد التسجيل
+              الإجمالي المعروض حساب مبدئي، والمبلغ النهائي من الخادم بعد التسجيل
             </p>
           </div>
         </section>
@@ -808,17 +822,17 @@ export default function InvoiceBuilder({ kind }: { kind: InvoiceKind }) {
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/15">
           <div className="animate-pop-in flex flex-col items-center gap-1.5 rounded-3xl bg-white px-12 py-8 text-center shadow-2xl">
             <CheckCircle2 className="h-16 w-16 text-brand-700" strokeWidth={1.6} />
-            <p className="text-2xl font-extrabold">{kind === 'sale' ? 'تم البيع' : kind === 'purchase' ? 'تم تسجيل الشراء ودخل المخزن' : 'تم تسجيل المرتجع'}</p>
+            <p className="text-2xl font-extrabold">{kind === 'sale' ? 'تم البيع' : kind === 'purchase' ? 'تم تسجيل الشراء وإدخاله المخزن' : 'تم تسجيل المرتجع'}</p>
             <p className="text-3xl font-extrabold tabular-nums text-brand-800">{money(success.total)}</p>
             <p className="text-sm tabular-nums text-stone-400" dir="ltr">{success.number}</p>
             {success.change !== undefined && new Decimal(success.change).gt(0) && (
               <p className="mt-1 rounded-full bg-amber-50 px-4 py-1.5 text-lg font-extrabold tabular-nums text-amber-800">
-                الباقي للعميل {money(success.change)}
+                المتبقي للعميل {money(success.change)}
               </p>
             )}
             {success.offline && (
               <p className="mt-1 rounded-full bg-amber-50 px-3 py-1 text-[13px] font-semibold text-amber-800">
-                أوفلاين — هتتزامن لما النت يرجع
+                دون اتصال — ستُزامَن عند عودة الإنترنت
               </p>
             )}
           </div>

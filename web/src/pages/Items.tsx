@@ -50,7 +50,7 @@ export default function Items() {
     <div>
       <PageHeader
         title="الأصناف"
-        subtitle="كل صنف بوحداته وباركوده وسعر بيعه"
+        subtitle="كل صنف بوحداته ورمزه الشريطي وسعر بيعه"
         actions={
           <button className="btn-primary" onClick={() => setShowCreate(true)}>
             <Plus className="h-4 w-4" />
@@ -63,7 +63,7 @@ export default function Items() {
         <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
         <input
           className="input !ps-9"
-          placeholder="دور بالاسم أو الكود…"
+          placeholder="ابحث بالاسم أو الرمز…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -75,8 +75,8 @@ export default function Items() {
         (filtered.length === 0 ? (
           <div className="card">
             <Empty
-              title={search ? 'مفيش صنف مطابق للبحث' : 'لسه مفيش أصناف'}
-              hint="ضيف أول صنف بوحداته، وبعدين اعمل فاتورة شراء عشان يدخل المخزن"
+              title={search ? 'لا يوجد صنف مطابق للبحث' : 'لا توجد أصناف بعد'}
+              hint="أضف أول صنف بوحداته، ثم أنشئ فاتورة شراء ليدخل المخزن"
             />
           </div>
         ) : (
@@ -85,7 +85,7 @@ export default function Items() {
               <thead className="border-b border-stone-100 bg-stone-50/70">
                 <tr>
                   <th className="th">الصنف</th>
-                  <th className="th">الكود</th>
+                  <th className="th">الرمز</th>
                   <th className="th">الوحدة الأساسية</th>
                   <th className="th">الرصيد في المخزن</th>
                   <th className="th">متوسط التكلفة</th>
@@ -103,7 +103,7 @@ export default function Items() {
                       <td className="td font-semibold">
                         {item.name}
                         {!item.is_active && (
-                          <span className="ms-2 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطل</span>
+                          <span className="ms-2 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطّل</span>
                         )}
                       </td>
                       <td className="td text-stone-500" dir="ltr">
@@ -111,7 +111,7 @@ export default function Items() {
                       </td>
                       <td className="td">{item.base_unit_name}</td>
                       <td className="td font-semibold">
-                        {item.track_stock ? qty(position?.quantity ?? '0') : 'بدون تتبع'}
+                        {item.track_stock ? qty(position?.quantity ?? '0') : 'دون تتبع'}
                       </td>
                       <td className="td">{position ? money(position.average_cost) : '—'}</td>
                     </tr>
@@ -127,7 +127,7 @@ export default function Items() {
           onClose={() => setShowCreate(false)}
           onCreated={() => {
             setShowCreate(false);
-            session.toast('اتضاف الصنف بنجاح');
+            session.toast('أُضيف الصنف بنجاح');
             void reload();
           }}
         />
@@ -139,7 +139,7 @@ export default function Items() {
           onClose={() => setEditing(null)}
           onCreated={() => {
             setEditing(null);
-            session.toast('اتحفظ تعديل الصنف');
+            session.toast('حُفظ تعديل الصنف');
             void reload();
           }}
         />
@@ -149,7 +149,7 @@ export default function Items() {
         <Modal title={detail.item.name} onClose={() => setDetail(null)}>
           <dl className="grid grid-cols-2 gap-3 text-sm">
             <div>
-              <dt className="text-stone-400">الكود</dt>
+              <dt className="text-stone-400">الرمز</dt>
               <dd className="font-semibold" dir="ltr">
                 {detail.item.sku}
               </dd>
@@ -159,13 +159,13 @@ export default function Items() {
               <dd className="font-semibold">
                 {new Decimal(detail.item.min_stock).gt(0)
                   ? `${qty(detail.item.min_stock)} ${detail.item.base_unit_name}`
-                  : 'بدون تنبيه'}
-                {!detail.item.is_active && <span className="ms-2 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطل</span>}
+                  : 'دون تنبيه'}
+                {!detail.item.is_active && <span className="ms-2 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطّل</span>}
               </dd>
             </div>
             <div>
               <dt className="text-stone-400">التصنيف</dt>
-              <dd className="font-semibold">{detail.item.category || 'بدون تصنيف'}</dd>
+              <dd className="font-semibold">{detail.item.category || 'دون تصنيف'}</dd>
             </div>
           </dl>
           <button
@@ -191,8 +191,8 @@ export default function Items() {
             <thead className="border-b border-stone-100">
               <tr>
                 <th className="th !px-2">الوحدة</th>
-                <th className="th !px-2">فيها كام أساسية</th>
-                <th className="th !px-2">الباركود</th>
+                <th className="th !px-2">كم وحدة أساسية فيها</th>
+                <th className="th !px-2">الرمز الشريطي</th>
                 <th className="th !px-2">سعر البيع</th>
               </tr>
             </thead>
@@ -306,19 +306,19 @@ function CreateItem({
           <Field label="اسم الصنف">
             <input className="input" value={name} onChange={(e) => setName(e.target.value)} required placeholder="مثال: سكر أبيض 1 كجم" />
           </Field>
-          <Field label="الكود (SKU)">
+          <Field label="الرمز (SKU)">
             <input className="input disabled:opacity-60" dir="ltr" value={sku} onChange={(e) => setSku(e.target.value)} required placeholder="SUG-1KG" disabled={!!existing} />
           </Field>
-          <Field label="التصنيف (مشروبات، سناكس…)">
-            <input className="input" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="اختياري — لفلترة مربعات البيع" list="dokkan-categories" />
+          <Field label="التصنيف (مشروبات، وجبات خفيفة…)">
+            <input className="input" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="اختياري — لتصفية مربعات البيع" list="dokkan-categories" />
             <datalist id="dokkan-categories">
-              {['مشروبات', 'سناكس', 'حلويات', 'سجاير ومعسل', 'بقالة', 'ألبان', 'مجمدات', 'منظفات'].map((name) => (
+              {['مشروبات', 'وجبات خفيفة', 'حلويات', 'سجائر ومعسل', 'بقالة', 'ألبان', 'مجمدات', 'منظفات'].map((name) => (
                 <option key={name} value={name} />
               ))}
             </datalist>
           </Field>
-          <Field label="الحد الأدنى للمخزون (تنبيه نواقص)">
-            <input className="input" type="number" min="0" step="any" value={minStock} onChange={(e) => setMinStock(e.target.value)} placeholder="بدون تنبيه" />
+          <Field label="الحد الأدنى للمخزون (تنبيه النقص)">
+            <input className="input" type="number" min="0" step="any" value={minStock} onChange={(e) => setMinStock(e.target.value)} placeholder="دون تنبيه" />
           </Field>
           <div className="flex items-end gap-5 pb-2 text-sm font-medium">
             <label className="flex items-center gap-2">
@@ -328,7 +328,7 @@ function CreateItem({
             {existing && (
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} className="h-4 w-4 accent-brand-700" />
-                صنف نشط (شيل العلامة لتعطيله)
+                صنف نشط (أزل العلامة لتعطيله)
               </label>
             )}
           </div>
@@ -344,7 +344,7 @@ function CreateItem({
                 setUnits((rows) => [...rows, { name: '', factor: '', barcode: '', price: '', isBase: false }])
               }
             >
-              <Plus className="h-4 w-4" /> وحدة تانية (دستة / كرتونة)
+              <Plus className="h-4 w-4" /> وحدة أخرى (دستة / كرتونة)
             </button>
           </div>
           <div className="space-y-2">
@@ -365,7 +365,7 @@ function CreateItem({
                     required
                   />
                 </Field>
-                <Field label={index === 0 ? 'الباركود' : ''}>
+                <Field label={index === 0 ? 'الرمز الشريطي' : ''}>
                   <input className="input" dir="ltr" value={unit.barcode} onChange={(e) => updateUnit(index, { barcode: e.target.value })} placeholder="622…" />
                 </Field>
                 <Field label={index === 0 ? 'سعر البيع' : ''}>
@@ -389,15 +389,15 @@ function CreateItem({
             ))}
           </div>
           <p className="mt-2 text-[13px] text-stone-400">
-            عامل التحويل يعني الوحدة دي فيها كام وحدة أساسية، مثال الكرتونة 12 قطعة.
-            {existing && ' الوحدات الموجودة اسمها وعاملها ثابتين عشان الفواتير القديمة، لكن تقدر تغير سعرها وباركودها وتضيف وحدة جديدة.'}
+            عامل التحويل يعني كم وحدة أساسية تحتويها هذه الوحدة؛ مثال: الكرتونة 12 قطعة.
+            {existing && ' أسماء الوحدات الموجودة وعواملها ثابتة حفاظًا على الفواتير القديمة، لكن يمكنك تغيير سعرها ورمزها الشريطي وإضافة وحدة جديدة.'}
           </p>
         </div>
 
         {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
         <div className="flex justify-start gap-2 pt-1">
           <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? 'جاري الحفظ…' : existing ? 'حفظ التعديل' : 'حفظ الصنف'}
+            {busy ? 'جارٍ الحفظ…' : existing ? 'حفظ التعديل' : 'حفظ الصنف'}
           </button>
           <button type="button" className="btn-ghost" onClick={onClose}>
             إلغاء
@@ -428,7 +428,7 @@ function OpeningStockForm({ detail, onDone }: { detail: ItemDetail; onDone: () =
         },
       );
       if (result.created > 0) {
-        session.toast(`دخل رصيد ${quantity} ${detail.item.base_unit_name} من ${detail.item.name}`);
+        session.toast(`أُدخل رصيد ${quantity} ${detail.item.base_unit_name} من ${detail.item.name}`);
         onDone();
       } else {
         session.toast(result.errors[0]?.message ?? 'مشكلة في إدخال الرصيد', 'error');
@@ -444,9 +444,9 @@ function OpeningStockForm({ detail, onDone }: { detail: ItemDetail; onDone: () =
     <form onSubmit={submit} className="mt-5 rounded-2xl bg-paper p-4">
       <h3 className="mb-1 font-bold">إدخال رصيد موجود فعلًا</h3>
       <p className="mb-3 text-[13px] leading-relaxed text-stone-500">
-        لو البضاعة عندك في المحل أصلًا ومش هتعمل فاتورة شراء، دخل الكمية هنا وهتتضاف
-        للمخزون على طول. التكلفة ممكن تبقى صفر لو مش عاوز تحسبها، بس ساعتها ربح بيعها
-        هيتحسب كله مكسب لأن تكلفتها صفر.
+        إذا كانت البضاعة موجودة في المحل أصلًا ولن تنشئ فاتورة شراء، فأدخل الكمية هنا وستُضاف
+        إلى المخزون مباشرة. يمكن أن تكون التكلفة صفرًا إذا لم ترد حسابها، لكن ربح بيعها عندئذٍ
+        سيُحسب كله ربحًا لأن تكلفتها صفر.
       </p>
       <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
         <Field label={`الكمية (${detail.item.base_unit_name})`}>
@@ -456,7 +456,7 @@ function OpeningStockForm({ detail, onDone }: { detail: ItemDetail; onDone: () =
           <input className="input" type="number" min="0" step="any" required value={unitCost} onChange={(e) => setUnitCost(e.target.value)} placeholder="0.00" />
         </Field>
         <button type="submit" className="btn-outline" disabled={busy}>
-          {busy ? 'جاري…' : 'إدخال الرصيد'}
+          {busy ? 'جارٍ…' : 'إدخال الرصيد'}
         </button>
       </div>
     </form>
@@ -481,7 +481,7 @@ function WholesalePrices({ detail, onSaved }: { detail: ItemDetail; onSaved: () 
       if (wholesale) {
         await post(`/items/${detail.item.id}/prices`, { list_type: 'wholesale', price: wholesale });
       }
-      session.toast('اتحفظت أسعار الجملة، هتظهر في نقطة البيع لما تختار نوع السعر');
+      session.toast('حُفظت أسعار الجملة، وستظهر في نقطة البيع عند اختيار نوع السعر');
       onSaved();
     } catch (error) {
       session.toast(error instanceof Error ? error.message : 'مشكلة في حفظ الأسعار', 'error');
@@ -492,19 +492,19 @@ function WholesalePrices({ detail, onSaved }: { detail: ItemDetail; onSaved: () 
 
   return (
     <div className="mt-5 rounded-2xl bg-paper p-4">
-      <h3 className="mb-1 font-bold">أسعار جملة ونص جملة</h3>
+      <h3 className="mb-1 font-bold">أسعار الجملة ونصف الجملة</h3>
       <p className="mb-3 text-[13px] text-stone-500">
-        سعر {detail.item.base_unit_name} الواحدة. في نقطة البيع تقدر تبدّل بين قطاعي ونص جملة وجملة.
+        سعر {detail.item.base_unit_name} الواحدة. وفي نقطة البيع يمكنك التبديل بين التجزئة ونصف الجملة والجملة.
       </p>
       <div className="flex flex-wrap items-end gap-3">
-        <Field label="نص جملة">
+        <Field label="نصف الجملة">
           <input className="input !w-32 text-center" dir="ltr" type="number" min="0" step="any" value={halfWholesale} onChange={(e) => setHalfWholesale(e.target.value)} placeholder="—" />
         </Field>
-        <Field label="جملة">
+        <Field label="الجملة">
           <input className="input !w-32 text-center" dir="ltr" type="number" min="0" step="any" value={wholesale} onChange={(e) => setWholesale(e.target.value)} placeholder="—" />
         </Field>
         <button className="btn-outline" onClick={() => void save()} disabled={busy}>
-          {busy ? 'جاري الحفظ…' : 'حفظ الأسعار'}
+          {busy ? 'جارٍ الحفظ…' : 'حفظ الأسعار'}
         </button>
       </div>
     </div>

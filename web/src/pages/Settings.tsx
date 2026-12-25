@@ -1,6 +1,6 @@
-import { CloudUpload, DatabaseBackup, Download, Lock, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Smartphone } from 'lucide-react';
+import { CloudUpload, DatabaseBackup, Download, KeyRound, Lock, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Smartphone } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { get, post, type BackupInfo, type Branch, type Warehouse } from '../api';
+import { del, get, post, rememberAccount, type BackupInfo, type Branch, type Warehouse } from '../api';
 import { Modal, PageHeader } from '../components/ui';
 import { useLoad } from '../hooks';
 import { useSession } from '../context';
@@ -14,7 +14,7 @@ import UsersSection from './UsersSection';
 const roleLabel: Record<string, string> = {
   owner: 'مالك',
   admin: 'مدير',
-  cashier: 'كاشير',
+  cashier: 'أمين الصندوق',
   accountant: 'محاسب',
 };
 
@@ -39,7 +39,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
       await action();
       session.toast(success);
     } catch (error) {
-      session.toast(error instanceof Error ? error.message : 'حصلت مشكلة', 'error');
+      session.toast(error instanceof Error ? error.message : 'حدثت مشكلة', 'error');
     } finally {
       setBusy(null);
     }
@@ -49,7 +49,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
         <section className="card p-5">
           <h2 className="mb-1 font-bold">الفروع والمخازن</h2>
           <p className="mb-4 text-sm text-stone-500">
-            الفرع والمخزن الحاليين بيتختاروا من الشريط العلوي، وكل فاتورة بتتسجل عليهم
+            يُختار الفرع والمخزن الحاليان من الشريط العلوي، وتُسجَّل كل فاتورة عليهما
           </p>
           <ul className="mb-4 space-y-2 text-sm">
             {session.branches.map((branch: Branch) => (
@@ -59,7 +59,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
                   {session.warehouses
                     .filter((w: Warehouse) => w.branch_id === branch.id)
                     .map((w) => w.name)
-                    .join('، ') || 'مفيش مخازن في الفرع ده'}
+                    .join('، ') || 'لا توجد مخازن في هذا الفرع'}
                 </span>
               </li>
             ))}
@@ -78,7 +78,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
                       setBranchName('');
                       await session.refreshOrg();
                     },
-                    'اتضاف الفرع',
+                    'أُضيف الفرع',
                   );
                 }}
               >
@@ -98,7 +98,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
                       setWarehouseName('');
                       await session.refreshOrg();
                     },
-                    'اتضاف المخزن',
+                    'أُضيف المخزن',
                   );
                 }}
               >
@@ -116,7 +116,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
               </form>
             </div>
           ) : (
-            <p className="text-sm text-stone-400">إضافة الفروع والمخازن محتاجة صلاحية الإعدادات من المالك</p>
+            <p className="text-sm text-stone-400">إضافة الفروع والمخازن تحتاج إلى صلاحية الإعدادات من المالك</p>
           )}
         </section>
   );
@@ -128,8 +128,8 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
               قفل الفترة المحاسبية
             </h2>
             <p className="mb-4 text-sm leading-relaxed text-stone-500">
-              بعد القفل مفيش فاتورة أو سند هيتسجل بتاريخ في الفترة المقفولة أو قبلها،
-              عشان أرباح الشهور اللي فاتت ما تتغيرش. القفل بيتحرك لقدام بس.
+              بعد القفل لن تُسجَّل أي فاتورة أو سند بتاريخ في الفترة المقفلة أو قبلها،
+              حتى لا تتغير أرباح الشهور الماضية. والقفل يتقدم إلى الأمام فقط.
             </p>
             {canLock ? (
               <form
@@ -141,7 +141,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
                     async () => {
                       await post('/period-lock', { locked_through: lockDate });
                     },
-                    `اتقفلت الفترة لحد ${lockDate}`,
+                    `أُقفلت الفترة حتى ${lockDate}`,
                   );
                 }}
               >
@@ -151,7 +151,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
                 </button>
               </form>
             ) : (
-              <p className="text-sm text-stone-400">قفل الفترة محتاج صلاحية قفل الفترة من المالك</p>
+              <p className="text-sm text-stone-400">قفل الفترة يحتاج إلى صلاحية قفل الفترة من المالك</p>
             )}
           </section>
   );
@@ -160,27 +160,27 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
           <section className="card p-5">
             <h2 className="mb-1 flex items-center gap-2 font-bold">
               <Smartphone className="h-5 w-5 text-brand-700" />
-              الدخول من الموبايل أو أي متصفح
+              الدخول من الهاتف أو أي متصفح
             </h2>
             <div className="space-y-2 text-sm leading-relaxed text-stone-500">
               <p>
-                وانت على نفس شبكة المحل، افتح من موبايلك أو أي جهاز:
+                وأنت على شبكة المحل نفسها، افتح من هاتفك أو أي جهاز:
                 <span className="mx-1 rounded bg-paper px-2 py-0.5 font-bold text-ink" dir="ltr">
                   http://عنوان-الجهاز:18080
                 </span>
-                وسجل بنفس حسابك وصلاحياتك. عنوان الجهاز هتلاقيه في إعدادات الشبكة على جهاز المحل
-                (شكله 192.168.x.x).
+                وسجّل دخولك بحسابك وصلاحياتك نفسيهما. ستجد عنوان الجهاز في إعدادات الشبكة على جهاز المحل
+                (على صورة 192.168.x.x).
               </p>
               <p>
-                من بره المحل: ثبت Tailscale على جهاز المحل وموبايلك بنفس الحساب، وافتح
-                عنوان الجهاز اللي Tailscale هيدهولك (شكله 100.x.x.x) بنفس البورت 18080.
-                كده الدخول من بره بيبقى خاص بيك بس.
+                من خارج المحل: ثبّت Tailscale على جهاز المحل وهاتفك بالحساب نفسه، وافتح
+                عنوان الجهاز الذي سيمنحك إياه Tailscale (على صورة 100.x.x.x) بالمنفذ نفسه 18080.
+                وبذلك يكون الدخول من الخارج خاصًا بك وحدك.
               </p>
               <p className="font-semibold text-brick">
-                ما تفتحش البورت ده على الراوتر للإنترنت العام، وخلي كلمات سر الحسابات قوية،
-                لأن أي حد على شبكة المحل يقدر يوصل لصفحة الدخول.
+                لا تفتح هذا المنفذ على الموجّه للإنترنت العام، واجعل كلمات مرور الحسابات قوية،
+                لأن أي شخص على شبكة المحل يستطيع الوصول إلى صفحة الدخول.
               </p>
-              <p>البرنامج على جهاز المحل لازم يكون مفتوح عشان الدخول من الموبايل يشتغل.</p>
+              <p>يجب أن يكون البرنامج على جهاز المحل مفتوحًا ليعمل الدخول من الهاتف.</p>
             </div>
           </section>
   );
@@ -192,9 +192,9 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
         الوضع المتقدم
       </h2>
       <p className="mb-4 text-sm leading-relaxed text-stone-500">
-        بيظهر الحاجات اللي المحل نادرًا ما بيحتاجها: الشيكات والأقساط في صفحة الفلوس،
-        أسعار الجملة ونص الجملة والمندوب في البيع، الفروع والمخازن وقفل الفترة هنا،
-        وأعمار الديون وميزان المراجعة في التقارير. إقفاله بيخفيها بس، البيانات زي ما هي.
+        يُظهر الأشياء التي نادرًا ما يحتاجها المحل: الشيكات والأقساط في صفحة الأموال،
+        أسعار الجملة ونصف الجملة والمندوب في البيع، الفروع والمخازن وقفل الفترة هنا،
+        وأعمار الديون وميزان المراجعة في التقارير. إيقافه يخفيها فقط، وتبقى البيانات كما هي.
       </p>
       <label className="flex cursor-pointer items-center gap-3 text-sm font-bold">
         <input
@@ -203,7 +203,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
           checked={session.advanced}
           onChange={(e) => session.setAdvanced(e.target.checked)}
         />
-        {session.advanced ? 'الوضع المتقدم شغال' : 'الوضع المتقدم مقفول'}
+        {session.advanced ? 'الوضع المتقدم مفعّل' : 'الوضع المتقدم معطّل'}
       </label>
     </section>
   );
@@ -220,6 +220,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
             visible: true,
             content: (
               <div className="grid items-start gap-4 lg:grid-cols-2">
+                <PinSection />
                 {phoneSection}
                 {session.advanced && branchesSection}
                 {session.advanced && periodLockSection}
@@ -228,7 +229,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
           },
           {
             id: 'users',
-            label: 'المستخدمين والصلاحيات',
+            label: 'المستخدمون والصلاحيات',
             visible: canUsers,
             content: canUsers ? <UsersSection /> : null,
           },
@@ -276,7 +277,7 @@ function BackupSection({ canManage }: { canManage: boolean }) {
     setBusy('create');
     try {
       const info = await post<BackupInfo>('/backup', {});
-      session.toast(`اتعملت نسخة احتياطية: ${info.filename}`);
+      session.toast(`أُنشئت نسخة احتياطية: ${info.filename}`);
       void reload();
     } catch (error) {
       session.toast(error instanceof Error ? error.message : 'مشكلة في النسخ الاحتياطي', 'error');
@@ -290,7 +291,7 @@ function BackupSection({ canManage }: { canManage: boolean }) {
     setBusy('restore');
     try {
       await post('/backup/restore', { filename: restoreTarget.filename });
-      session.toast('اترجعت النسخة الاحتياطية، سجل دخول من جديد لو طلب');
+      session.toast('استُرجعت النسخة الاحتياطية، سجّل الدخول من جديد إن طُلب');
       setRestoreTarget(null);
       void reload();
     } catch (error) {
@@ -310,16 +311,16 @@ function BackupSection({ canManage }: { canManage: boolean }) {
         النسخ الاحتياطي
       </h2>
       <p className="mb-4 text-sm leading-relaxed text-stone-500">
-        نسخة كاملة من بياناتك بتتخزن على نفس الجهاز في فولدر البرنامج. اعمل نسخة كل فترة
-        وانسخها على فلاشة أو هارد تاني، لأن نسخة على نفس الهارد مش هتنفع لو الهارد وقع.
+        نسخة كاملة من بياناتك تُحفظ على الجهاز نفسه في مجلد البرنامج. أنشئ نسخة كل فترة
+        وانسخها إلى وحدة تخزين خارجية أو قرص آخر، لأن النسخة على القرص نفسه لن تنفع إذا تعطّل القرص.
       </p>
       {!canManage ? (
-        <p className="text-sm text-stone-400">النسخ الاحتياطي والاسترجاع محتاج صلاحية النسخ الاحتياطي من المالك</p>
+        <p className="text-sm text-stone-400">النسخ الاحتياطي والاسترجاع يحتاجان إلى صلاحية النسخ الاحتياطي من المالك</p>
       ) : (
         <>
           <button className="btn-primary" onClick={() => void create()} disabled={busy !== null}>
             <DatabaseBackup className="h-4 w-4" />
-            {busy === 'create' ? 'جاري النسخ…' : 'اعمل نسخة احتياطية دلوقتي'}
+            {busy === 'create' ? 'جارٍ النسخ…' : 'أنشئ نسخة احتياطية الآن'}
           </button>
           {state.status === 'ready' && state.data.length > 0 && (
             <ul className="mt-4 divide-y divide-stone-100">
@@ -344,19 +345,19 @@ function BackupSection({ canManage }: { canManage: boolean }) {
             </ul>
           )}
           {state.status === 'ready' && state.data.length === 0 && (
-            <p className="mt-3 text-sm text-stone-400">لسه مفيش نسخ احتياطية، اعمل أول واحدة دلوقتي.</p>
+            <p className="mt-3 text-sm text-stone-400">لا توجد نسخ احتياطية بعد، أنشئ أول نسخة الآن.</p>
           )}
         </>
       )}
       {restoreTarget && (
         <Modal title="استرجاع نسخة احتياطية" onClose={() => setRestoreTarget(null)}>
           <p className="leading-relaxed text-stone-600">
-            هترجع البيانات لحالة النسخة <b dir="ltr">{restoreTarget.filename}</b>، وكل اللي اتسجل
-            بعدها هيتمسح نهائيًا. متأكد؟
+            ستعود البيانات إلى حالة النسخة <b dir="ltr">{restoreTarget.filename}</b>، وكل ما سُجّل
+            بعدها سيُحذف نهائيًا. هل أنت متأكد؟
           </p>
           <div className="mt-5 flex gap-2">
             <button className="btn-primary !bg-brick hover:!bg-brick" onClick={() => void restore()} disabled={busy !== null}>
-              {busy === 'restore' ? 'جاري الاسترجاع…' : 'أيوه، استرجع النسخة'}
+              {busy === 'restore' ? 'جارٍ الاسترجاع…' : 'نعم، استرجع النسخة'}
             </button>
             <button className="btn-ghost" onClick={() => setRestoreTarget(null)}>
               إلغاء
@@ -402,7 +403,7 @@ function CloudSyncSection() {
         key,
         interval_minutes: Number(interval) || 5,
       });
-      session.toast('اتحفظت إعدادات المزامنة، هتتزامن لوحدها كل فترة');
+      session.toast('حُفظت إعدادات المزامنة، وستتم المزامنة تلقائيًا كل فترة');
       setKey('');
       reload();
     } catch (error) {
@@ -416,7 +417,7 @@ function CloudSyncSection() {
     setBusy('sync');
     try {
       const result = await post<{ rows: number }>('/sync/cloud-now', {});
-      session.toast(`اتزامن الأونلاين دلوقتي (${result.rows} سجل)`);
+      session.toast(`تمت مزامنة النسخة المنشورة الآن (${result.rows} سجل)`);
       reload();
     } catch (error) {
       session.toast(error instanceof Error ? error.message : 'المزامنة فشلت', 'error');
@@ -431,16 +432,16 @@ function CloudSyncSection() {
     <section className="card p-5">
       <h2 className="mb-1 flex items-center gap-2 font-bold">
         <CloudUpload className="h-5 w-5 text-brand-700" />
-        المزامنة مع الأونلاين
+        المزامنة مع النسخة المنشورة عبر الإنترنت
       </h2>
       <p className="mb-4 text-sm leading-relaxed text-stone-500">
-        البيع والشغل كله على جهاز المحل زي ما هو، حتى لو النت قطع. كل فترة
-        البرنامج بيبعت نسخة محدثة للسيرفر الأونلاين عشان تتابع من موبايلك،
-        والنسخة الأونلاين للمتابعة بس.
+        البيع والعمل كله على جهاز المحل كما هو، حتى لو انقطع الإنترنت. وكل فترة
+        يرسل البرنامج نسخة محدّثة إلى الخادم عبر الإنترنت لتتابع من هاتفك،
+        والنسخة المنشورة للمتابعة فقط.
       </p>
       <div className="space-y-3">
         <label className="block">
-          <span className="mb-1 block text-[13px] font-bold text-stone-500">رابط الأونلاين</span>
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">رابط النسخة المنشورة</span>
           <input
             className="input"
             dir="ltr"
@@ -451,7 +452,7 @@ function CloudSyncSection() {
         </label>
         <label className="block">
           <span className="mb-1 block text-[13px] font-bold text-stone-500">
-            مفتاح المزامنة {state.status === 'ready' && state.data.configured ? '(محفوظ، اكتبه تاني بس لو هتغيره)' : ''}
+            مفتاح المزامنة {state.status === 'ready' && state.data.configured ? '(محفوظ، اكتبه مرة أخرى فقط إذا أردت تغييره)' : ''}
           </span>
           <input
             className="input"
@@ -459,20 +460,20 @@ function CloudSyncSection() {
             type="password"
             value={key}
             onChange={(e) => setKey(e.target.value)}
-            placeholder="نفس المفتاح اللي على السيرفر"
+            placeholder="المفتاح نفسه الموجود على الخادم"
           />
         </label>
         <label className="block">
-          <span className="mb-1 block text-[13px] font-bold text-stone-500">تتزامن كل</span>
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">تتم المزامنة كل</span>
           <select
             className="input !w-auto"
             value={interval}
             onChange={(e) => setIntervalMinutes(e.target.value)}
           >
             <option value="1">دقيقة</option>
-            <option value="5">5 دقايق</option>
+            <option value="5">5 دقائق</option>
             <option value="15">15 دقيقة</option>
-            <option value="30">نص ساعة</option>
+            <option value="30">نصف ساعة</option>
             <option value="60">ساعة</option>
           </select>
         </label>
@@ -485,7 +486,7 @@ function CloudSyncSection() {
             onClick={syncNow}
             disabled={busy !== null || !(state.status === 'ready' && state.data.configured)}
           >
-            زامِن دلوقتي
+            زامن الآن
           </button>
         </div>
         {status.last_success && (
@@ -522,8 +523,8 @@ function UpdateSection() {
       setResult(data);
       session.toast(
         data.update_available
-          ? `في نسخة جديدة ${data.latest_version}`
-          : 'انت على أحدث نسخة',
+          ? `توجد نسخة جديدة ${data.latest_version}`
+          : 'أنت على أحدث نسخة',
       );
     } catch (error) {
       session.toast(error instanceof Error ? error.message : 'فحص التحديثات فشل', 'error');
@@ -535,7 +536,7 @@ function UpdateSection() {
   async function apply() {
     if (
       !window.confirm(
-        'التحديث هيتنزل ويتنصب لوحده، والبرنامج هيقفل ويفتح بالنسخة الجديدة. بيانات المحل مش هتتمس. أكمل؟',
+        'سيُنزَّل التحديث ويُثبَّت تلقائيًا، وسيُغلق البرنامج ويُفتح بالنسخة الجديدة. لن تُمسّ بيانات المحل. هل أكمل؟',
       )
     ) {
       return;
@@ -560,31 +561,127 @@ function UpdateSection() {
         تحديثات البرنامج
       </h2>
       <p className="mb-4 text-sm leading-6 text-stone-500">
-        نسختك الحالية <span dir="ltr" className="font-bold">{BUILD}</span>. الفحص بيقارنها
-        بالنسخة المنشورة على السيرفر الأونلاين، والتحديث بيتنزل ويتنصب لوحده من غير ما
+        نسختك الحالية <span dir="ltr" className="font-bold">{BUILD}</span>. يقارنها الفحص
+        بالنسخة المنشورة على الخادم عبر الإنترنت، ويُنزَّل التحديث ويُثبَّت تلقائيًا دون أن
         يمس بيانات المحل.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <button className="btn-outline" onClick={check} disabled={busy !== null}>
-          {busy === 'check' ? 'بيفحص…' : 'فحص التحديثات'}
+          {busy === 'check' ? 'جارٍ الفحص…' : 'فحص التحديثات'}
         </button>
         {result?.update_available && result.installer_ready && (
           <button className="btn-primary" onClick={apply} disabled={busy !== null}>
             <Download size={17} />
-            {busy === 'apply' ? 'بينزّل ويثبّت…' : `حدّث دلوقتي لنسخة ${result.latest_version}`}
+            {busy === 'apply' ? 'جارٍ التنزيل والتثبيت…' : `حدّث الآن إلى نسخة ${result.latest_version}`}
           </button>
         )}
       </div>
       {result && !result.update_available && (
-        <p className="mt-3 text-sm text-emerald-700">انت على أحدث نسخة ({result.latest_version}).</p>
+        <p className="mt-3 text-sm text-emerald-700">أنت على أحدث نسخة ({result.latest_version}).</p>
       )}
       {result?.update_available && (
         <p className="mt-3 text-sm leading-6 text-stone-600">
-          في نسخة جديدة <span dir="ltr" className="font-bold">{result.latest_version}</span>
+          توجد نسخة جديدة <span dir="ltr" className="font-bold">{result.latest_version}</span>
           {result.notes ? ` — ${result.notes}` : ''}
-          {!result.installer_ready && ' (ملف التثبيت لسه ما اترفعش على السيرفر)'}
+          {!result.installer_ready && ' (لم يُرفع ملف التثبيت إلى الخادم بعد)'}
         </p>
       )}
+    </section>
+  );
+}
+
+
+function PinSection() {
+  const session = useSession();
+  const [hasPin, setHasPin] = useState(Boolean(session.me.has_pin));
+  const [pin, setPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    if (pin !== confirmPin) {
+      session.toast('الرقم السري وتأكيده غير متطابقين', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await post('/me/pin', { pin });
+      setHasPin(true);
+      setPin('');
+      setConfirmPin('');
+      rememberAccount({ ...session.me, has_pin: true });
+      session.toast('تم تفعيل الدخول بالرقم السري على جهاز المحل');
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'حدثت مشكلة', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!window.confirm('إلغاء الرقم السري؟ سيعود الدخول بالبريد وكلمة المرور فقط.')) return;
+    setBusy(true);
+    try {
+      await del('/me/pin');
+      setHasPin(false);
+      rememberAccount({ ...session.me, has_pin: false });
+      session.toast('أُلغي الرقم السري');
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'حدثت مشكلة', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card p-5">
+      <h2 className="mb-1 flex items-center gap-2 font-bold">
+        <KeyRound size={19} className="text-brand-700" />
+        الدخول السريع بالرقم السري
+      </h2>
+      <p className="mb-4 text-sm leading-6 text-stone-500">
+        {hasPin
+          ? 'الرقم السري مفعّل لحسابك: اختر اسمك في شاشة الدخول على جهاز المحل وأدخل الرقم فقط، دون بريد أو كلمة مرور. خمس محاولات خاطئة تقفله 15 دقيقة، وكلمة المرور تعمل دائمًا.'
+          : 'فعّل رقمًا سريًا من 4 إلى 6 أرقام لحسابك، فتختار اسمك في شاشة الدخول على جهاز المحل وتدخل الرقم فقط، دون كتابة البريد وكلمة المرور كل مرة. لا يعمل الرقم السري على النسخة المنشورة عبر الإنترنت.'}
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">
+            {hasPin ? 'رقم سري جديد' : 'الرقم السري'}
+          </span>
+          <input
+            className="input !w-36 text-center tracking-[0.4em]"
+            dir="ltr"
+            inputMode="numeric"
+            type="password"
+            maxLength={6}
+            value={pin}
+            onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+            placeholder="••••"
+          />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-bold text-stone-500">تأكيد الرقم</span>
+          <input
+            className="input !w-36 text-center tracking-[0.4em]"
+            dir="ltr"
+            inputMode="numeric"
+            type="password"
+            maxLength={6}
+            value={confirmPin}
+            onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
+            placeholder="••••"
+          />
+        </label>
+        <button className="btn-primary" onClick={save} disabled={busy || pin.length < 4}>
+          {hasPin ? 'تغيير الرقم السري' : 'تفعيل الرقم السري'}
+        </button>
+        {hasPin && (
+          <button className="btn-ghost text-brick" onClick={remove} disabled={busy}>
+            إلغاء الرقم السري
+          </button>
+        )}
+      </div>
     </section>
   );
 }

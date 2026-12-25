@@ -31,15 +31,15 @@ export interface RecentInvoiceDetail {
 }
 
 const KIND_LABEL: Record<string, string> = {
-  sale: 'فواتير البيع اللي فاتت',
-  purchase: 'فواتير الشراء اللي فاتت',
-  sale_return: 'مرتجعات البيع اللي فاتت',
-  purchase_return: 'مرتجعات الشراء اللي فاتت',
+  sale: 'فواتير البيع السابقة',
+  purchase: 'فواتير الشراء السابقة',
+  sale_return: 'مرتجعات البيع السابقة',
+  purchase_return: 'مرتجعات الشراء السابقة',
 };
 
 /**
  * Recall previous invoices from inside the POS: list on one side,
- * detail on the other, walk older/newer with اللي قبلها / اللي بعدها,
+ * detail on the other, walk older/newer with السابقة / التالية,
  * and optionally repeat the invoice into the current cart.
  */
 export default function RecentInvoices({
@@ -79,7 +79,7 @@ export default function RecentInvoices({
       })
       .catch((error) => {
         if (!cancelled) {
-          setDetailError(error instanceof Error ? error.message : 'مش قادر أجيب الفاتورة');
+          setDetailError(error instanceof Error ? error.message : 'لا أستطيع جلب الفاتورة');
         }
       });
     return () => {
@@ -88,12 +88,12 @@ export default function RecentInvoices({
   }, [current?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <Modal title={KIND_LABEL[kind] ?? 'الفواتير اللي فاتت'} onClose={onClose} wide>
+    <Modal title={KIND_LABEL[kind] ?? 'الفواتير السابقة'} onClose={onClose} wide>
       {state.status === 'loading' && <Loading />}
       {state.status === 'error' && <ErrorBox message={state.message} onRetry={reload} />}
       {state.status === 'ready' &&
         (rows.length === 0 ? (
-          <Empty title="مفيش فواتير في آخر 30 يوم" />
+          <Empty title="لا توجد فواتير في آخر 30 يومًا" />
         ) : (
           <div className="grid gap-4 md:grid-cols-[240px_1fr]">
             <ul className="max-h-[55vh] space-y-1 overflow-y-auto pe-1">
@@ -121,7 +121,7 @@ export default function RecentInvoices({
                       })}{' '}
                       · {row.settlement === 'cash' ? 'نقدي' : 'آجل'}
                       {row.party_name ? ` · ${row.party_name}` : ''}
-                      {row.status === 'void' ? ' · ملغية' : ''}
+                      {row.status === 'void' ? ' · ملغاة' : ''}
                     </span>
                   </button>
                 </li>
@@ -135,14 +135,14 @@ export default function RecentInvoices({
                   disabled={index >= rows.length - 1}
                   onClick={() => setIndex((value) => Math.min(value + 1, rows.length - 1))}
                 >
-                  <ChevronRight className="h-4 w-4" /> اللي قبلها
+                  <ChevronRight className="h-4 w-4" /> السابقة
                 </button>
                 <button
                   className="btn-outline !py-1.5 text-[13px]"
                   disabled={index <= 0}
                   onClick={() => setIndex((value) => Math.max(value - 1, 0))}
                 >
-                  اللي بعدها <ChevronLeft className="h-4 w-4" />
+                  التالية <ChevronLeft className="h-4 w-4" />
                 </button>
                 <span className="ms-auto text-[13px] font-semibold text-stone-500">
                   {index + 1} من {rows.length}
@@ -159,9 +159,9 @@ export default function RecentInvoices({
                     </span>
                     <span className="text-sm text-stone-500">
                       {detail.invoice.business_date} ·{' '}
-                      {detail.invoice.party_name ?? 'نقدي بدون طرف'} ·{' '}
+                      {detail.invoice.party_name ?? 'نقدي دون طرف'} ·{' '}
                       {detail.invoice.settlement === 'cash' ? 'نقدي' : 'آجل'}
-                      {detail.invoice.status === 'void' ? ' · ملغية' : ''}
+                      {detail.invoice.status === 'void' ? ' · ملغاة' : ''}
                     </span>
                     <span className="ms-auto text-xl font-extrabold tabular-nums">
                       {money(detail.invoice.total)}
@@ -186,11 +186,11 @@ export default function RecentInvoices({
                     onClick={() => onRepeat(detail)}
                   >
                     <CopyPlus className="h-4 w-4" />
-                    تكرار الفاتورة دي في السلة
+                    تكرار هذه الفاتورة في السلة
                   </button>
                   <p className="mt-2 text-[13px] text-stone-500">
-                    التكرار بيحط نفس الأصناف والكميات والأسعار في سلة جديدة، وانت تراجع
-                    وتسجل بنفسك. الفاتورة القديمة ما بتتغيرش.
+                    يضع التكرار الأصناف والكميات والأسعار نفسها في سلة جديدة، وأنت تراجع
+                    وتسجّل بنفسك. الفاتورة القديمة لا تتغير.
                   </p>
                 </>
               )}

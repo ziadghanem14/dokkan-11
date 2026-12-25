@@ -115,11 +115,11 @@ impl fmt::Display for StockError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             StockError::NonPositiveQuantity { quantity } => {
-                write!(f, "movement quantity must be positive, got {quantity}")
+                write!(f, "يجب أن تكون كمية الحركة موجبة، والقيمة {quantity}")
             }
-            StockError::MissingUnitCost => write!(f, "inbound movement needs a unit cost"),
+            StockError::MissingUnitCost => write!(f, "حركة الدخول تحتاج إلى تكلفة وحدة"),
             StockError::NegativeUnitCost { unit_cost } => {
-                write!(f, "unit cost cannot be negative, got {unit_cost}")
+                write!(f, "لا يجوز أن تكون تكلفة الوحدة سالبة، والقيمة {unit_cost}")
             }
             StockError::InsufficientStock {
                 item_id,
@@ -127,11 +127,11 @@ impl fmt::Display for StockError {
                 requested,
             } => write!(
                 f,
-                "item {} has {available} available, cannot issue {requested}",
+                "المتاح من الصنف {} هو {available}، ولا يجوز صرف {requested}",
                 item_id.0
             ),
             StockError::SameWarehouseTransfer => {
-                write!(f, "transfer source and destination are the same warehouse")
+                write!(f, "مصدر التحويل ووجهته المخزن نفسه")
             }
         }
     }

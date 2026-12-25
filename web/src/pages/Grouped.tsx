@@ -1,4 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { Plus, X } from 'lucide-react';
+import { useRef, useState, type ReactNode } from 'react';
+import { money } from '../format';
 import { useSession } from '../context';
 import Cheques from './Cheques';
 import Expenses from './Expenses';
@@ -29,7 +31,7 @@ export function Tabs({ tabs, initialTab }: { tabs: TabDef[]; initialTab?: string
   if (!current) {
     return (
       <p className="card p-5 text-sm text-stone-500">
-        مفيش حاجة متاحة هنا بصلاحياتك الحالية، أو الحاجة اللي بتدور عليها في الوضع المتقدم
+        لا يوجد شيء متاح هنا بصلاحياتك الحالية، أو أن ما تبحث عنه في الوضع المتقدم
         (الإعدادات ← النسخ والمزامنة والتحديثات).
       </p>
     );
@@ -67,7 +69,7 @@ export function PosPage({ initialTab }: { initialTab?: string }) {
     <Tabs
       initialTab={initialTab}
       tabs={[
-        { id: 'sale', label: 'بيع', visible: has('sell'), content: <InvoiceBuilder kind="sale" /> },
+        { id: 'sale', label: 'بيع', visible: has('sell'), content: <MultiInvoice kind="sale" /> },
         {
           id: 'history',
           label: 'سجل المبيعات',
@@ -115,7 +117,7 @@ export function MoneyPage({ initialTab }: { initialTab?: string }) {
         },
         {
           id: 'parties',
-          label: 'العملاء والموردين',
+          label: 'العملاء والموردون',
           visible: has('parties'),
           content: <Parties />,
         },
@@ -133,5 +135,111 @@ export function MoneyPage({ initialTab }: { initialTab?: string }) {
         },
       ]}
     />
+  );
+}
+
+
+interface OpenInvoice {
+  id: number;
+  count: number;
+  total: string;
+}
+
+/**
+ * Several invoices open at once (a customer deciding while another is
+ * being served): each tab keeps its own cart mounted, switching never
+ * loses a line. A submitted invoice closes its tab after the success
+ * popup; the last remaining tab just clears for the next sale.
+ */
+export function MultiInvoice({ kind }: { kind: 'sale' | 'purchase' }) {
+  const nextId = useRef(2);
+  const [tabs, setTabs] = useState<OpenInvoice[]>([{ id: 1, count: 0, total: '0' }]);
+  const [active, setActive] = useState(1);
+
+  function addTab() {
+    if (tabs.length >= 6) return;
+    const id = nextId.current++;
+    setTabs((current) => [...current, { id, count: 0, total: '0' }]);
+    setActive(id);
+  }
+
+  function closeTab(id: number, confirmFirst: boolean) {
+    const tab = tabs.find((t) => t.id === id);
+    if (confirmFirst && tab && tab.count > 0) {
+      if (!window.confirm('هذه الفاتورة فيها أصناف لم تُسجَّل بعد. إغلاقها وحذف ما فيها؟')) return;
+    }
+    setTabs((current) => {
+      const next = current.filter((t) => t.id !== id);
+      return next.length > 0 ? next : [{ id: nextId.current++, count: 0, total: '0' }];
+    });
+    if (active === id) {
+      const remaining = tabs.filter((t) => t.id !== id);
+      if (remaining.length > 0) setActive(remaining[remaining.length - 1].id);
+    }
+  }
+
+  return (
+    <div>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {tabs.map((tab, index) => (
+          <div
+            key={tab.id}
+            className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${
+              active === tab.id
+                ? 'border-brand-700 bg-brand-700 text-white'
+                : 'border-stone-300 bg-white text-stone-600 hover:border-brand-500'
+            }`}
+          >
+            <button onClick={() => setActive(tab.id)} className="flex items-center gap-2">
+              فاتورة {index + 1}
+              {tab.count > 0 && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${
+                    active === tab.id ? 'bg-white/20' : 'bg-brand-50 text-brand-800'
+                  }`}
+                >
+                  {tab.count} · {money(tab.total)}
+                </span>
+              )}
+            </button>
+            {tabs.length > 1 && (
+              <button
+                onClick={() => closeTab(tab.id, true)}
+                aria-label={`إغلاق فاتورة ${index + 1}`}
+                className={active === tab.id ? 'text-white/80 hover:text-white' : 'text-stone-400 hover:text-brick'}
+              >
+                <X size={15} />
+              </button>
+            )}
+          </div>
+        ))}
+        <button
+          onClick={addTab}
+          disabled={tabs.length >= 6}
+          className="btn-outline !py-2 text-sm disabled:opacity-40"
+          title={tabs.length >= 6 ? 'الحد الأقصى 6 فواتير مفتوحة' : undefined}
+        >
+          <Plus size={16} />
+          فاتورة جديدة
+        </button>
+      </div>
+      {tabs.map((tab) => (
+        <div key={tab.id} className={active === tab.id ? '' : 'hidden'}>
+          <InvoiceBuilder
+            kind={kind}
+            onCartSummary={(count, total) =>
+              setTabs((current) =>
+                current.map((t) => (t.id === tab.id && (t.count !== count || t.total !== total) ? { ...t, count, total } : t)),
+              )
+            }
+            onSubmitted={() => {
+              if (tabs.length > 1) {
+                window.setTimeout(() => closeTab(tab.id, false), 2300);
+              }
+            }}
+          />
+        </div>
+      ))}
+    </div>
   );
 }

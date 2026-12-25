@@ -68,7 +68,7 @@ impl Account {
             Account::Receivables => "العملاء",
             Account::Inventory => "المخزون",
             Account::VatInput => "ضريبة مدخلات",
-            Account::Payables => "الموردين",
+            Account::Payables => "الموردون",
             Account::VatOutput => "ضريبة مخرجات",
             Account::SalesRevenue => "إيرادات المبيعات",
             Account::SalesReturns => "مرتجعات المبيعات",
@@ -122,20 +122,20 @@ pub enum AccountingError {
 impl fmt::Display for AccountingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            AccountingError::EmptyEntry => write!(f, "journal entry has no amount"),
+            AccountingError::EmptyEntry => write!(f, "القيد المحاسبي دون مبلغ"),
             AccountingError::Unbalanced { debits, credits } => {
                 write!(
                     f,
-                    "journal entry unbalanced: debits {debits} != credits {credits}"
+                    "القيد المحاسبي غير متوازن: المدين {debits} لا يساوي الدائن {credits}"
                 )
             }
             AccountingError::NegativeAmount { account } => {
-                write!(f, "negative amount on account {}", account.code())
+                write!(f, "مبلغ سالب في الحساب {}", account.code())
             }
             AccountingError::BothSidesOnOneLine { account } => {
                 write!(
                     f,
-                    "account {} has both debit and credit on one line",
+                    "الحساب {} فيه مدين ودائن في سطر واحد",
                     account.code()
                 )
             }

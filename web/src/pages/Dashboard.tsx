@@ -41,9 +41,9 @@ export default function Dashboard() {
     ...(cashBalance !== null
       ? [
           {
-            label: 'اللي في الدرج دلوقتي',
+            label: 'الموجود في الدرج الآن',
             value: money(cashBalance),
-            hint: 'بيع نقدي وسندات قبض، ناقص مصروفات وسحوبات متسجلة',
+            hint: 'مبيعات نقدية وسندات قبض، مطروحًا منها المصروفات والسحوبات المسجلة',
             icon: Wallet,
             accent: 'bg-amber-50 text-amber2',
           },
@@ -59,12 +59,12 @@ export default function Dashboard() {
     {
       label: 'الأصناف',
       value: String(items.length),
-      hint: 'صنف معرف في النظام',
+      hint: 'صنف مُعرَّف في النظام',
       icon: Package,
       accent: 'bg-brand-50 text-brand-700',
     },
     {
-      label: 'العملاء والموردين',
+      label: 'العملاء والموردون',
       value: `${customers} / ${suppliers}`,
       hint: 'عميل / مورد',
       icon: Users,
@@ -76,7 +76,7 @@ export default function Dashboard() {
     <div>
       <PageHeader
         title="لوحة المتابعة"
-        subtitle="أرقام حقيقية من مخزنك وحساباتك دلوقتي"
+        subtitle="أرقام حقيقية من مخزونك وحساباتك الآن"
         actions={
           <>
             <button className="btn-outline" onClick={() => session.navigate('purchase')}>
@@ -110,15 +110,15 @@ export default function Dashboard() {
         <section className="card p-5">
           <h2 className="mb-1 flex items-center gap-2 font-bold">
             <AlertTriangle className="h-5 w-5 text-amber2" />
-            نواقص قربت تخلص
+            أصناف قاربت على النفاد
             {shortages.length > 0 && (
               <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-bold text-brick">{shortages.length}</span>
             )}
           </h2>
           {shortages.length === 0 ? (
             <Empty
-              title="مفيش نواقص دلوقتي"
-              hint="حط حد أدنى للمخزون لكل صنف من شاشة الأصناف، واللي يقرب يخلص هيظهر هنا"
+              title="لا توجد أصناف ناقصة الآن"
+              hint="حدّد حدًا أدنى لمخزون كل صنف من شاشة الأصناف، وسيظهر هنا ما يقترب من النفاد"
             />
           ) : (
             <>
@@ -143,24 +143,24 @@ export default function Dashboard() {
                     const text = shortages
                       .map((x) => `${x.sku} - ${x.name}: موجود ${qty(x.quantity)} ${x.base_unit_name}`)
                       .join('\n');
-                    void navigator.clipboard.writeText(`قائمة نواقص:\n${text}`);
-                    session.toast('اتنسخت قائمة النواقص، الصقها في واتساب للمورد');
+                    void navigator.clipboard.writeText(`قائمة الأصناف الناقصة:\n${text}`);
+                    session.toast('نُسخت قائمة الأصناف الناقصة، الصقها في واتساب للمورد');
                   }}
                 >
-                  نسخ قائمة النواقص
+                  نسخ قائمة الأصناف الناقصة
                 </button>
                 <a
                   className="btn-ghost !px-2 !text-brand-700"
                   href={whatsappLink(
                     null,
-                    `قائمة نواقص:\n${shortages
+                    `قائمة الأصناف الناقصة:\n${shortages
                       .map((x) => `${x.sku} - ${x.name}: موجود ${qty(x.quantity)} ${x.base_unit_name}`)
                       .join('\n')}`,
                   )}
                   target="_blank"
                   rel="noreferrer"
                 >
-                  إرسال واتساب للمورد
+                  إرسال عبر واتساب إلى المورد
                 </a>
               </div>
             </>

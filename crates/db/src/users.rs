@@ -79,7 +79,7 @@ impl Db {
         role: &str,
     ) -> DbResult<User> {
         if !["owner", "admin", "cashier", "accountant"].contains(&role) {
-            return Err(DbError::Validation(format!("unknown role {role}")));
+            return Err(DbError::Validation(format!("دور غير معروف: {role}")));
         }
         let user = sqlx::query_as::<_, User>(
             "INSERT INTO users (id, company_id, email, password_hash, role)
@@ -147,6 +147,43 @@ impl Db {
         .await?)
     }
 
+    pub async fn set_user_pin(&self, user_id: Uuid, pin_hash: Option<&str>) -> DbResult<()> {
+        sqlx::query(
+            "UPDATE users SET pin_hash = $2, pin_attempts = 0, pin_locked_until = NULL
+              WHERE id = $1",
+        )
+        .bind(user_id)
+        .bind(pin_hash)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Record a PIN attempt. Five failures lock PIN sign-in for
+    /// 15 minutes; a success resets the counter.
+    pub async fn record_pin_attempt(&self, user_id: Uuid, success: bool) -> DbResult<()> {
+        if success {
+            sqlx::query(
+                "UPDATE users SET pin_attempts = 0, pin_locked_until = NULL WHERE id = $1",
+            )
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        } else {
+            sqlx::query(
+                "UPDATE users
+                    SET pin_attempts = pin_attempts + 1,
+                        pin_locked_until = CASE WHEN pin_attempts + 1 >= 5
+                            THEN now() + interval '15 minutes' ELSE pin_locked_until END
+                  WHERE id = $1",
+            )
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(())
+    }
+
     pub async fn revoke_refresh_token(&self, token_hash: &str) -> DbResult<()> {
         sqlx::query(
             "UPDATE refresh_tokens SET revoked_at = now()
@@ -202,7 +239,7 @@ impl Db {
         permissions: &serde_json::Value,
     ) -> DbResult<User> {
         if !["owner", "admin", "cashier", "accountant"].contains(&role) {
-            return Err(DbError::Validation(format!("unknown role {role}")));
+            return Err(DbError::Validation(format!("دور غير معروف: {role}")));
         }
         let clean =
             crate::permissions::sanitize_overrides(permissions).map_err(DbError::Validation)?;
@@ -238,18 +275,18 @@ impl Db {
                 .bind(user_id)
                 .fetch_optional(&self.pool)
                 .await?
-                .ok_or(DbError::NotFound("user"))?;
+                .ok_or(DbError::NotFound("المستخدم"))?;
 
         if let Some(role) = &update.role {
             if !["owner", "admin", "cashier", "accountant"].contains(&role.as_str()) {
-                return Err(DbError::Validation(format!("unknown role {role}")));
+                return Err(DbError::Validation(format!("دور غير معروف: {role}")));
             }
         }
         let demoting_owner =
             target.role == "owner" && update.role.as_deref().is_some_and(|r| r != "owner");
         let deactivating = update.is_active == Some(false);
         if deactivating && user_id == actor_id {
-            return Err(DbError::Validation("ماينفعش تعطّل حسابك بنفسك".into()));
+            return Err(DbError::Validation("لا يجوز أن تعطّل حسابك بنفسك".into()));
         }
         if target.role == "owner" && (demoting_owner || deactivating) {
             let owners: i64 = sqlx::query_scalar(
@@ -261,7 +298,7 @@ impl Db {
             .await?;
             if owners <= 1 {
                 return Err(DbError::Validation(
-                    "ده آخر مالك نشط، ماينفعش يتعطّل أو تنزل صلاحياته".into(),
+                    "هذا آخر مالك نشط، ولا يجوز تعطيله أو تخفيض صلاحياته".into(),
                 ));
             }
         }
@@ -273,7 +310,7 @@ impl Db {
         };
         if target.role == "owner" && permissions.is_some() {
             return Err(DbError::Validation(
-                "صلاحيات المالك كاملة دايمًا ومش بتتقيّد".into(),
+                "صلاحيات المالك كاملة دائمًا ولا تُقيَّد".into(),
             ));
         }
 
@@ -320,7 +357,7 @@ impl Db {
                 .execute(&self.pool)
                 .await?;
         if result.rows_affected() == 0 {
-            return Err(DbError::NotFound("user"));
+            return Err(DbError::NotFound("المستخدم"));
         }
         sqlx::query(
             "UPDATE refresh_tokens SET revoked_at = now()

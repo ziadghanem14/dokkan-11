@@ -20,12 +20,12 @@ interface Cheque {
 }
 
 const STATE_LABEL: Record<string, { label: string; classes: string }> = {
-  received: { label: 'مستلم', classes: 'bg-amber-50 text-amber-800' },
-  deposited: { label: 'مودع بالبنك', classes: 'bg-sky-50 text-sky-800' },
+  received: { label: 'مُستلَم', classes: 'bg-amber-50 text-amber-800' },
+  deposited: { label: 'مودع في البنك', classes: 'bg-sky-50 text-sky-800' },
   postponed: { label: 'مؤجل', classes: 'bg-stone-100 text-stone-600' },
-  cleared: { label: 'اتحصل', classes: 'bg-brand-50 text-brand-700' },
-  issued: { label: 'محرر', classes: 'bg-amber-50 text-amber-800' },
-  paid: { label: 'اتصرف', classes: 'bg-brand-50 text-brand-700' },
+  cleared: { label: 'حُصّل', classes: 'bg-brand-50 text-brand-700' },
+  issued: { label: 'مُحرَّر', classes: 'bg-amber-50 text-amber-800' },
+  paid: { label: 'صُرف', classes: 'bg-brand-50 text-brand-700' },
   bounced: { label: 'مرتد', classes: 'bg-red-50 text-brick' },
 };
 
@@ -56,7 +56,7 @@ export default function Cheques() {
         due_date: dueDate ?? null,
         business_date: todayIso(),
       });
-      session.toast('اتحدثت حالة الشيك');
+      session.toast('حُدّثت حالة الشيك');
       setPostponing(null);
       void reload();
     } catch (error) {
@@ -79,8 +79,8 @@ export default function Cheques() {
         title="الشيكات"
         subtitle={
           direction === 'in'
-            ? `شيكات واردة لسه ما اتحصلتش: ${open.length} بقيمة ${money(openTotal)}`
-            : `شيكات صادرة لسه ما اتصرفتش: ${open.length} بقيمة ${money(openTotal)}`
+            ? `شيكات واردة لم تُحصَّل بعد: ${open.length} بقيمة ${money(openTotal)}`
+            : `شيكات صادرة لم تُصرف بعد: ${open.length} بقيمة ${money(openTotal)}`
         }
         actions={
           <button className="btn-primary" onClick={() => setShowCreate(true)}>
@@ -110,8 +110,8 @@ export default function Cheques() {
       {state.data.cheques.length === 0 ? (
         <div className="card">
           <Empty
-            title={direction === 'in' ? 'لسه مفيش شيكات واردة' : 'لسه مفيش شيكات صادرة'}
-            hint="الشيك بيقلل حساب العميل/المورد من يوم استلامه، والفلوس تدخل الدرج لما يتحصل فعلًا"
+            title={direction === 'in' ? 'لا توجد شيكات واردة بعد' : 'لا توجد شيكات صادرة بعد'}
+            hint="يقلل الشيك حساب العميل/المورد من يوم استلامه، وتدخل النقود الدرج عندما يُحصَّل فعلًا"
           />
         </div>
       ) : (
@@ -139,7 +139,7 @@ export default function Cheques() {
                     <td className="td text-stone-500">{cheque.bank || '—'}</td>
                     <td className={`td tabular-nums ${overdue ? 'font-bold text-brick' : ''}`} dir="ltr">
                       {cheque.due_date}
-                      {overdue && <span className="ms-1.5 text-xs">فات ميعاده</span>}
+                      {overdue && <span className="ms-1.5 text-xs">فات موعده</span>}
                     </td>
                     <td className="td">
                       <span className={`rounded-full px-2.5 py-1 text-[13px] font-bold ${stateInfo.classes}`}>{stateInfo.label}</span>
@@ -149,13 +149,13 @@ export default function Cheques() {
                       <div className="flex flex-wrap gap-1.5">
                         {cheque.direction === 'in' && (cheque.state === 'received' || cheque.state === 'postponed') && (
                           <button className="btn-ghost !py-1.5 text-[13px]" disabled={busyId === cheque.id} onClick={() => void transition(cheque, 'deposit')}>
-                            إيداع بالبنك
+                            إيداع في البنك
                           </button>
                         )}
                         {cheque.direction === 'in' && cheque.state === 'deposited' && (
                           <>
                             <button className="btn-ghost !py-1.5 text-[13px] !text-brand-700" disabled={busyId === cheque.id} onClick={() => void transition(cheque, 'clear')}>
-                              اتحصل
+                              حُصّل
                             </button>
                             <button className="btn-ghost !py-1.5 text-[13px] !text-brick" disabled={busyId === cheque.id} onClick={() => void transition(cheque, 'bounce')}>
                               ارتد
@@ -170,7 +170,7 @@ export default function Cheques() {
                         {cheque.direction === 'out' && cheque.state === 'issued' && (
                           <>
                             <button className="btn-ghost !py-1.5 text-[13px] !text-brand-700" disabled={busyId === cheque.id} onClick={() => void transition(cheque, 'pay')}>
-                              اتصرف
+                              صُرف
                             </button>
                             <button className="btn-ghost !py-1.5 text-[13px] !text-brick" disabled={busyId === cheque.id} onClick={() => void transition(cheque, 'bounce')}>
                               ارتد
@@ -194,7 +194,7 @@ export default function Cheques() {
           onClose={() => setShowCreate(false)}
           onCreated={() => {
             setShowCreate(false);
-            session.toast('اتسجل الشيك');
+            session.toast('سُجّل الشيك');
             void reload();
           }}
         />
@@ -263,11 +263,11 @@ function CreateCheque({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!partyId) {
-      setError(direction === 'in' ? 'اختار العميل صاحب الشيك' : 'اختار المورد اللي الشيك ليه');
+      setError(direction === 'in' ? 'اختر العميل صاحب الشيك' : 'اختر المورد الذي الشيك له');
       return;
     }
     if (!amount || new Decimal(amount).lte(0)) {
-      setError('دخل مبلغ أكبر من صفر');
+      setError('أدخل مبلغًا أكبر من صفر');
       return;
     }
     setBusy(true);
@@ -318,13 +318,13 @@ function CreateCheque({
         </div>
         <p className="text-[13px] leading-relaxed text-stone-500">
           {direction === 'in'
-            ? 'الشيك هيقلل اللي على العميل من دلوقتي، والفلوس تدخل الدرج لما تعمله إيداع وبعدين اتحصل.'
-            : 'الشيك هيقلل اللي عليك للمورد من دلوقتي، والفلوس تخرج من الدرج لما تعمله اتصرف.'}
+            ? 'سيقلل الشيك ما على العميل من الآن، وتدخل النقود الدرج عندما تودعه ثم يُحصَّل.'
+            : 'سيقلل الشيك ما عليك للمورد من الآن، وتخرج النقود من الدرج عندما تصرفه.'}
         </p>
         {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
         <div className="flex gap-2">
           <button type="submit" className="btn-primary" disabled={busy}>
-            {busy ? 'جاري الحفظ…' : 'تسجيل الشيك'}
+            {busy ? 'جارٍ الحفظ…' : 'تسجيل الشيك'}
           </button>
           <button type="button" className="btn-ghost" onClick={onClose}>إلغاء</button>
         </div>

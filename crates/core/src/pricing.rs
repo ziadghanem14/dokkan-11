@@ -35,15 +35,15 @@ impl fmt::Display for PricingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PricingError::NegativePrice { price } => {
-                write!(f, "price cannot be negative, got {price}")
+                write!(f, "لا يجوز أن يكون السعر سالبًا، والقيمة {price}")
             }
             PricingError::InvalidDiscountPercent { percent } => {
-                write!(f, "discount percent must be 0..=100, got {percent}")
+                write!(f, "يجب أن تكون نسبة الخصم من 0 إلى 100، والقيمة {percent}")
             }
             PricingError::NonPositiveMinQuantity { min_quantity } => {
                 write!(
                     f,
-                    "discount min quantity must be positive, got {min_quantity}"
+                    "يجب أن تكون الكمية الدنيا للخصم موجبة، والقيمة {min_quantity}"
                 )
             }
         }
