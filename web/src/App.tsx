@@ -930,6 +930,30 @@ function LockScreen({
     if (next.length === 6) void submitPin(next);
   }
 
+  // Physical keyboard works too: digits (incl. Arabic-Indic), Backspace, Enter.
+  useEffect(() => {
+    if (usePassword) return;
+    function onKey(event: KeyboardEvent) {
+      const digit = event.key
+        .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+        .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+      if (/^[0-9]$/.test(digit)) {
+        event.preventDefault();
+        pressDigit(digit);
+      } else if (event.key === 'Backspace') {
+        event.preventDefault();
+        if (!busy) setPin((current) => current.slice(0, -1));
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        void submitPin(pin);
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // pressDigit/submitPin read pin+busy, both listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pin, busy, usePassword]);
+
   async function submitPassword(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
