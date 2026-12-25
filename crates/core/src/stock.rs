@@ -210,18 +210,20 @@ impl StockLedger {
                 // once quantity is back above zero the covering cost is
                 // the fresh average. While still negative/zero, keep the
                 // previous average for the eventual COGS.
-                let average_cost = if current.quantity <= Decimal::ZERO {
-                    if new_quantity > Decimal::ZERO {
+                let new_value =
+                    current.quantity * current.average_cost + movement.quantity * unit_cost;
+                let average_cost = if new_quantity > Decimal::ZERO {
+                    if new_value < Decimal::ZERO {
+                        // Cheap cover of a negative position: value math
+                        // would go negative, so restart from cover cost.
                         round_cost(unit_cost)
-                    } else if current.average_cost > Decimal::ZERO {
-                        current.average_cost
                     } else {
-                        round_cost(unit_cost)
+                        round_cost(new_value / new_quantity)
                     }
+                } else if current.average_cost > Decimal::ZERO {
+                    current.average_cost
                 } else {
-                    let new_value = current.quantity * current.average_cost
-                        + movement.quantity * unit_cost;
-                    round_cost(new_value / new_quantity)
+                    round_cost(unit_cost)
                 };
                 MovementOutcome {
                     position: StockPosition {
