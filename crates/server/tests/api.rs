@@ -216,7 +216,7 @@ async fn full_api_flow() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{purchase}");
-    assert_eq!(purchase["total"], "5472.00");
+    assert_eq!(purchase["total"], "4800"); // no tax on the shop surface
 
     let (status, sale) = call(
         &app,
@@ -244,7 +244,7 @@ async fn full_api_flow() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{sale}");
-    assert_eq!(sale["total"], "1710.00");
+    assert_eq!(sale["total"], "1500");
     assert_eq!(sale["cogs_total"], "1000.00");
     let sale_id = sale["invoice_id"].as_str().unwrap();
 
@@ -263,7 +263,7 @@ async fn full_api_flow() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(balance["balance"], "1710.00");
+    assert_eq!(balance["balance"], "1500.00");
 
     // Cashier can post but cannot manage master data or users.
     let (status, _) = call(
@@ -414,7 +414,7 @@ async fn full_api_flow() {
         })),
     ).await;
     assert_eq!(status, StatusCode::OK, "{taxed}");
-    assert_eq!(taxed["total"], "300.00", "client tax must be ignored: {taxed}");
+    assert_eq!(taxed["total"], "300", "client tax must be ignored: {taxed}");
 
     let (status, fake_return) = call(
         &app, "POST", "/invoices", Some(cashier_token),
@@ -456,11 +456,11 @@ async fn full_api_flow() {
             "branch_id": branch_id,
             "party_id": customer_id,
             "kind": "receipt",
-            "amount": "1710",
+            "amount": "1500",
             "business_date": "2026-12-26",
             "method": "cash",
             "device_id": "dev1",
-            "allocations": [{ "invoice_id": sale_id, "amount": "1710" }]
+            "allocations": [{ "invoice_id": sale_id, "amount": "1500" }]
         })),
     )
     .await;
