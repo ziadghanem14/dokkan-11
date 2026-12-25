@@ -520,11 +520,6 @@ export default function InvoiceBuilder({
                     >
                       {detail.item.sku}
                     </span>
-                    {(state.data.bestRank.get(detail.item.id) ?? 99) < 8 && (
-                      <span className="absolute bottom-2 start-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-800">
-                        الأكثر مبيعًا
-                      </span>
-                    )}
                     {inCartQty.gt(0) && (
                       <span className="absolute end-2 top-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-brand-700 px-1.5 text-[13px] font-extrabold tabular-nums text-white">
                         {qty(inCartQty.toString())}
@@ -547,6 +542,11 @@ export default function InvoiceBuilder({
                         </>
                       )}
                     </span>
+                    {(state.data.bestRank.get(detail.item.id) ?? 99) < 8 && (
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-800">
+                        الأكثر مبيعًا
+                      </span>
+                    )}
                   </button>
                 );
               })}
