@@ -1377,7 +1377,6 @@ async fn phase7_expenses_cheques_and_shift_close() {
                 due_date: date("2027-01-15"),
                 business_date: date("2026-12-24"),
                 note: String::new(),
-                client_uuid: None,
             },
         )
         .await
@@ -1429,7 +1428,6 @@ async fn phase7_expenses_cheques_and_shift_close() {
                 due_date: date("2027-01-20"),
                 business_date: date("2026-12-24"),
                 note: String::new(),
-                client_uuid: None,
             },
         )
         .await
@@ -1559,7 +1557,6 @@ async fn installments_and_user_permissions() {
                 first_due_date: date("2027-01-24"),
                 business_date: date("2026-12-24"),
                 note: String::new(),
-                client_uuid: None,
             },
         )
         .await
@@ -1603,6 +1600,7 @@ async fn installments_and_user_permissions() {
             &PayInstallment {
                 amount: None,
                 business_date: date("2027-01-25"),
+                client_uuid: None,
             }
         )
         .await
