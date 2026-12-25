@@ -110,9 +110,21 @@ function CountAdjustment({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!itemId || counted === '') return;
+    const systemQty = new Decimal(current?.quantity ?? '0');
+    const countedQty = new Decimal(counted);
+    if (countedQty.lt(systemQty)) {
+      const shortage = systemQty.minus(countedQty);
+      if (
+        !window.confirm(
+          `الرصيد في البرنامج ${qty(systemQty.toString())} وعددت ${qty(counted)}، أي عجز ${qty(shortage.toString())} ${item?.base_unit_name ?? ''}.\nسيُنشأ تلقائيًا فاتورة بيع نقدية بالعجز بسعر بيع الصنف، وستزيد النقود المتوقعة في الدرج بقيمتها. متابعة؟`,
+        )
+      ) {
+        return;
+      }
+    }
     setBusy(true);
     try {
-      const result = await post<{ before: string; counted: string; difference: string; value: string }>(
+      const result = await post<{ before: string; counted: string; difference: string; value: string; invoice_number: string | null; unit_price: string | null }>(
         '/stock/adjustments',
         {
           warehouse_id: warehouseId,
@@ -126,7 +138,7 @@ function CountAdjustment({
       session.toast(
         diff.gt(0)
           ? `سُجّلت زيادة جرد ${qty(result.difference)} بقيمة ${money(result.value)}`
-          : `سُجّل عجز جرد ${qty(diff.abs().toString())} بقيمة ${money(result.value)}`,
+          : `عجز جرد ${qty(diff.abs().toString())} × ${money(result.unit_price ?? '0')}: أُنشئت فاتورة بيع نقدية ${result.invoice_number ?? ''} بقيمة ${money(result.value)}`,
         diff.gt(0) ? 'success' : 'error',
       );
       setCounted('');
@@ -142,7 +154,7 @@ function CountAdjustment({
     <section className="card p-5">
       <h2 className="mb-1 font-bold">جرد وتسوية</h2>
       <p className="mb-4 text-sm text-stone-500">
-        عُدّ الصنف فعليًا واكتب ما وجدته، وسيُسجَّل الفرق عجزًا أو زيادة بقيمته في الحسابات.
+        عُدّ الصنف فعليًا واكتب ما وجدته. إن نقص العدد عن رصيد البرنامج أُنشئت تلقائيًا فاتورة بيع نقدية بالعجز بسعر بيع الصنف، وإن زاد سُجّلت الزيادة تسوية جرد.
       </p>
       <form onSubmit={submit} className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
