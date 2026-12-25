@@ -14,6 +14,7 @@ import { useSession } from '../context';
 import { Decimal, addDaysIso, money, previewTotals, qty, todayIso } from '../format';
 import { useLoad } from '../hooks';
 import { deviceId, queueSale } from '../offline';
+import { playSuccessSound } from '../prefs';
 import RecentInvoices, { type RecentInvoiceDetail } from './RecentInvoices';
 
 interface CartLine {
@@ -42,10 +43,17 @@ function defaultPrice(detail: ItemDetail, unitName: string, priceList = 'retail'
   return '';
 }
 
+const CATEGORY_COLORS = ['#0C5B4C', '#D98E1B', '#2563EB', '#9333EA', '#B3402A', '#0891B2', '#65A30D', '#DB2777'];
+function categoryColor(category: string): string {
+  let hash = 0;
+  for (const ch of category) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return CATEGORY_COLORS[hash % CATEGORY_COLORS.length];
+}
+
 type InvoiceKind = 'sale' | 'purchase' | 'sale_return' | 'purchase_return';
 
 const TITLES: Record<InvoiceKind, { page: string; subtitle: string; cart: string; submit: string; receipt: string }> = {
-  sale: { page: 'نقطة البيع', subtitle: 'ابحث بالاسم أو الرمز أو اقرأ الرمز الشريطي بالماسح، والسلة على اليسار', cart: 'فاتورة البيع', submit: 'تسجيل البيع', receipt: 'فاتورة بيع' },
+  sale: { page: 'نقطة البيع', subtitle: 'ابحث بالاسم أو الرمز أو اقرأ الرمز الشريطي بالماسح، والسلة على اليسار — F2 للبحث، F4 لفاتورة جديدة، F9 للإتمام', cart: 'فاتورة البيع', submit: 'تسجيل البيع', receipt: 'فاتورة بيع' },
   purchase: { page: 'فاتورة شراء', subtitle: 'استلم بضاعة من مورد وأدخلها المخزن بتكلفتها', cart: 'فاتورة الشراء', submit: 'تسجيل الشراء ودخول المخزن', receipt: 'فاتورة شراء' },
   sale_return: { page: 'مرتجع بيع', subtitle: 'بضاعة مرتجعة من عميل: ستعود إلى المخزن وتعود النقود إليه أو تُخصم من حسابه', cart: 'مرتجع البيع', submit: 'تسجيل المرتجع', receipt: 'مرتجع بيع' },
   purchase_return: { page: 'مرتجع شراء', subtitle: 'بضاعة مرتجعة إلى مورد: ستخرج من المخزن وتعود قيمتها إليك أو تُخصم من حسابه', cart: 'مرتجع الشراء', submit: 'تسجيل المرتجع', receipt: 'مرتجع شراء' },
@@ -104,16 +112,36 @@ export default function InvoiceBuilder({
   }, [session.advanced]);
   const searchRef = useRef<HTMLInputElement>(null);
 
+  // Keyboard flow at the till: F2 search, F9 submit. Enter in the
+  // tendered field submits too (wired on that input).
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'F2') {
+        event.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      } else if (event.key === 'F9') {
+        event.preventDefault();
+        void submitRef.current();
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const { state, reload } = useLoad(async () => {
-    const [items, parties, positions, reps] = await Promise.all([
+    const [items, parties, positions, reps, bestSellers] = await Promise.all([
       get<Array<{ id: string }>>('/items'),
       get<Party[]>(`/parties?kind=${isSale ? 'customer' : 'supplier'}`),
       get<StockPosition[]>(`/stock/positions?warehouse_id=${session.warehouseId}`),
       get<string[]>('/reps').catch(() => [] as string[]),
+      kind === 'sale'
+        ? get<Array<{ item_id: string }>>('/reports/best-sellers?days=30').catch(() => [])
+        : Promise.resolve([] as Array<{ item_id: string }>),
     ]);
     const all = await Promise.all(items.map((item) => get<ItemDetail>(`/items/${item.id}`)));
     const details = isReturn ? all : all.filter((d) => d.item.is_active);
-    return { details, parties: parties.filter((party) => party.is_active), positions, reps };
+    return { details, parties: parties.filter((party) => party.is_active), positions, reps, bestRank: new Map(bestSellers.map((b, i) => [b.item_id, i])) };
   }, [kind, session.warehouseId]);
 
   const categories = useMemo(() => {
@@ -124,14 +152,17 @@ export default function InvoiceBuilder({
   const filtered = useMemo(() => {
     if (state.status !== 'ready') return [];
     const term = search.trim().toLowerCase();
-    return state.data.details.filter(
-      (detail) =>
-        (!category || detail.item.category === category) &&
-        (!term ||
-          detail.item.name.toLowerCase().includes(term) ||
-          detail.item.sku.toLowerCase().includes(term) ||
-          detail.units.some((u) => u.barcode === term)),
-    );
+    const rank = (id: string) => state.data.bestRank.get(id) ?? Number.MAX_SAFE_INTEGER;
+    return state.data.details
+      .filter(
+        (detail) =>
+          (!category || detail.item.category === category) &&
+          (!term ||
+            detail.item.name.toLowerCase().includes(term) ||
+            detail.item.sku.toLowerCase().includes(term) ||
+            detail.units.some((u) => u.barcode === term)),
+      )
+      .sort((a, b) => rank(a.item.id) - rank(b.item.id) || a.item.name.localeCompare(b.item.name, 'ar'));
   }, [state, search, category]);
 
   const totals = useMemo(
@@ -157,6 +188,10 @@ export default function InvoiceBuilder({
     onCartSummary?.(cart.length, totals.total.toString());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cart.length, totals.total.toString()]);
+
+  useEffect(() => {
+    submitRef.current = submit;
+  });
 
   function addToCart(detail: ItemDetail, unitName?: string) {
     const unit = unitName ?? detail.item.base_unit_name;
@@ -215,6 +250,7 @@ export default function InvoiceBuilder({
     setCart((lines) => lines.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   }
 
+  const submitRef = useRef<() => Promise<void>>(async () => {});
   async function submit() {
     setError(null);
     if (cart.length === 0) {
@@ -281,6 +317,7 @@ export default function InvoiceBuilder({
       setInvoiceDiscountValue('');
       setTableTax('');
       searchRef.current?.focus();
+      playSuccessSound();
       onSubmitted?.();
     };
     setBusy(true);
@@ -464,18 +501,30 @@ export default function InvoiceBuilder({
                   <button
                     key={detail.item.id}
                     onClick={() => addToCart(detail)}
-                    className={`relative flex min-h-[92px] flex-col items-center justify-center gap-1 rounded-2xl border px-2 py-3 text-center transition-all active:scale-[0.98] ${
+                    className={`pos-tile relative flex min-h-[92px] flex-col items-center justify-center gap-1 overflow-hidden rounded-2xl border px-2 py-3 text-center transition-all active:scale-[0.98] ${
                       inCartQty.gt(0)
                         ? 'border-brand-700 bg-brand-50 ring-1 ring-brand-700'
                         : 'border-stone-200 bg-stone-50 hover:border-brand-200 hover:bg-brand-50/60'
                     }`}
                   >
+                    {detail.item.category && (
+                      <span
+                        aria-hidden
+                        className="absolute inset-x-0 top-0 h-1.5"
+                        style={{ backgroundColor: categoryColor(detail.item.category) }}
+                      />
+                    )}
                     <span
-                      className="absolute start-2 top-2 rounded-md bg-white/80 px-1.5 py-0.5 text-[12px] font-extrabold tabular-nums text-stone-500"
+                      className="absolute start-2 top-2.5 rounded-md bg-white/80 px-1.5 py-0.5 text-[12px] font-extrabold tabular-nums text-stone-500"
                       dir="ltr"
                     >
                       {detail.item.sku}
                     </span>
+                    {(state.data.bestRank.get(detail.item.id) ?? 99) < 8 && (
+                      <span className="absolute bottom-2 start-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-800">
+                        الأكثر مبيعًا
+                      </span>
+                    )}
                     {inCartQty.gt(0) && (
                       <span className="absolute end-2 top-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-brand-700 px-1.5 text-[13px] font-extrabold tabular-nums text-white">
                         {qty(inCartQty.toString())}
@@ -765,6 +814,12 @@ export default function InvoiceBuilder({
                     step="any"
                     value={tendered}
                     onChange={(e) => setTendered(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void submit();
+                      }
+                    }}
                     placeholder="0.00"
                   />
                 </Field>

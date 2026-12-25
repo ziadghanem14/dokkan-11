@@ -1,11 +1,18 @@
-import { AlertTriangle, Boxes, Package, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
+import { AlertTriangle, BarChart3, Boxes, Package, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
 import { get, type Item, type Party, type Shortage, type StockPosition } from '../api';
 import { Empty, ErrorBox, Loading, PageHeader } from '../components/ui';
 import { useSession } from '../context';
-import { Decimal, money, qty, whatsappLink } from '../format';
+import { Decimal, money, qty, todayIso, whatsappLink } from '../format';
 import { useLoad } from '../hooks';
 
+interface HourlyRow {
+  hour: number;
+  invoices: number;
+  total: string;
+}
+
 interface DashboardData {
+  hourly: HourlyRow[];
   cashBalance: string | null;
   items: Item[];
   parties: Party[];
@@ -16,20 +23,21 @@ interface DashboardData {
 export default function Dashboard() {
   const session = useSession();
   const { state, reload } = useLoad<DashboardData>(async () => {
-    const [cash, items, parties, positions, shortages] = await Promise.all([
+    const [cash, items, parties, positions, shortages, hourly] = await Promise.all([
       get<{ balance: string }>('/cash-balance').catch(() => null),
       get<Item[]>('/items'),
       get<Party[]>('/parties'),
       get<StockPosition[]>(`/stock/positions?warehouse_id=${session.warehouseId}`),
       get<Shortage[]>(`/stock/shortages?warehouse_id=${session.warehouseId}`).catch(() => []),
+      get<HourlyRow[]>(`/reports/sales-by-hour?date=${todayIso()}`).catch(() => []),
     ]);
-    return { cashBalance: cash?.balance ?? null, items, parties, positions, shortages };
+    return { cashBalance: cash?.balance ?? null, items, parties, positions, shortages, hourly };
   }, [session.warehouseId]);
 
   if (state.status === 'loading') return <Loading />;
   if (state.status === 'error') return <ErrorBox message={state.message} onRetry={reload} />;
 
-  const { cashBalance, items, parties, positions, shortages } = state.data;
+  const { cashBalance, items, parties, positions, shortages, hourly } = state.data;
   const inventoryValue = positions.reduce(
     (sum, p) => sum.plus(new Decimal(p.quantity).times(p.average_cost)),
     new Decimal(0),
@@ -106,7 +114,45 @@ export default function Dashboard() {
         ))}
       </div>
 
-      <div className="mt-4">
+      <div className="mt-4 grid items-start gap-4 xl:grid-cols-2">
+        <section className="card p-5">
+          <h2 className="mb-1 flex items-center gap-2 font-bold">
+            <BarChart3 className="h-5 w-5 text-brand-700" />
+            مبيعات اليوم بالساعة
+          </h2>
+          {hourly.length === 0 ? (
+            <Empty title="لا مبيعات مسجلة اليوم بعد" hint="سيظهر هنا توزيع مبيعات اليوم على الساعات لتعرف أوقات الذروة" />
+          ) : (
+            <>
+              <div className="mt-4 flex h-36 items-end gap-1.5" dir="ltr">
+                {Array.from({ length: 24 }, (_, hour) => {
+                  const row = hourly.find((h) => h.hour === hour);
+                  const max = Math.max(...hourly.map((h) => Number(h.total)), 1);
+                  const height = row ? Math.max(4, (Number(row.total) / max) * 100) : 0;
+                  const peak = row && Number(row.total) === max;
+                  return (
+                    <div key={hour} className="flex h-full flex-1 flex-col items-center justify-end gap-1" title={row ? `${hour}:00 — ${money(row.total)} (${row.invoices} فاتورة)` : `${hour}:00`}>
+                      <div
+                        className={`w-full rounded-t-md ${peak ? 'bg-amber2' : 'bg-brand-600/80'}`}
+                        style={{ height: `${height}%`, minHeight: row ? 6 : 2, opacity: row ? 1 : 0.15 }}
+                      />
+                      <span className="text-[10px] tabular-nums text-stone-400">{hour % 3 === 0 ? hour : ''}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-[13px] text-stone-500">
+                ذروة اليوم الساعة{' '}
+                <b className="tabular-nums">
+                  {hourly.reduce((a, b) => (Number(b.total) > Number(a.total) ? b : a)).hour}:00
+                </b>{' '}
+                بإجمالي{' '}
+                {money(hourly.reduce((sum, h) => sum.plus(h.total), new Decimal(0)).toString())} في{' '}
+                {hourly.reduce((sum, h) => sum + h.invoices, 0)} فاتورة.
+              </p>
+            </>
+          )}
+        </section>
         <section className="card p-5">
           <h2 className="mb-1 flex items-center gap-2 font-bold">
             <AlertTriangle className="h-5 w-5 text-amber2" />

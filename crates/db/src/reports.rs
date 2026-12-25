@@ -92,7 +92,69 @@ impl From<AgingBuckets> for AgingReport {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct BestSeller {
+    pub item_id: Uuid,
+    pub quantity: Decimal,
+    pub invoices: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HourlySales {
+    pub hour: i32,
+    pub invoices: i64,
+    pub total: Decimal,
+}
+
 impl Db {
+    /// Best-selling items over the last `days`, so the POS grid can put
+    /// the everyday items under the cashier's hand first.
+    pub async fn best_sellers(&self, company_id: Uuid, days: i64) -> DbResult<Vec<BestSeller>> {
+        let rows: Vec<(Uuid, Decimal, i64)> = sqlx::query_as(
+            "SELECT l.item_id, SUM(l.quantity_base) AS quantity, COUNT(DISTINCT i.id) AS invoices
+               FROM invoices i
+               JOIN invoice_lines l ON l.company_id = i.company_id AND l.invoice_id = i.id
+              WHERE i.company_id = $1 AND i.invoice_type = 'sale' AND i.status = 'posted'
+                AND l.item_id IS NOT NULL
+                AND i.business_date >= CURRENT_DATE - ($2::int)
+              GROUP BY l.item_id
+              ORDER BY quantity DESC
+              LIMIT 50",
+        )
+        .bind(company_id)
+        .bind(days.clamp(1, 365) as i32)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(item_id, quantity, invoices)| BestSeller { item_id, quantity, invoices })
+            .collect())
+    }
+
+    /// Today's sales by hour (shop timezone) for the dashboard peak chart.
+    pub async fn sales_by_hour(
+        &self,
+        company_id: Uuid,
+        date: NaiveDate,
+    ) -> DbResult<Vec<HourlySales>> {
+        let rows: Vec<(i32, i64, Decimal)> = sqlx::query_as(
+            "SELECT EXTRACT(HOUR FROM created_at AT TIME ZONE 'Africa/Cairo')::int AS hour,
+                    COUNT(*) AS invoices, COALESCE(SUM(total),0) AS total
+               FROM invoices
+              WHERE company_id = $1 AND invoice_type = 'sale' AND status = 'posted'
+                AND business_date = $2
+              GROUP BY hour ORDER BY hour",
+        )
+        .bind(company_id)
+        .bind(date)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(hour, invoices, total)| HourlySales { hour, invoices, total })
+            .collect())
+    }
+
     /// Statement from journal lines carrying this party. Sign convention
     /// matches core: positive increases what a customer owes us; for a
     /// supplier the journal sign is mirrored so positive means we owe them.

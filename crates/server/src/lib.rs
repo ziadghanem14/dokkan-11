@@ -1351,6 +1351,41 @@ async fn invoice_analysis(
     ))
 }
 
+
+#[derive(Deserialize)]
+struct BestSellersQuery {
+    #[serde(default = "default_best_seller_days")]
+    days: i64,
+}
+fn default_best_seller_days() -> i64 { 30 }
+
+async fn best_sellers(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<BestSellersQuery>,
+) -> ApiResult<Vec<dokkan_db::reports::BestSeller>> {
+    if !user.permissions.contains("sell") && !user.permissions.contains("reports") {
+        return Err(ApiError::forbidden("ليست لديك صلاحية لعرض الأكثر مبيعًا"));
+    }
+    Ok(Json(state.db.best_sellers(user.company_id, query.days).await?))
+}
+
+#[derive(Deserialize)]
+struct HourlyQuery {
+    date: chrono::NaiveDate,
+}
+
+async fn sales_by_hour(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<HourlyQuery>,
+) -> ApiResult<Vec<dokkan_db::reports::HourlySales>> {
+    if !user.permissions.contains("reports") && !user.permissions.contains("sell") {
+        return Err(ApiError::forbidden("ليست لديك صلاحية لعرض مبيعات اليوم"));
+    }
+    Ok(Json(state.db.sales_by_hour(user.company_id, query.date).await?))
+}
+
 #[derive(Deserialize)]
 struct ItemMovementQuery {
     item_id: Uuid,
@@ -2247,6 +2282,8 @@ pub fn router(state: AppState) -> Router {
         .route("/reports/analysis", get(invoice_analysis))
         .route("/reports/vat", get(vat_report))
         .route("/reports/item-movement", get(item_movement))
+        .route("/reports/best-sellers", get(best_sellers))
+        .route("/reports/sales-by-hour", get(sales_by_hour))
         .route("/import/items", post(import_items))
         .route("/import/parties", post(import_parties))
         .route("/import/opening-stock", post(import_opening_stock))

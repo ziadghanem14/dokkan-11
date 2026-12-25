@@ -1,5 +1,5 @@
 import { Plus, X } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { money } from '../format';
 import { useSession } from '../context';
 import Cheques from './Cheques';
@@ -156,12 +156,35 @@ export function MultiInvoice({ kind }: { kind: 'sale' | 'purchase' }) {
   const [tabs, setTabs] = useState<OpenInvoice[]>([{ id: 1, count: 0, total: '0' }]);
   const [active, setActive] = useState(1);
 
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'F4') {
+        event.preventDefault();
+        addTabRef.current();
+      } else if (event.ctrlKey && event.key === 'Tab') {
+        event.preventDefault();
+        cycleRef.current(event.shiftKey ? -1 : 1);
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   function addTab() {
     if (tabs.length >= 6) return;
     const id = nextId.current++;
     setTabs((current) => [...current, { id, count: 0, total: '0' }]);
     setActive(id);
   }
+
+  const addTabRef = useRef(addTab);
+  addTabRef.current = addTab;
+  const cycleRef = useRef((_dir: number) => {});
+  cycleRef.current = (dir: number) => {
+    const index = tabs.findIndex((t) => t.id === active);
+    const next = tabs[(index + dir + tabs.length) % tabs.length];
+    if (next) setActive(next.id);
+  };
 
   function closeTab(id: number, confirmFirst: boolean) {
     const tab = tabs.find((t) => t.id === id);

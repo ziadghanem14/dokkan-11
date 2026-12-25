@@ -1,4 +1,4 @@
-import { CloudUpload, DatabaseBackup, Download, KeyRound, Lock, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Smartphone } from 'lucide-react';
+import { CloudUpload, DatabaseBackup, Download, Hand, KeyRound, Lock, Moon, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Smartphone, Volume2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { del, get, post, rememberAccount, type BackupInfo, type Branch, type Warehouse } from '../api';
 import { Modal, PageHeader } from '../components/ui';
@@ -6,6 +6,7 @@ import { useLoad } from '../hooks';
 import { useSession } from '../context';
 import { todayIso } from '../format';
 import { BUILD } from '../build';
+import { loadPrefs, savePrefs, type DevicePrefs } from '../prefs';
 import AuditLog from './AuditLog';
 import { Tabs } from './Grouped';
 import ImportPage from './Import';
@@ -221,6 +222,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
             content: (
               <div className="grid items-start gap-4 lg:grid-cols-2">
                 <PinSection />
+                <DevicePrefsSection />
                 {phoneSection}
                 {session.advanced && branchesSection}
                 {session.advanced && periodLockSection}
@@ -681,6 +683,74 @@ function PinSection() {
             إلغاء الرقم السري
           </button>
         )}
+      </div>
+    </section>
+  );
+}
+
+
+function DevicePrefsSection() {
+  const [prefs, setPrefs] = useState<DevicePrefs>(() => loadPrefs());
+
+  function update(patch: Partial<DevicePrefs>) {
+    setPrefs(savePrefs(patch));
+  }
+
+  const toggles: Array<{
+    key: 'dark' | 'touch' | 'sound';
+    label: string;
+    hint: string;
+    icon: typeof Moon;
+  }> = [
+    { key: 'dark', label: 'الوضع الليلي', hint: 'ألوان داكنة مريحة للعين في الإضاءة الضعيفة', icon: Moon },
+    { key: 'touch', label: 'وضع اللمس', hint: 'أزرار وبلاطات أصناف أكبر للشاشات اللمسية', icon: Hand },
+    { key: 'sound', label: 'صوت تأكيد عند إتمام البيع', hint: 'نغمة قصيرة عند تسجيل كل عملية بيع', icon: Volume2 },
+  ];
+
+  return (
+    <section className="card p-5">
+      <h2 className="mb-1 flex items-center gap-2 font-bold">
+        <SlidersHorizontal size={19} className="text-brand-700" />
+        تفضيلات هذا الجهاز
+      </h2>
+      <p className="mb-4 text-sm leading-6 text-stone-500">
+        هذه التفضيلات خاصة بهذا الجهاز فقط، ولا تنتقل إلى الأجهزة الأخرى ولا تؤثر في بيانات المحل.
+      </p>
+      <div className="space-y-3">
+        {toggles.map((toggle) => (
+          <label key={toggle.key} className="flex cursor-pointer items-center gap-3">
+            <input
+              type="checkbox"
+              className="h-5 w-5 shrink-0 accent-brand-700"
+              checked={prefs[toggle.key]}
+              onChange={(e) => update({ [toggle.key]: e.target.checked })}
+            />
+            <toggle.icon size={18} className="shrink-0 text-brand-700" />
+            <span>
+              <span className="block text-sm font-bold">{toggle.label}</span>
+              <span className="block text-[13px] text-stone-500">{toggle.hint}</span>
+            </span>
+          </label>
+        ))}
+        <label className="flex flex-wrap items-center gap-3 pt-1">
+          <Lock size={18} className="shrink-0 text-brand-700" />
+          <span className="text-sm font-bold">القفل التلقائي عند الخمول</span>
+          <select
+            className="input !w-auto"
+            value={prefs.autoLockMinutes}
+            onChange={(e) => update({ autoLockMinutes: Number(e.target.value) })}
+            aria-label="القفل التلقائي عند الخمول"
+          >
+            <option value={0}>دون قفل</option>
+            <option value={5}>بعد 5 دقائق</option>
+            <option value={10}>بعد 10 دقائق</option>
+            <option value={15}>بعد 15 دقيقة</option>
+            <option value={30}>بعد 30 دقيقة</option>
+          </select>
+          <span className="w-full text-[13px] text-stone-500">
+            عند القفل تبقى الفواتير المفتوحة كما هي، ويُفتح بالرقم السري أو كلمة المرور.
+          </span>
+        </label>
       </div>
     </section>
   );

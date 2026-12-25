@@ -91,3 +91,51 @@ body {
   100% { transform: scale(1); opacity: 1; }
 }
 .animate-pop-in { animation: pop-in 0.25s ease-out; }
+
+/* ---- Dark mode (device preference, html.dark) ---- */
+html.dark body { background: #101613; color: #e8ece9; }
+html.dark .card { background: #1a211d; border-color: #2c362f; }
+html.dark .input { background: #141a17; border-color: #33413a; color: inherit; }
+html.dark .input::placeholder { color: #7d8b83; }
+html.dark .btn-outline { background: #1a211d; color: #bfe3d4; border-color: #33413a; }
+html.dark .btn-outline:hover { background: #22302a; }
+html.dark .btn-ghost { color: #bfe3d4; }
+html.dark .btn-ghost:hover { background: #22302a; }
+html.dark .bg-white, html.dark .bg-paper { background-color: #1a211d; }
+html.dark .bg-stone-50 { background-color: #171e1a; }
+html.dark .bg-stone-100 { background-color: #1f2823; }
+html.dark .bg-stone-200 { background-color: #2a352f; }
+html.dark .bg-brand-50 { background-color: #1d2f28; }
+html.dark .bg-brand-100 { background-color: #24443a; }
+html.dark .bg-red-50 { background-color: #3a1f1a; }
+html.dark .bg-amber-100 { background-color: #3d2f14; }
+html.dark .bg-amber-50 { background-color: #332811; }
+html.dark .bg-emerald-50 { background-color: #173327; }
+html.dark .text-stone-300 { color: #8a968f; }
+html.dark .text-stone-400 { color: #93a29a; }
+html.dark .text-stone-500 { color: #a7b5ad; }
+html.dark .text-stone-600 { color: #c2cec7; }
+html.dark .text-stone-700 { color: #d7e0da; }
+html.dark .text-ink { color: #e8ece9; }
+html.dark .text-brand-700 { color: #7fc9ae; }
+html.dark .text-brand-800 { color: #a5dcc6; }
+html.dark .text-amber-800 { color: #f2c879; }
+html.dark .text-emerald-700 { color: #7fd6ae; }
+html.dark .border-stone-100 { border-color: #26312b; }
+html.dark .border-stone-200 { border-color: #2c362f; }
+html.dark .border-stone-300 { border-color: #3a4740; }
+html.dark .border-brand-200 { border-color: #33584a; }
+html.dark .border-red-200 { border-color: #6b352a; }
+html.dark [class*="bg-paper/"] { background-color: rgba(16, 22, 19, 0.92); }
+html.dark [class*="bg-stone-200/"] { background-color: rgba(42, 53, 47, 0.7); }
+html.dark [class*="border-stone-200/"] { border-color: rgba(44, 54, 47, 0.8); }
+html.dark .th { color: #a7b5ad; }
+html.dark .divide-stone-100 > :not([hidden]) ~ :not([hidden]) { border-color: #26312b; }
+html.dark select.input option { background: #1a211d; color: #e8ece9; }
+
+/* ---- Touch mode (device preference, html.touch): bigger targets ---- */
+html.touch .btn { padding: 0.8rem 1.2rem; font-size: 1rem; }
+html.touch .input { padding: 0.8rem 1rem; font-size: 1rem; }
+html.touch .nav-item { padding: 1rem; }
+html.touch .pos-tile { padding: 1.4rem 1rem; font-size: 1.05rem; }
+html.touch main button { min-height: 44px; }

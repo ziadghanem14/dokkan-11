@@ -1,19 +1,23 @@
 import {
   BarChart3,
   CheckCircle2,
+  Delete,
   LayoutDashboard,
   LogOut,
   Package,
   CloudOff,
   ReceiptText,
   RefreshCw,
+  Search,
   Settings as SettingsIcon,
   ShoppingCart,
+  TriangleAlert,
   Truck,
   Wallet,
+  X,
   XCircle,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   API_URL,
   clearTokens,
@@ -21,10 +25,15 @@ import {
   post,
   rememberAccount,
   storedTokens,
+  storeTokens,
   type Branch,
+  type Item,
   type Me,
+  type Party,
+  type Tokens,
   type Warehouse,
 } from './api';
+import { applyPrefs, loadPrefs } from './prefs';
 import { ErrorBox, Loading } from './components/ui';
 import { SessionContext, type Page, type Session } from './context';
 import Auth from './pages/Auth';
@@ -141,6 +150,53 @@ export default function App() {
     setToastState({ message, kind });
     window.setTimeout(() => setToastState(null), 4200);
   }, []);
+
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [autoLockMinutes, setAutoLockMinutes] = useState(() => loadPrefs().autoLockMinutes);
+
+  // Device preferences (dark/touch) apply immediately, also on the
+  // sign-in screen; the prefs event keeps auto-lock in sync.
+  useEffect(() => {
+    applyPrefs();
+    const onPrefs = () => {
+      applyPrefs();
+      setAutoLockMinutes(loadPrefs().autoLockMinutes);
+    };
+    window.addEventListener('dokkan:prefs', onPrefs);
+    return () => window.removeEventListener('dokkan:prefs', onPrefs);
+  }, []);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setPaletteOpen((current) => !current);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [authenticated]);
+
+  // Idle auto-lock: the app stays mounted (open invoice carts survive),
+  // only an overlay asks for the PIN/password again.
+  useEffect(() => {
+    if (!authenticated || locked || autoLockMinutes <= 0) return;
+    let timer = 0;
+    const reset = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setLocked(true), autoLockMinutes * 60_000);
+    };
+    reset();
+    window.addEventListener('pointerdown', reset);
+    window.addEventListener('keydown', reset);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointerdown', reset);
+      window.removeEventListener('keydown', reset);
+    };
+  }, [authenticated, locked, autoLockMinutes]);
 
   // "Online" means our server answers, not that the PC has internet:
   // the standalone server is local, so navigator.onLine lies in shops
@@ -455,6 +511,17 @@ export default function App() {
                 ))}
             </select>
             <span className="ms-auto flex items-center gap-2">
+              <button
+                className="btn-outline !py-1.5 text-[13px]"
+                onClick={() => setPaletteOpen(true)}
+                title="بحث شامل في الصفحات والأصناف والعملاء والموردين"
+              >
+                <Search className="h-4 w-4" />
+                بحث شامل
+                <span dir="ltr" className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] font-bold text-stone-500">
+                  Ctrl+K
+                </span>
+              </button>
               {!online && (
                 <span className="flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1.5 text-[13px] font-bold text-amber-800">
                   <CloudOff className="h-4 w-4" />
@@ -474,6 +541,8 @@ export default function App() {
               )}
             </span>
           </header>
+
+          <AlertStrip session={session} onNavigate={setPage} />
 
           <main className="mx-auto max-w-[1440px] p-5">
             {page === 'dashboard' && <Dashboard />}
@@ -500,6 +569,28 @@ export default function App() {
         </div>
       </div>
 
+      {paletteOpen && (
+        <CommandPalette
+          permissions={session.me.permissions}
+          onClose={() => setPaletteOpen(false)}
+          onNavigate={(target) => {
+            setPage(target);
+            setPaletteOpen(false);
+          }}
+        />
+      )}
+
+      {locked && (
+        <LockScreen
+          me={session.me}
+          onUnlock={() => setLocked(false)}
+          onLogout={() => {
+            setLocked(false);
+            void logout();
+          }}
+        />
+      )}
+
       {toastState && (
         <div
           role="status"
@@ -516,5 +607,464 @@ export default function App() {
         </div>
       )}
     </SessionContext.Provider>
+  );
+}
+
+interface ShopAlert {
+  id: string;
+  text: string;
+  page: Page;
+}
+
+/** Amber strip under the header: only real, actionable problems
+ * (shortages, no open shift, stale/failed cloud sync). Silent on
+ * fetch errors; dismissing hides until the alert set changes. */
+function AlertStrip({
+  session,
+  onNavigate,
+}: {
+  session: Session;
+  onNavigate: (page: Page) => void;
+}) {
+  const [alerts, setAlerts] = useState<ShopAlert[]>([]);
+  const [dismissedKey, setDismissedKey] = useState('');
+  const permissions = session.me.permissions;
+  const has = useCallback(
+    (...keys: string[]) => !permissions || keys.some((key) => permissions.includes(key)),
+    [permissions],
+  );
+  const { branchId, warehouseId } = session;
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      const found: ShopAlert[] = [];
+      if (warehouseId && has('stock', 'items', 'reports')) {
+        try {
+          const shortages = await get<unknown[]>(`/stock/shortages?warehouse_id=${warehouseId}`);
+          if (Array.isArray(shortages) && shortages.length > 0) {
+            found.push({
+              id: `shortages-${shortages.length}`,
+              text: `${shortages.length} صنفًا وصل إلى حد النفاد أو قاربه`,
+              page: 'stock',
+            });
+          }
+        } catch {
+          // alerts are best-effort
+        }
+      }
+      if (branchId && has('shift', 'sell')) {
+        try {
+          const current = await get<unknown>(`/shifts/current?branch_id=${branchId}`);
+          if (!current) {
+            found.push({ id: 'no-shift', text: 'لا توجد وردية مفتوحة الآن', page: 'shift' });
+          }
+        } catch {
+          // alerts are best-effort
+        }
+      }
+      if (has('users')) {
+        try {
+          const cloud = await get<{
+            configured: boolean;
+            status: { last_success?: string; error?: string | null };
+          }>('/sync/cloud-status');
+          if (cloud.configured && cloud.status.error) {
+            found.push({
+              id: 'sync-error',
+              text: 'آخر مزامنة عبر الإنترنت فشلت',
+              page: 'settings',
+            });
+          } else if (
+            cloud.configured &&
+            cloud.status.last_success &&
+            Date.now() - new Date(cloud.status.last_success).getTime() > 30 * 60_000
+          ) {
+            found.push({
+              id: 'sync-stale',
+              text: 'آخر مزامنة عبر الإنترنت منذ أكثر من نصف ساعة',
+              page: 'settings',
+            });
+          }
+        } catch {
+          // alerts are best-effort
+        }
+      }
+      if (!cancelled) setAlerts(found);
+    };
+    void load();
+    const interval = window.setInterval(() => void load(), 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [branchId, warehouseId, has]);
+
+  const key = alerts.map((alert) => alert.id).join('|');
+  if (alerts.length === 0 || key === dismissedKey) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-5 py-2">
+      <TriangleAlert className="h-4 w-4 shrink-0 text-amber-700" />
+      {alerts.map((alert) => (
+        <button
+          key={alert.id}
+          onClick={() => onNavigate(alert.page)}
+          className="rounded-full bg-amber-100 px-3 py-1 text-[13px] font-bold text-amber-800 transition-colors hover:bg-amber-200"
+        >
+          {alert.text}
+        </button>
+      ))}
+      <button
+        className="ms-auto text-amber-700 hover:text-amber-900"
+        aria-label="إخفاء التنبيهات"
+        title="إخفاء التنبيهات"
+        onClick={() => setDismissedKey(key)}
+      >
+        <X className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
+interface PaletteEntry {
+  id: string;
+  label: string;
+  hint: string;
+  kindLabel: string;
+  page: Page;
+  searchText: string;
+}
+
+/** Ctrl+K global search over pages, items and parties. */
+function CommandPalette({
+  permissions,
+  onClose,
+  onNavigate,
+}: {
+  permissions?: string[];
+  onClose: () => void;
+  onNavigate: (page: Page) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [highlight, setHighlight] = useState(0);
+  const [remote, setRemote] = useState<PaletteEntry[]>([]);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    let cancelled = false;
+    void (async () => {
+      const entries: PaletteEntry[] = [];
+      try {
+        const items = await get<Item[]>('/items');
+        for (const item of items) {
+          entries.push({
+            id: `item-${item.id}`,
+            label: item.name,
+            hint: item.sku,
+            kindLabel: 'صنف',
+            page: 'items',
+            searchText: `${item.name} ${item.sku} ${item.category}`.toLowerCase(),
+          });
+        }
+      } catch {
+        // pages still searchable
+      }
+      try {
+        const parties = await get<Party[]>('/parties');
+        for (const party of parties) {
+          entries.push({
+            id: `party-${party.id}`,
+            label: party.name,
+            hint: party.phone ?? '',
+            kindLabel: party.kind === 'supplier' ? 'مورد' : 'عميل',
+            page: 'parties',
+            searchText: `${party.name} ${party.phone ?? ''}`.toLowerCase(),
+          });
+        }
+      } catch {
+        // pages still searchable
+      }
+      if (!cancelled) setRemote(entries);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const pages: PaletteEntry[] = NAV.filter(
+    (item) =>
+      !permissions || !item.permissions || item.permissions.some((key) => permissions.includes(key)),
+  ).map((item) => ({
+    id: `page-${item.page}`,
+    label: item.label,
+    hint: '',
+    kindLabel: 'صفحة',
+    page: item.page,
+    searchText: item.label.toLowerCase(),
+  }));
+
+  const term = query.trim().toLowerCase();
+  const results = [...pages, ...remote]
+    .filter((entry) => !term || entry.searchText.includes(term))
+    .slice(0, 12);
+  const active = Math.min(highlight, Math.max(results.length - 1, 0));
+
+  function onKeyDown(event: React.KeyboardEvent) {
+    if (event.key === 'Escape') {
+      onClose();
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setHighlight((current) => Math.min(current + 1, results.length - 1));
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setHighlight((current) => Math.max(current - 1, 0));
+    } else if (event.key === 'Enter' && results[active]) {
+      onNavigate(results[active].page);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex items-start justify-center bg-black/45 p-4 pt-[12vh]"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="بحث شامل"
+    >
+      <div
+        className="card w-full max-w-lg overflow-hidden shadow-2xl"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-center gap-2 border-b border-stone-200 px-4">
+          <Search className="h-5 w-5 shrink-0 text-stone-400" />
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setHighlight(0);
+            }}
+            onKeyDown={onKeyDown}
+            placeholder="ابحث عن صفحة أو صنف أو عميل أو مورد…"
+            className="w-full bg-transparent py-3.5 text-base outline-none placeholder:text-stone-400"
+            aria-label="بحث شامل"
+          />
+          <span dir="ltr" className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] font-bold text-stone-500">
+            Esc
+          </span>
+        </div>
+        <div className="max-h-[50vh] overflow-y-auto p-2">
+          {results.length === 0 ? (
+            <p className="px-3 py-6 text-center text-sm text-stone-500">
+              لا توجد نتائج مطابقة لبحثك
+            </p>
+          ) : (
+            results.map((entry, index) => (
+              <button
+                key={entry.id}
+                onClick={() => onNavigate(entry.page)}
+                onMouseEnter={() => setHighlight(index)}
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-start ${
+                  index === active ? 'bg-brand-50' : ''
+                }`}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-bold">{entry.label}</span>
+                  {entry.hint && (
+                    <span className="block truncate text-[13px] text-stone-500" dir="auto">
+                      {entry.hint}
+                    </span>
+                  )}
+                </span>
+                <span className="shrink-0 rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-bold text-stone-500">
+                  {entry.kindLabel}
+                </span>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Idle lock overlay; the app underneath stays mounted. */
+function LockScreen({
+  me,
+  onUnlock,
+  onLogout,
+}: {
+  me: Me;
+  onUnlock: () => void;
+  onLogout: () => void;
+}) {
+  const [pin, setPin] = useState('');
+  const [email, setEmail] = useState(me.email ?? '');
+  const [password, setPassword] = useState('');
+  const [usePassword, setUsePassword] = useState(!me.has_pin);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const name = me.name || me.email || roleLabel[me.role] || '';
+
+  async function submitPin(value: string) {
+    if (value.length < 4 || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const tokens = await post<Tokens>('/auth/pin-login', { email: me.email, pin: value });
+      storeTokens(tokens);
+      onUnlock();
+    } catch (err) {
+      setPin('');
+      setError(err instanceof Error ? err.message : 'الرقم السري غير صحيح');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function pressDigit(digit: string) {
+    if (busy || pin.length >= 6) return;
+    const next = pin + digit;
+    setPin(next);
+    if (next.length === 6) void submitPin(next);
+  }
+
+  async function submitPassword(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const tokens = await post<Tokens>('/auth/login', { email, password });
+      storeTokens(tokens);
+      onUnlock();
+    } catch (err) {
+      setPassword('');
+      setError(err instanceof Error ? err.message : 'كلمة المرور غير صحيحة');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-brand-800 p-6 text-white">
+      <div className="w-full max-w-sm text-center">
+        <img
+          src={logo}
+          alt="MVP Gaming Center"
+          className="mx-auto h-16 w-16 rounded-2xl bg-white object-contain p-1"
+        />
+        <h1 className="mt-4 text-2xl font-bold">قُفل البرنامج لعدم الاستخدام</h1>
+        <p className="mt-1.5 text-sm text-brand-100/85">
+          {name} — {usePassword ? 'أدخل كلمة المرور للمتابعة' : 'أدخل الرقم السري للمتابعة'}
+        </p>
+
+        {error && (
+          <p className="mt-4 rounded-xl border border-red-300/40 bg-red-500/15 px-4 py-2.5 text-sm font-semibold text-red-100">
+            {error}
+          </p>
+        )}
+
+        {usePassword ? (
+          <form onSubmit={submitPassword} className="mt-6 space-y-3 text-start">
+            {!me.email && (
+              <input
+                className="input"
+                type="email"
+                dir="ltr"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder="البريد الإلكتروني"
+                required
+                autoComplete="email"
+              />
+            )}
+            <input
+              className="input"
+              type="password"
+              dir="ltr"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="كلمة المرور"
+              required
+              autoComplete="current-password"
+              autoFocus
+            />
+            <button type="submit" className="btn-amber w-full !py-3 text-base" disabled={busy}>
+              {busy ? 'جارٍ التحقق…' : 'فتح القفل'}
+            </button>
+          </form>
+        ) : (
+          <>
+            <div className="mt-5 flex justify-center gap-2" dir="ltr" aria-label={`أدخلت ${pin.length} أرقام`}>
+              {[0, 1, 2, 3, 4, 5].map((i) => (
+                <span
+                  key={i}
+                  className={`h-3.5 w-3.5 rounded-full border-2 ${
+                    i < pin.length ? 'border-white bg-white' : 'border-white/40'
+                  } ${i >= 4 && pin.length <= i ? 'opacity-40' : ''}`}
+                />
+              ))}
+            </div>
+            <div className="mx-auto mt-6 grid max-w-[260px] grid-cols-3 gap-2" dir="ltr">
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                <button
+                  key={digit}
+                  onClick={() => pressDigit(digit)}
+                  disabled={busy}
+                  className="rounded-2xl bg-white/10 py-3.5 text-xl font-bold transition-colors hover:bg-white/20 active:bg-white/25 disabled:opacity-50"
+                >
+                  {digit}
+                </button>
+              ))}
+              <button
+                onClick={() => setPin((current) => current.slice(0, -1))}
+                disabled={busy || pin.length === 0}
+                aria-label="حذف آخر رقم"
+                className="flex items-center justify-center rounded-2xl bg-white/10 py-3.5 transition-colors hover:bg-white/20 disabled:opacity-40"
+              >
+                <Delete size={20} />
+              </button>
+              <button
+                onClick={() => pressDigit('0')}
+                disabled={busy}
+                className="rounded-2xl bg-white/10 py-3.5 text-xl font-bold transition-colors hover:bg-white/20 active:bg-white/25 disabled:opacity-50"
+              >
+                0
+              </button>
+              <button
+                onClick={() => void submitPin(pin)}
+                disabled={busy || pin.length < 4}
+                className="rounded-2xl bg-amber2 py-3.5 text-base font-bold text-white transition-colors hover:brightness-95 disabled:opacity-40"
+              >
+                {busy ? '…' : 'فتح'}
+              </button>
+            </div>
+          </>
+        )}
+
+        <div className="mt-6 flex flex-col items-center gap-1">
+          {me.has_pin && (
+            <button
+              className="rounded-lg px-3 py-2 text-sm font-semibold text-brand-100/85 hover:bg-white/10 hover:text-white"
+              onClick={() => {
+                setUsePassword((current) => !current);
+                setError(null);
+                setPin('');
+              }}
+            >
+              {usePassword ? 'الفتح بالرقم السري بدلًا من ذلك' : 'الفتح بكلمة المرور بدلًا من ذلك'}
+            </button>
+          )}
+          <button
+            className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-brand-100/85 hover:bg-white/10 hover:text-white"
+            onClick={onLogout}
+          >
+            <LogOut className="h-4 w-4" />
+            تسجيل الخروج
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
