@@ -114,7 +114,11 @@ jobs:
           Set-Content -Path 'manifest.json' -Value $manifest -Encoding utf8
           $key = Join-Path $env:RUNNER_TEMP 'azure_key'
           Set-Content -Path $key -Value $env:AZURE_SSH_KEY -Encoding ascii
+          # Windows OpenSSH refuses keys other users can read.
+          icacls $key /inheritance:r /grant:r "${env:USERNAME}:(R)" | Out-Null
           $host_ = 'dokkan@mvp-dokkan.spaincentral.cloudapp.azure.com'
           scp -i $key -o StrictHostKeyChecking=accept-new $name 'manifest.json' "${host_}:~/"
+          if ($LASTEXITCODE -ne 0) { throw "scp to online host failed ($LASTEXITCODE)" }
           ssh -i $key -o StrictHostKeyChecking=accept-new $host_ "sudo docker cp ~/$name deploy-app-1:/data/updates/$name && sudo docker cp ~/manifest.json deploy-app-1:/data/updates/manifest.json && rm -f ~/$name ~/manifest.json"
+          if ($LASTEXITCODE -ne 0) { throw "publish on online host failed ($LASTEXITCODE)" }
           Write-Host "Published $version ($sha)"
