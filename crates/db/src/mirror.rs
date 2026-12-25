@@ -65,6 +65,13 @@ impl Db {
     }
 
     pub async fn export_mirror(&self, company_id: Uuid) -> DbResult<MirrorSnapshot> {
+        // One REPEATABLE READ snapshot for all tables: a sale landing
+        // mid-export must not produce an invoice without its lines
+        // (or lines without their invoice) on the cloud mirror.
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *tx)
+            .await?;
         let mut tables = serde_json::Map::new();
         for (table, _) in TABLES {
             let filter = if *table == "companies" {
@@ -77,10 +84,11 @@ impl Db {
             );
             let rows: serde_json::Value = sqlx::query_scalar(&sql)
                 .bind(company_id)
-                .fetch_one(&self.pool)
+                .fetch_one(&mut *tx)
                 .await?;
             tables.insert((*table).to_string(), rows);
         }
+        tx.commit().await?;
         Ok(MirrorSnapshot {
             company_id,
             generated_at: chrono::Utc::now(),

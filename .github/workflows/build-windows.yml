@@ -10,7 +10,21 @@ env:
   PG_VERSION: 16.6-1
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # DB integration tests skip without TEST_DATABASE_URL; core and
+      # unit tests always run. Nothing publishes on a red suite.
+      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
   build-windows:
+    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -97,6 +111,7 @@ jobs:
         shell: pwsh
         env:
           AZURE_SSH_KEY: ${{ secrets.AZURE_SSH_KEY }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           if (-not $env:AZURE_SSH_KEY) { Write-Host 'AZURE_SSH_KEY secret missing, skipping publish'; exit 0 }
           $version = (Select-String -Path 'web\src\build.ts' -Pattern "BUILD = '([^']+)'").Matches[0].Groups[1].Value
@@ -112,13 +127,19 @@ jobs:
             published_at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
           } | ConvertTo-Json
           Set-Content -Path 'manifest.json' -Value $manifest -Encoding utf8
+          if (-not $env:UPDATE_SIGNING_KEY) { throw 'UPDATE_SIGNING_KEY secret missing, refusing to publish an unsigned update' }
+          $signKey = Join-Path $env:RUNNER_TEMP 'update_signing_key.pem'
+          Set-Content -Path $signKey -Value $env:UPDATE_SIGNING_KEY -Encoding ascii
+          openssl pkeyutl -sign -inkey $signKey -rawin -in manifest.json -out manifest.sig
+          if ($LASTEXITCODE -ne 0) { throw "manifest signing failed ($LASTEXITCODE)" }
+          Remove-Item $signKey -Force
           $key = Join-Path $env:RUNNER_TEMP 'azure_key'
           Set-Content -Path $key -Value $env:AZURE_SSH_KEY -Encoding ascii
           # Windows OpenSSH refuses keys other users can read.
           icacls $key /inheritance:r /grant:r "${env:USERNAME}:(R)" | Out-Null
           $host_ = 'dokkan@mvp-dokkan.spaincentral.cloudapp.azure.com'
-          scp -i $key -o StrictHostKeyChecking=accept-new $name 'manifest.json' "${host_}:~/"
+          scp -i $key -o StrictHostKeyChecking=accept-new $name 'manifest.json' 'manifest.sig' "${host_}:~/"
           if ($LASTEXITCODE -ne 0) { throw "scp to online host failed ($LASTEXITCODE)" }
-          ssh -i $key -o StrictHostKeyChecking=accept-new $host_ "sudo docker cp ~/$name deploy-app-1:/data/updates/$name && sudo docker cp ~/manifest.json deploy-app-1:/data/updates/manifest.json && rm -f ~/$name ~/manifest.json"
+          ssh -i $key -o StrictHostKeyChecking=accept-new $host_ "sudo docker cp ~/$name deploy-app-1:/data/updates/$name && sudo docker cp ~/manifest.json deploy-app-1:/data/updates/manifest.json && sudo docker cp ~/manifest.sig deploy-app-1:/data/updates/manifest.sig && rm -f ~/$name ~/manifest.json ~/manifest.sig"
           if ($LASTEXITCODE -ne 0) { throw "publish on online host failed ($LASTEXITCODE)" }
           Write-Host "Published $version ($sha)"

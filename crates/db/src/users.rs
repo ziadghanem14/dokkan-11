@@ -23,6 +23,24 @@ impl Db {
         owner_password_hash: &str,
     ) -> DbResult<CompanyBootstrap> {
         let mut tx = self.pool.begin().await?;
+        // Single-shop install: registration is only for the very first
+        // company. Without this, anyone who can reach the local API
+        // (shop LAN) could register their own company, become its owner,
+        // and use owner-only endpoints (cloud config, updates) against
+        // the whole device. The advisory lock makes the check atomic
+        // against two concurrent first registrations.
+        sqlx::query("SELECT pg_advisory_xact_lock(727272)")
+            .execute(&mut *tx)
+            .await?;
+        let existing: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM companies LIMIT 1")
+                .fetch_optional(&mut *tx)
+                .await?;
+        if existing.is_some() {
+            return Err(DbError::Forbidden(
+                "إنشاء شركة جديدة مغلق، سجّل الدخول بحسابك".to_string(),
+            ));
+        }
         let company_id = Uuid::now_v7();
         let branch_id = Uuid::now_v7();
         let warehouse_id = Uuid::now_v7();
@@ -133,20 +151,6 @@ impl Db {
         Ok(())
     }
 
-    /// Look up a live refresh token and return its user. Expired or
-    /// revoked tokens return None.
-    pub async fn user_for_refresh_token(&self, token_hash: &str) -> DbResult<Option<User>> {
-        Ok(sqlx::query_as::<_, User>(
-            "SELECT u.* FROM refresh_tokens t
-               JOIN users u ON u.id = t.user_id
-              WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.expires_at > now()
-                AND u.is_active",
-        )
-        .bind(token_hash)
-        .fetch_optional(&self.pool)
-        .await?)
-    }
-
     pub async fn set_user_pin(&self, user_id: Uuid, pin_hash: Option<&str>) -> DbResult<()> {
         sqlx::query(
             "UPDATE users SET pin_hash = $2, pin_attempts = 0, pin_locked_until = NULL
@@ -182,6 +186,24 @@ impl Db {
             .await?;
         }
         Ok(())
+    }
+
+    /// Atomically revoke a refresh token and return its user. One
+    /// UPDATE ... RETURNING, so two concurrent refreshes with the same
+    /// token cannot both succeed (the loser sees revoked_at already set).
+    pub async fn rotate_refresh_token(&self, token_hash: &str) -> DbResult<Option<User>> {
+        let user_id: Option<Uuid> = sqlx::query_scalar(
+            "UPDATE refresh_tokens SET revoked_at = now()
+              WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now()
+              RETURNING user_id",
+        )
+        .bind(token_hash)
+        .fetch_optional(&self.pool)
+        .await?;
+        match user_id {
+            Some(id) => Ok(self.get_user(id).await?.filter(|u| u.is_active)),
+            None => Ok(None),
+        }
     }
 
     pub async fn revoke_refresh_token(&self, token_hash: &str) -> DbResult<()> {

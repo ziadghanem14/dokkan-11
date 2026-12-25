@@ -27,6 +27,8 @@ pub enum DbError {
     NotFound(&'static str),
     #[error("{0}")]
     Validation(String),
+    #[error("{0}")]
+    Forbidden(String),
     #[error("تعارض: {0}")]
     Conflict(String),
     #[error("{0}")]

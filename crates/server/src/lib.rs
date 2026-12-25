@@ -162,6 +162,7 @@ impl From<DbError> for ApiError {
         let status = match &err {
             DbError::NotFound(_) => StatusCode::NOT_FOUND,
             DbError::Validation(_) | DbError::Units(_) => StatusCode::BAD_REQUEST,
+            DbError::Forbidden(_) => StatusCode::FORBIDDEN,
             DbError::Conflict(_) => StatusCode::CONFLICT,
             DbError::CreditLimitExceeded { .. }
             | DbError::PeriodLocked { .. }
@@ -424,13 +425,13 @@ async fn refresh(
     Json(body): Json<Refresh>,
 ) -> ApiResult<TokenResponse> {
     let hash = sha256_hex(&body.refresh_token);
+    // Atomic rotate: old token dies in the same statement that
+    // validates it, so it can never be replayed concurrently.
     let user = state
         .db
-        .user_for_refresh_token(&hash)
+        .rotate_refresh_token(&hash)
         .await?
         .ok_or_else(|| ApiError::unauthorized("انتهت الجلسة، سجّل الدخول من جديد"))?;
-    // Rotate: old token dies, new pair issued.
-    state.db.revoke_refresh_token(&hash).await?;
     Ok(Json(
         issue_tokens(&state, user.id, user.company_id, &user.role).await?,
     ))
@@ -2033,7 +2034,38 @@ async fn cloud_sync_now(
 // silently; the NSIS hook closes the running app first. Data in AppData
 // is untouched by the installer.
 
-const DEFAULT_UPDATE_BASE: &str = "https://mvp-dokkan.spaincentral.cloudapp.azure.com";
+/// Update host is pinned at build time. It must never come from
+/// cloud-sync.json or the environment: that config is writable through
+/// the API, and whoever controls the update host controls code
+/// execution on the shop PC.
+const UPDATE_BASE: &str = "https://mvp-dokkan.spaincentral.cloudapp.azure.com";
+
+/// Ed25519 public key that signs manifest.json in CI
+/// (UPDATE_SIGNING_KEY secret). The SHA-256 inside the manifest only
+/// proves the installer matches the manifest; this signature proves
+/// the manifest itself came from us, even if the update host is
+/// compromised.
+const UPDATE_PUBLIC_KEY_HEX: &str =
+    "ceadfb03d0bd67acd1de03c4944f016549de4eb27a6928d9641cd46103656e5a";
+
+fn verify_manifest_signature(manifest_bytes: &[u8], signature_bytes: &[u8]) -> bool {
+    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    let Ok(key_bytes) = hex::decode(UPDATE_PUBLIC_KEY_HEX) else {
+        return false;
+    };
+    let Ok(key_array) = <[u8; 32]>::try_from(key_bytes.as_slice()) else {
+        return false;
+    };
+    let Ok(verifying_key) = VerifyingKey::from_bytes(&key_array) else {
+        return false;
+    };
+    let Ok(sig_array) = <[u8; 64]>::try_from(signature_bytes) else {
+        return false;
+    };
+    verifying_key
+        .verify(manifest_bytes, &Signature::from_bytes(&sig_array))
+        .is_ok()
+}
 
 #[derive(Deserialize, serde::Serialize, Clone)]
 struct UpdateManifest {
@@ -2048,14 +2080,8 @@ struct UpdateManifest {
     published_at: Option<String>,
 }
 
-fn update_base() -> String {
-    if let Ok(base) = std::env::var("DOKKAN_UPDATE_BASE") {
-        return base.trim().trim_end_matches('/').to_string();
-    }
-    if let Some(config) = load_cloud_sync_config() {
-        return config.url.trim().trim_end_matches('/').to_string();
-    }
-    DEFAULT_UPDATE_BASE.to_string()
+fn update_base() -> &'static str {
+    UPDATE_BASE
 }
 
 /// Compare build stamps like 2026-12-25.1 vs 2026-12-24.13 numerically.
@@ -2076,24 +2102,42 @@ fn version_newer(candidate: &str, current: &str) -> bool {
 }
 
 async fn fetch_update_manifest() -> Result<UpdateManifest, ApiError> {
-    let url = format!("{}/updates/manifest.json", update_base());
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| ApiError::bad_request(format!("عميل التحديث: {e}")))?;
-    let response = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|_| ApiError::bad_request("لا أستطيع الوصول إلى خادم التحديثات، تأكد من الإنترنت وحاول مرة أخرى"))?;
-    if !response.status().is_success() {
+    let fetch = |path: &'static str| {
+        let client = client.clone();
+        async move {
+            let response = client
+                .get(format!("{UPDATE_BASE}{path}"))
+                .send()
+                .await
+                .map_err(|_| {
+                    ApiError::bad_request(
+                        "لا أستطيع الوصول إلى خادم التحديثات، تأكد من الإنترنت وحاول مرة أخرى",
+                    )
+                })?;
+            if !response.status().is_success() {
+                return Err(ApiError::bad_request(
+                    "لا توجد تحديثات منشورة على الخادم بعد",
+                ));
+            }
+            response.bytes().await.map_err(|_| {
+                ApiError::bad_request("انقطع الاتصال بخادم التحديثات في المنتصف")
+            })
+        }
+    };
+    let manifest_bytes = fetch("/updates/manifest.json").await?;
+    let signature_bytes = fetch("/updates/manifest.sig").await.map_err(|_| {
+        ApiError::bad_request("التحديث المنشور دون توقيع، ولن نثبّته")
+    })?;
+    if !verify_manifest_signature(&manifest_bytes, &signature_bytes) {
         return Err(ApiError::bad_request(
-            "لا توجد تحديثات منشورة على الخادم بعد",
+            "توقيع التحديث غير صحيح، أوقفنا التحديث حفاظًا على الجهاز",
         ));
     }
-    response
-        .json::<UpdateManifest>()
-        .await
+    serde_json::from_slice::<UpdateManifest>(&manifest_bytes)
         .map_err(|_| ApiError::bad_request("ملف التحديث على الخادم غير مقروء"))
 }
 
@@ -2144,7 +2188,7 @@ async fn apply_update(
         u.strip_prefix("https://")
             .map(|rest| rest.split('/').next().unwrap_or("").to_string())
     };
-    if host_of(&installer_url).is_none() || host_of(&installer_url) != host_of(&base) {
+    if host_of(&installer_url).is_none() || host_of(&installer_url) != host_of(base) {
         return Err(ApiError::bad_request(
             "رابط ملف التثبيت ليس من خادم التحديثات نفسه، فأوقفنا التحديث",
         ));
@@ -2210,6 +2254,19 @@ async fn serve_update_manifest() -> Result<Response, ApiError> {
         .into_response())
 }
 
+/// Public: Ed25519 signature over manifest.json, verified by the shop
+/// PC against the public key compiled into it.
+async fn serve_update_signature() -> Result<Response, ApiError> {
+    let path = cloud_sync_dir().join("updates").join("manifest.sig");
+    let bytes = std::fs::read(&path)
+        .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "لا يوجد توقيع منشور"))?;
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
+        bytes,
+    )
+        .into_response())
+}
+
 async fn serve_update_file(Path(name): Path<String>) -> Result<Response, ApiError> {
     let safe = !name.is_empty()
         && name
@@ -2220,22 +2277,28 @@ async fn serve_update_file(Path(name): Path<String>) -> Result<Response, ApiErro
         return Err(ApiError::new(StatusCode::NOT_FOUND, "غير موجود"));
     }
     let path = cloud_sync_dir().join("updates").join(&name);
-    let bytes = std::fs::read(&path)
+    // Stream from disk: the installer/APK must not be loaded whole
+    // into the cloud VM's 1 GiB of RAM.
+    let file = tokio::fs::File::open(&path)
+        .await
         .map_err(|_| ApiError::new(StatusCode::NOT_FOUND, "غير موجود"))?;
+    let len = file.metadata().await.map(|m| m.len()).unwrap_or(0);
     let content_type = if name.ends_with(".json") {
         "application/json"
     } else {
         "application/octet-stream"
     };
+    let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file));
     Ok((
         [
-            (axum::http::header::CONTENT_TYPE, content_type),
+            (axum::http::header::CONTENT_TYPE, content_type.to_string()),
             (
                 axum::http::header::CONTENT_DISPOSITION,
-                "attachment",
+                "attachment".to_string(),
             ),
+            (axum::http::header::CONTENT_LENGTH, len.to_string()),
         ],
-        bytes,
+        body,
     )
         .into_response())
 }
@@ -2332,6 +2395,7 @@ pub fn router(state: AppState) -> Router {
         .route("/sync/cloud-now", post(cloud_sync_now))
         .route("/sync/snapshot", get(sync_snapshot))
         .route("/updates/manifest.json", get(serve_update_manifest))
+        .route("/updates/manifest.sig", get(serve_update_signature))
         .route("/updates/files/{name}", get(serve_update_file))
         .route("/updates/check", post(check_update))
         .route("/updates/apply", post(apply_update))
@@ -2359,7 +2423,26 @@ pub fn router(state: AppState) -> Router {
 
 #[cfg(test)]
 mod update_tests {
-    use super::version_newer;
+    use super::{verify_manifest_signature, version_newer};
+
+    #[test]
+    fn verifies_ci_manifest_signature() {
+        // Signed with the UPDATE_SIGNING_KEY private key via
+        // `openssl pkeyutl -sign -rawin` over exactly these bytes.
+        let manifest = br#"{"version":"2026-12-25.10"}"#;
+        let sig = hex::decode(
+            "c54f5b96922ad5066aa8bb21b54dbb5e9f6d2382d1aa6cc16608ec114c403baf\
+             13f6f8c7ab5e5a970a437155027832c6f2c3d499d3dd8795590c6774e1a7b90b",
+        )
+        .unwrap();
+        assert!(verify_manifest_signature(manifest, &sig));
+        // Any tampering, or a missing/short signature, is refused.
+        assert!(!verify_manifest_signature(
+            br#"{"version":"2026-12-25.11"}"#,
+            &sig
+        ));
+        assert!(!verify_manifest_signature(manifest, &[]));
+    }
 
     #[test]
     fn compares_build_stamps_numerically() {

@@ -89,7 +89,8 @@ async fn full_api_flow() {
     let branch_id = registered["branch_id"].as_str().unwrap().to_string();
     let warehouse_id = registered["warehouse_id"].as_str().unwrap().to_string();
 
-    // Duplicate email registration conflicts.
+    // A second company can never register on a single-shop install,
+    // even with a fresh email: that path was an owner-account mint.
     let (status, _) = call(
         &app,
         "POST",
@@ -102,7 +103,7 @@ async fn full_api_flow() {
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(status, StatusCode::FORBIDDEN);
 
     // Wrong password and unknown email look identical.
     for (email, password) in [
@@ -118,7 +119,7 @@ async fn full_api_flow() {
         )
         .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
-        assert_eq!(body["error"], "invalid email or password");
+        assert_eq!(body["error"], "البريد الإلكتروني أو كلمة المرور غير صحيحة");
     }
 
     // Refresh rotates: old token cannot be reused.
