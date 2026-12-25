@@ -44,7 +44,13 @@ export function queueSale(payload: Record<string, unknown>): OutboxOperation {
   const sequence = Number(localStorage.getItem(SEQUENCE_KEY) ?? '0') + 1;
   localStorage.setItem(SEQUENCE_KEY, String(sequence));
   const operation: OutboxOperation = {
-    client_uuid: crypto.randomUUID(),
+    // Reuse the UUID the online attempt already carried: if the server
+    // saved that sale but the response was lost, sync deduplicates by
+    // this UUID instead of posting the invoice twice.
+    client_uuid:
+      typeof payload.client_uuid === 'string'
+        ? payload.client_uuid
+        : crypto.randomUUID(),
     type: 'sale_invoice',
     payload: { ...payload, device_id: deviceId() },
     local_number: `OFF-${String(sequence).padStart(4, '0')}`,
@@ -61,13 +67,36 @@ export interface SyncSummary {
   warnings: string[];
 }
 
-interface SyncResult {
+export interface SyncResult {
   client_uuid: string;
   status: 'posted' | 'duplicate' | 'error';
   document_number: string | null;
   credit_warning: boolean;
   negative_stock_items: string[];
   error: string | null;
+}
+
+/** Apply sync results to the CURRENT queue: confirmed operations
+ *  leave, failed ones stay with their error, and anything queued
+ *  during the sync (unknown to the results) is untouched. */
+export function mergeSyncResults(
+  current: OutboxOperation[],
+  results: SyncResult[],
+): OutboxOperation[] {
+  const byUuid = new Map(results.map((r) => [r.client_uuid, r]));
+  const remaining: OutboxOperation[] = [];
+  for (const operation of current) {
+    const result = byUuid.get(operation.client_uuid);
+    if (!result) {
+      remaining.push(operation);
+    } else if (result.status === 'error') {
+      remaining.push({
+        ...operation,
+        last_error: result.error ?? 'لا توجد نتيجة من الخادم',
+      });
+    }
+  }
+  return remaining;
 }
 
 let syncing = false;
@@ -86,14 +115,11 @@ export async function syncOutbox(): Promise<SyncSummary | null> {
         payload,
       })),
     });
-    const byUuid = new Map(results.map((r) => [r.client_uuid, r]));
-    const remaining: OutboxOperation[] = [];
     const summary: SyncSummary = { posted: 0, duplicates: 0, failed: 0, warnings: [] };
     for (const operation of operations) {
-      const result = byUuid.get(operation.client_uuid);
+      const result = results.find((r) => r.client_uuid === operation.client_uuid);
       if (!result || result.status === 'error') {
         summary.failed += 1;
-        remaining.push({ ...operation, last_error: result?.error ?? 'لا توجد نتيجة من الخادم' });
         continue;
       }
       if (result.status === 'duplicate') summary.duplicates += 1;
@@ -105,7 +131,11 @@ export async function syncOutbox(): Promise<SyncSummary | null> {
         summary.warnings.push(`أصبح المخزون سالبًا في «${item}» بعد مزامنة ${operation.local_number} — يحتاج إلى جرد أو شراء`);
       }
     }
-    saveOperations(remaining);
+    // Re-read the queue before writing: sales queued while this sync
+    // was in flight are not in `operations`, and writing a snapshot
+    // taken earlier would silently delete them. Only the UUIDs the
+    // server confirmed leave; failures stay with their error.
+    saveOperations(mergeSyncResults(pendingOperations(), results));
     return summary;
   } finally {
     syncing = false;

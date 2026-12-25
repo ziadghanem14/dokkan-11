@@ -73,6 +73,18 @@ function readCache<T>(path: string): T | null {
   }
 }
 
+/** Drop cached master data (previous user's /me, items, parties).
+ *  Called on explicit logout; the offline outbox is never cleared
+ *  here because it holds unsynced sales. */
+export function clearCache() {
+  const keys: string[] = [];
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (key?.startsWith('dokkan.cache.')) keys.push(key);
+  }
+  keys.forEach((key) => localStorage.removeItem(key));
+}
+
 function writeCache(path: string, data: unknown) {
   try {
     localStorage.setItem(cacheKey(path), JSON.stringify(data));

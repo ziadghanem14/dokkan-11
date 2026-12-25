@@ -278,6 +278,11 @@ export default function InvoiceBuilder({
       return;
     }
     const payload = {
+      // Idempotency key generated before the first POST: if the server
+      // saves but the response is lost, the queued retry carries the
+      // same UUID and the server returns the original invoice instead
+      // of posting a duplicate.
+      client_uuid: crypto.randomUUID(),
       company_id: session.me.company_id,
       branch_id: session.branchId,
       warehouse_id: session.warehouseId,

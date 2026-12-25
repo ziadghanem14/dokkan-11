@@ -870,6 +870,13 @@ async fn offline_sync_is_idempotent_and_warns_on_negative_stock() {
     .await
     .unwrap();
 
+    let owner_perms: std::collections::BTreeSet<String> =
+        ["sell", "price_override", "below_cost"]
+            .iter()
+            .map(|p| p.to_string())
+            .collect();
+    let cashier_perms: std::collections::BTreeSet<String> =
+        ["sell"].iter().map(|p| p.to_string()).collect();
     let client_uuid = Uuid::now_v7();
     let operation = |uuid: Uuid| SyncOperation {
         client_uuid: uuid,
@@ -877,7 +884,7 @@ async fn offline_sync_is_idempotent_and_warns_on_negative_stock() {
         payload: invoice(&fx, InvoiceKind::Sale, None, "cash", "قطعة", "5", "300"),
     };
     let results = db
-        .sync_push(fx.company_id, Uuid::now_v7(), vec![operation(client_uuid)])
+        .sync_push(fx.company_id, Uuid::now_v7(), &owner_perms, vec![operation(client_uuid)])
         .await;
     assert_eq!(results[0].status, "posted");
     assert_eq!(
@@ -889,7 +896,7 @@ async fn offline_sync_is_idempotent_and_warns_on_negative_stock() {
     // Re-pushing the same outbox (connection dropped mid-sync) must not
     // post twice: same document, stock moved once.
     let results = db
-        .sync_push(fx.company_id, Uuid::now_v7(), vec![operation(client_uuid)])
+        .sync_push(fx.company_id, Uuid::now_v7(), &owner_perms, vec![operation(client_uuid)])
         .await;
     assert_eq!(results[0].status, "duplicate");
     assert_eq!(
@@ -909,9 +916,31 @@ async fn offline_sync_is_idempotent_and_warns_on_negative_stock() {
     purchase.payload.party_id = Some(fx.supplier_id);
     purchase.payload.settlement = "credit".into();
     let results = db
-        .sync_push(fx.company_id, Uuid::now_v7(), vec![purchase])
+        .sync_push(fx.company_id, Uuid::now_v7(), &owner_perms, vec![purchase])
         .await;
     assert_eq!(results[0].status, "error");
+
+    // A cashier must not bypass the price lock through sync: selling
+    // at 1 instead of the system price 300 errors and stays queued,
+    // while the owner (price_override) can sync the same operation.
+    let cheap = SyncOperation {
+        client_uuid: Uuid::now_v7(),
+        operation_type: "sale_invoice".into(),
+        payload: invoice(&fx, InvoiceKind::Sale, None, "cash", "قطعة", "1", "1"),
+    };
+    let results = db
+        .sync_push(
+            fx.company_id,
+            Uuid::now_v7(),
+            &cashier_perms,
+            vec![cheap.clone()],
+        )
+        .await;
+    assert_eq!(results[0].status, "error", "{:?}", results[0].error);
+    let results = db
+        .sync_push(fx.company_id, Uuid::now_v7(), &owner_perms, vec![cheap])
+        .await;
+    assert_eq!(results[0].status, "posted");
 
     // Snapshot carries everything the offline cache needs.
     let snapshot = db.sync_snapshot(fx.company_id).await.unwrap();

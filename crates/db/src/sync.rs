@@ -4,7 +4,8 @@
 //! happened is never rejected for stock — it posts, stock may go
 //! negative, and the result carries a warning for later settlement.
 
-use crate::models::{Branch, ItemDetail, Party, StockPositionRow, Warehouse};
+use crate::models::{Branch, ItemDetail, ItemPrice, ItemUnit, Party, StockPositionRow, Warehouse};
+use std::collections::{BTreeSet, HashMap};
 use crate::posting::{InvoiceKind, PostInvoice};
 use crate::{Db, DbResult};
 use rust_decimal::Decimal;
@@ -48,11 +49,15 @@ impl Db {
         &self,
         company_id: Uuid,
         user_id: Uuid,
+        permissions: &BTreeSet<String>,
         operations: Vec<SyncOperation>,
     ) -> Vec<SyncOperationResult> {
         let mut results = Vec::with_capacity(operations.len());
         for operation in operations {
-            results.push(self.sync_one(company_id, user_id, operation).await);
+            results.push(
+                self.sync_one(company_id, user_id, permissions, operation)
+                    .await,
+            );
         }
         results
     }
@@ -61,6 +66,7 @@ impl Db {
         &self,
         company_id: Uuid,
         user_id: Uuid,
+        permissions: &BTreeSet<String>,
         operation: SyncOperation,
     ) -> SyncOperationResult {
         let client_uuid = operation.client_uuid;
@@ -87,13 +93,17 @@ impl Db {
         payload.company_id = company_id;
         payload.created_by = Some(user_id);
         payload.client_uuid = Some(client_uuid);
-        // The goods already left the shop; post and warn instead of rejecting.
+        // The goods already left the shop; post and warn instead of
+        // rejecting for stock. Price/cost guards are different: they
+        // follow the syncing user's permissions exactly like an online
+        // sale. Auto-allowing them here let any cashier sell at any
+        // price through a hand-made /sync/push request. A genuine
+        // offline sale that trips a guard (price changed while offline)
+        // stays in the outbox with its error until the owner, who holds
+        // the permissions, signs in and syncs it.
         payload.allow_negative_stock = true;
-        // The sale already happened offline; below-cost must not block sync.
-        payload.allow_below_cost = true;
-        // The offline sale already happened at the cached system price;
-        // a price change while offline must not strand it in the outbox.
-        payload.allow_price_override = true;
+        payload.allow_below_cost = permissions.contains("below_cost");
+        payload.allow_price_override = permissions.contains("price_override");
 
         match self.post_invoice(&payload).await {
             Ok(posted) => {
@@ -153,10 +163,56 @@ impl Db {
         let warehouses = self.list_warehouses(company_id).await?;
         let parties = self.list_parties(company_id, None).await?;
         let item_rows = self.list_items(company_id).await?;
-        let mut items = Vec::with_capacity(item_rows.len());
-        for item in item_rows {
-            items.push(self.get_item(company_id, item.id).await?);
+        // Batch units+prices for all items: three queries total instead
+        // of two per item, so the snapshot stays fast as the catalog
+        // grows into the thousands.
+        let item_ids: Vec<Uuid> = item_rows.iter().map(|i| i.id).collect();
+        let units: Vec<ItemUnit> = sqlx::query_as(
+            "SELECT * FROM item_units
+              WHERE company_id = $1 AND item_id = ANY($2)
+              ORDER BY factor_to_base",
+        )
+        .bind(company_id)
+        .bind(&item_ids)
+        .fetch_all(&self.pool)
+        .await?;
+        #[derive(sqlx::FromRow)]
+        struct PriceRow {
+            item_id: Uuid,
+            list_type: String,
+            price: Decimal,
         }
+        let price_rows: Vec<PriceRow> = sqlx::query_as(
+            "SELECT item_id, list_type, price FROM item_prices
+              WHERE company_id = $1 AND item_id = ANY($2)",
+        )
+        .bind(company_id)
+        .bind(&item_ids)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut units_by_item: HashMap<Uuid, Vec<ItemUnit>> = HashMap::new();
+        for unit in units {
+            units_by_item.entry(unit.item_id).or_default().push(unit);
+        }
+        let mut prices_by_item: HashMap<Uuid, Vec<ItemPrice>> = HashMap::new();
+        for row in price_rows {
+            prices_by_item.entry(row.item_id).or_default().push(ItemPrice {
+                list_type: row.list_type,
+                price: row.price,
+            });
+        }
+        let items = item_rows
+            .into_iter()
+            .map(|item| {
+                let units = units_by_item.remove(&item.id).unwrap_or_default();
+                let prices = prices_by_item.remove(&item.id).unwrap_or_default();
+                ItemDetail {
+                    item,
+                    units,
+                    prices,
+                }
+            })
+            .collect();
         let positions = self.stock_positions(company_id, None).await?;
         Ok(SyncSnapshot {
             server_time: chrono::Utc::now(),

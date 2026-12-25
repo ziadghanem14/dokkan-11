@@ -20,6 +20,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   API_URL,
+  clearCache,
   clearTokens,
   get,
   post,
@@ -403,6 +404,7 @@ export default function App() {
       }
     }
     clearTokens();
+    clearCache();
     setOrg(null);
     setAuthenticated(false);
     setPage('dashboard');

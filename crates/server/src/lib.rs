@@ -895,6 +895,10 @@ async fn post_invoice(
     body.created_by = Some(user.user_id);
     body.allow_below_cost = user.permissions.contains("below_cost");
     body.allow_price_override = user.permissions.contains("price_override");
+    // Overselling is never a client choice on the online path; only
+    // offline sync (goods already gone) and stock-count postings set
+    // this internally.
+    body.allow_negative_stock = false;
     Ok(Json(state.db.post_invoice(&body).await?))
 }
 
@@ -1548,7 +1552,12 @@ async fn sync_push(
     Ok(Json(
         state
             .db
-            .sync_push(user.company_id, user.user_id, body.operations)
+            .sync_push(
+                user.company_id,
+                user.user_id,
+                &user.permissions,
+                body.operations,
+            )
             .await,
     ))
 }

@@ -299,6 +299,91 @@ async fn full_api_flow() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
+    // Cashier cannot bypass the price lock through offline sync, and
+    // cannot authorize overselling from the client either.
+    let cheap_sale = json!({
+        "company_id": Uuid::now_v7(),
+        "branch_id": branch_id,
+        "warehouse_id": warehouse_id,
+        "party_id": null,
+        "invoice_type": "sale",
+        "device_id": "dev1",
+        "business_date": "2026-12-24",
+        "settlement": "cash",
+        "lines": [{
+            "item_id": item_id, "description": null, "unit_name": "قطعة",
+            "quantity_in_unit": "1", "unit_price": "1"
+        }]
+    });
+    let (status, sync_results) = call(
+        &app,
+        "POST",
+        "/sync/push",
+        Some(cashier_token),
+        Some(json!({ "operations": [{
+            "client_uuid": Uuid::now_v7(),
+            "type": "sale_invoice",
+            "payload": cheap_sale
+        }] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{sync_results}");
+    assert_eq!(sync_results[0]["status"], "error", "{sync_results}");
+
+    let (status, oversell) = call(
+        &app,
+        "POST",
+        "/invoices",
+        Some(cashier_token),
+        Some(json!({
+            "company_id": Uuid::now_v7(),
+            "branch_id": branch_id,
+            "warehouse_id": warehouse_id,
+            "party_id": null,
+            "invoice_type": "sale",
+            "device_id": "dev1",
+            "business_date": "2026-12-24",
+            "settlement": "cash",
+            "allow_negative_stock": true,
+            "lines": [{
+                "item_id": item_id, "description": null, "unit_name": "قطعة",
+                "quantity_in_unit": "100", "unit_price": "300"
+            }]
+        })),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK, "{oversell}");
+
+    // Same client_uuid twice (response lost, client retries) posts once.
+    let retry_uuid = Uuid::now_v7();
+    let retry_sale = json!({
+        "company_id": Uuid::now_v7(),
+        "branch_id": branch_id,
+        "warehouse_id": warehouse_id,
+        "party_id": null,
+        "invoice_type": "sale",
+        "device_id": "dev1",
+        "business_date": "2026-12-24",
+        "settlement": "cash",
+        "client_uuid": retry_uuid,
+        "lines": [{
+            "item_id": item_id, "description": null, "unit_name": "قطعة",
+            "quantity_in_unit": "1", "unit_price": "300"
+        }]
+    });
+    let (status, first) = call(
+        &app, "POST", "/invoices", Some(cashier_token), Some(retry_sale.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let (status, second) = call(
+        &app, "POST", "/invoices", Some(cashier_token), Some(retry_sale),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(first["invoice_id"], second["invoice_id"]);
+    assert_eq!(second["duplicate"], true);
+
     // Receipt against the sale through the API.
     let (status, payment) = call(
         &app,
