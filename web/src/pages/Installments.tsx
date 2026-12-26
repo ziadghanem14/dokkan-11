@@ -241,6 +241,7 @@ function CreatePlan({
         first_due_date: firstDue,
         business_date: todayIso(),
         note,
+        client_uuid: crypto.randomUUID(),
       });
       onCreated();
     } catch (err) {

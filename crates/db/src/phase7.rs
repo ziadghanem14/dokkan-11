@@ -184,6 +184,8 @@ pub struct NewCheque {
     pub business_date: NaiveDate,
     #[serde(default)]
     pub note: String,
+    #[serde(default)]
+    pub client_uuid: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -476,6 +478,20 @@ impl Db {
         created_by: Option<Uuid>,
         new: &NewCheque,
     ) -> DbResult<Cheque> {
+        if let Some(uuid) = new.client_uuid {
+            if let Some(existing) = sqlx::query_as::<_, Cheque>(
+                "SELECT c.*, p.name AS party_name FROM cheques c
+               JOIN parties p ON p.company_id = c.company_id AND p.id = c.party_id
+              WHERE c.company_id = $1 AND c.client_uuid = $2",
+            )
+            .bind(company_id)
+            .bind(uuid)
+            .fetch_optional(&self.pool)
+            .await?
+            {
+                return Ok(existing);
+            }
+        }
         if new.amount <= Decimal::ZERO {
             return Err(DbError::Validation(
                 "يجب أن يكون مبلغ الشيك أكبر من صفر".into(),
@@ -529,8 +545,8 @@ impl Db {
         let cheque_id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO cheques (id, company_id, direction, party_id, cheque_number, bank,
-                amount, due_date, state, note, created_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+                amount, due_date, state, note, created_by, client_uuid)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
         )
         .bind(cheque_id)
         .bind(company_id)
@@ -543,6 +559,7 @@ impl Db {
         .bind(state)
         .bind(&new.note)
         .bind(created_by)
+        .bind(new.client_uuid)
         .execute(&mut *tx)
         .await
         .map_err(DbError::map_conflict)?;
@@ -1012,6 +1029,8 @@ pub struct NewInstallmentPlan {
     pub business_date: NaiveDate,
     #[serde(default)]
     pub note: String,
+    #[serde(default)]
+    pub client_uuid: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1030,6 +1049,18 @@ impl Db {
         created_by: Option<Uuid>,
         new: &NewInstallmentPlan,
     ) -> DbResult<PlanWithInstallments> {
+        if let Some(uuid) = new.client_uuid {
+            if let Some(existing_id) = sqlx::query_scalar::<_, Uuid>(
+                "SELECT id FROM installment_plans WHERE company_id = $1 AND client_uuid = $2",
+            )
+            .bind(company_id)
+            .bind(uuid)
+            .fetch_optional(&self.pool)
+            .await?
+            {
+                return self.get_installment_plan(company_id, existing_id).await;
+            }
+        }
         use dokkan_core::accounting::{Account, JournalLine};
         use dokkan_core::cheques::installment_schedule;
 
@@ -1089,8 +1120,8 @@ impl Db {
         let plan_id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO installment_plans (id, company_id, party_id, total, down_payment,
-                interest_percent, interest_amount, note, business_date, created_by)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+                interest_percent, interest_amount, note, business_date, created_by, client_uuid)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
         )
         .bind(plan_id)
         .bind(company_id)
@@ -1102,6 +1133,7 @@ impl Db {
         .bind(&new.note)
         .bind(new.business_date)
         .bind(created_by)
+        .bind(new.client_uuid)
         .execute(&mut *tx)
         .await
         .map_err(DbError::map_conflict)?;

@@ -282,6 +282,7 @@ function CreateCheque({
         due_date: dueDate,
         business_date: todayIso(),
         note: '',
+        client_uuid: crypto.randomUUID(),
       });
       onCreated();
     } catch (err) {

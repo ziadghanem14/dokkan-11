@@ -338,6 +338,18 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
             <Mail size={17} />
             حساب آخر
           </button>
+          {accounts.length === 0 && mode !== 'register' && (
+            <button
+              type="button"
+              className="flex items-center gap-2 rounded-xl bg-amber2 px-5 py-2.5 font-extrabold text-ink transition hover:brightness-105"
+              onClick={() => {
+                setMode('register');
+                setError(null);
+              }}
+            >
+              إنشاء محل جديد
+            </button>
+          )}
         </div>
       </footer>
     </div>

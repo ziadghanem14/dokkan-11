@@ -1251,6 +1251,9 @@ pub async fn auto_backup(database_url: &str) {
         .and_then(|m| m.modified().ok())
         .and_then(|t| t.elapsed().ok());
     if newest_age.map(|age| age.as_secs() < 24 * 3600).unwrap_or(false) {
+        if let Some(newest) = files.last() {
+            upload_backup_to_cloud(&newest.path()).await;
+        }
         return;
     }
     let filename = format!("dokkan-auto-{}.dump", Utc::now().format("%Y%m%d-%H%M%S"));
@@ -1280,6 +1283,49 @@ pub async fn auto_backup(database_url: &str) {
         while all.len() > 14 {
             let old = all.remove(0);
             let _ = std::fs::remove_file(old.path());
+        }
+        upload_backup_to_cloud(&path).await;
+    }
+}
+
+/// Send the daily dump to the cloud host (same config as mirror
+/// sync) so a copy exists off this device. Best-effort: a failed
+/// upload retries on the next hourly run; the marker file prevents
+/// re-uploading the same dump every hour.
+async fn upload_backup_to_cloud(path: &std::path::Path) {
+    let Some(config) = load_cloud_sync_config() else {
+        return;
+    };
+    let Some(filename) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return;
+    };
+    let marker = cloud_sync_dir().join("backup-uploaded.txt");
+    if std::fs::read_to_string(&marker)
+        .map(|text| text.trim() == filename)
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return;
+    };
+    let url = format!("{}/sync/backup", config.url.trim().trim_end_matches('/'));
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .build()
+    else {
+        return;
+    };
+    if let Ok(response) = client
+        .post(&url)
+        .header("x-sync-key", &config.key)
+        .header("x-filename", &filename)
+        .body(bytes)
+        .send()
+        .await
+    {
+        if response.status().is_success() {
+            let _ = std::fs::write(&marker, &filename);
         }
     }
 }
@@ -2210,6 +2256,59 @@ async fn receive_mirror(
     Ok(Json(serde_json::json!({ "ok": true, "rows": rows })))
 }
 
+/// Off-device backup: the shop PC uploads its daily dump here so a
+/// dead disk or stolen PC does not take the only copy. Same sync
+/// key as the mirror; files land in $DOKKAN_HOME/cloud-backups and
+/// the newest 14 are kept.
+async fn receive_backup(
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> ApiResult<serde_json::Value> {
+    let expected = std::env::var("DOKKAN_SYNC_KEY").unwrap_or_default();
+    let provided = headers
+        .get("x-sync-key")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    if expected.len() < 16 || provided != expected {
+        return Err(ApiError::forbidden(
+            "مفتاح المزامنة خاطئ أو غير مضبوط على الخادم",
+        ));
+    }
+    let filename = headers
+        .get("x-filename")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    let safe = filename.ends_with(".dump")
+        && filename.len() < 100
+        && filename
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    if !safe || body.is_empty() {
+        return Err(ApiError::validation("ملف النسخة الاحتياطية غير صالح"));
+    }
+    let dir = cloud_sync_dir().join("cloud-backups");
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, format!("مجلد النسخ: {e}"))
+    })?;
+    std::fs::write(dir.join(&filename), &body).map_err(|e| {
+        ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, format!("حفظ النسخة: {e}"))
+    })?;
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".dump"))
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort_by_key(|e| e.file_name());
+    while files.len() > 14 {
+        let old = files.remove(0);
+        let _ = std::fs::remove_file(old.path());
+    }
+    Ok(Json(serde_json::json!({ "ok": true, "bytes": body.len() })))
+
 async fn cloud_sync_status(
     State(_state): State<AppState>,
     user: AuthUser,
@@ -2569,7 +2668,7 @@ async fn mirror_readonly(
     let readonly = std::env::var("DOKKAN_MIRROR_READONLY").is_ok_and(|v| v == "1");
     let path = request.uri().path().to_string();
     let allowed =
-        request.method() == Method::GET || path.starts_with("/auth/") || path == "/sync/mirror";
+        request.method() == Method::GET || path.starts_with("/auth/") || path == "/sync/mirror" || path == "/sync/backup";
     if readonly && !allowed {
         return Err(ApiError::forbidden(
             "النسخة المنشورة عبر الإنترنت للمتابعة فقط، والبيع والتعديل من جهاز المحل ويصلان إلى هنا بالمزامنة",
@@ -2652,6 +2751,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/sync/mirror",
             post(receive_mirror).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
+        .route(
+            "/sync/backup",
+            post(receive_backup).layer(DefaultBodyLimit::max(256 * 1024 * 1024)),
         )
         .route("/sync/cloud-status", get(cloud_sync_status))
         .route("/sync/cloud-config", post(save_cloud_sync_config))
