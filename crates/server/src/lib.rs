@@ -2285,7 +2285,7 @@ async fn receive_backup(
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
     if !safe || body.is_empty() {
-        return Err(ApiError::validation("ملف النسخة الاحتياطية غير صالح"));
+        return Err(ApiError::bad_request("ملف النسخة الاحتياطية غير صالح"));
     }
     let dir = cloud_sync_dir().join("cloud-backups");
     std::fs::create_dir_all(&dir).map_err(|e| {
