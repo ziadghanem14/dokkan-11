@@ -908,6 +908,14 @@ async fn list_items(
     Ok(Json(state.db.list_items(user.company_id).await?))
 }
 
+async fn list_item_details(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Vec<dokkan_db::models::ItemDetail>> {
+    user.require_any(&["sell", "purchase", "returns", "items", "stock"])?;
+    Ok(Json(state.db.list_item_details(user.company_id).await?))
+}
+
 async fn get_item(
     State(state): State<AppState>,
     user: AuthUser,
@@ -2467,6 +2475,7 @@ pub fn router(state: AppState) -> Router {
         .route("/parties/{party_id}/statement", get(party_statement))
         .route("/parties/{party_id}/balance", get(party_balance))
         .route("/items", get(list_items).post(create_item))
+        .route("/items/details", get(list_item_details))
         .route("/items/{item_id}", get(get_item).patch(update_item))
         .route("/items/{item_id}/prices", post(set_item_price))
         .route("/items/{item_id}/customer-prices", post(set_customer_price))

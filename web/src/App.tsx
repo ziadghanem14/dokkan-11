@@ -35,6 +35,7 @@ import {
   type Warehouse,
 } from './api';
 import { applyPrefs, loadPrefs } from './prefs';
+import { normalizeSearch } from './format';
 import { ErrorBox, Loading } from './components/ui';
 import { SessionContext, type Page, type Session } from './context';
 import Auth from './pages/Auth';
@@ -804,7 +805,7 @@ function CommandPalette({
             hint: item.sku,
             kindLabel: 'صنف',
             page: 'items',
-            searchText: `${item.name} ${item.sku} ${item.category}`.toLowerCase(),
+            searchText: normalizeSearch(`${item.name} ${item.sku} ${item.category}`),
           });
         }
       } catch {
@@ -819,7 +820,7 @@ function CommandPalette({
             hint: party.phone ?? '',
             kindLabel: party.kind === 'supplier' ? 'مورد' : 'عميل',
             page: 'parties',
-            searchText: `${party.name} ${party.phone ?? ''}`.toLowerCase(),
+            searchText: normalizeSearch(`${party.name} ${party.phone ?? ''}`),
           });
         }
       } catch {
@@ -841,10 +842,10 @@ function CommandPalette({
     hint: '',
     kindLabel: 'صفحة',
     page: item.page,
-    searchText: item.label.toLowerCase(),
+    searchText: normalizeSearch(item.label),
   }));
 
-  const term = query.trim().toLowerCase();
+  const term = normalizeSearch(query);
   const results = [...pages, ...remote]
     .filter((entry) => !term || entry.searchText.includes(term))
     .slice(0, 12);

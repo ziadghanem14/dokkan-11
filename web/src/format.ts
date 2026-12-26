@@ -138,3 +138,17 @@ export function whatsappLink(phone: string | null | undefined, message: string):
   const base = international ? `https://wa.me/${international}` : 'https://wa.me/';
   return `${base}?text=${encodeURIComponent(message)}`;
 }
+
+/** Arabic-insensitive search: ة/ه, ي/ى, إ/ا, diacritics, Arabic digits. */
+export function normalizeSearch(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[ً-ٰٟ]/g, '')
+    .replace(/[إأآا]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .trim();
+}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { get, type Aging, type Item, type Party, type Statement } from '../api';
 import { Empty, ErrorBox, Field, Loading, PageHeader } from '../components/ui';
-import { Decimal, addDaysIso, money, qty, todayIso } from '../format';
+import { Decimal, addDaysIso, money, normalizeSearch, qty, todayIso } from '../format';
 import { useSession } from '../context';
 import { useLoad } from '../hooks';
 
@@ -514,8 +514,8 @@ export function ItemMovementTab() {
       ? items.state.data.filter(
           (item) =>
             !search.trim() ||
-            item.name.toLowerCase().includes(search.trim().toLowerCase()) ||
-            item.sku.toLowerCase().includes(search.trim().toLowerCase()),
+            normalizeSearch(item.name).includes(normalizeSearch(search)) ||
+            normalizeSearch(item.sku).includes(normalizeSearch(search)),
         )
       : [];
   const selected = filtered.find((item) => item.id === itemId) ?? filtered[0];

@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { get, patch, post, type Item, type ItemDetail, type StockPosition } from '../api';
 import { Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '../components/ui';
 import { useSession } from '../context';
-import { Decimal, money, qty, todayIso } from '../format';
+import { Decimal, money, normalizeSearch, qty, todayIso } from '../format';
 import { useLoad } from '../hooks';
 
 interface UnitRow {
@@ -34,7 +34,7 @@ export default function Items() {
     const term = search.trim();
     if (!term) return state.data.items;
     return state.data.items.filter(
-      (item) => item.name.includes(term) || item.sku.toLowerCase().includes(term.toLowerCase()),
+      (item) => normalizeSearch(item.name).includes(normalizeSearch(term)) || normalizeSearch(item.sku).includes(normalizeSearch(term)),
     );
   }, [state, search]);
 

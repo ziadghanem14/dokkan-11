@@ -11,7 +11,7 @@ import {
 } from '../api';
 import { Empty, ErrorBox, Field, Loading, PageHeader } from '../components/ui';
 import { useSession } from '../context';
-import { Decimal, addDaysIso, money, previewTotals, qty, todayIso } from '../format';
+import { Decimal, addDaysIso, money, normalizeSearch, previewTotals, qty, todayIso } from '../format';
 import { useLoad } from '../hooks';
 import { deviceId, queueSale } from '../offline';
 import { playSuccessSound } from '../prefs';
@@ -149,8 +149,8 @@ export default function InvoiceBuilder({
   }, [active, session.locked]);
 
   const { state, reload } = useLoad(async () => {
-    const [items, parties, positions, reps, bestSellers] = await Promise.all([
-      get<Array<{ id: string }>>('/items'),
+    const [all, parties, positions, reps, bestSellers] = await Promise.all([
+      get<ItemDetail[]>('/items/details'),
       get<Party[]>(`/parties?kind=${isSale ? 'customer' : 'supplier'}`),
       get<StockPosition[]>(`/stock/positions?warehouse_id=${session.warehouseId}`),
       get<string[]>('/reps').catch(() => [] as string[]),
@@ -158,10 +158,66 @@ export default function InvoiceBuilder({
         ? get<Array<{ item_id: string }>>('/reports/best-sellers?days=30').catch(() => [])
         : Promise.resolve([] as Array<{ item_id: string }>),
     ]);
-    const all = await Promise.all(items.map((item) => get<ItemDetail>(`/items/${item.id}`)));
     const details = isReturn ? all : all.filter((d) => d.item.is_active);
     return { details, parties: parties.filter((party) => party.is_active), positions, reps, bestRank: new Map(bestSellers.map((b, i) => [b.item_id, i])) };
   }, [kind, session.warehouseId]);
+
+  // Cart survives navigation/refresh: saved per invoice kind on this
+  // device, restored once item details load, cleared on submit.
+  const cartStorageKey = `dokkan.cart.${kind}`;
+  const [cartRestored, setCartRestored] = useState(false);
+  useEffect(() => {
+    if (state.status !== 'ready' || cartRestored) return;
+    setCartRestored(true);
+    try {
+      const raw = localStorage.getItem(cartStorageKey);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as Array<{
+        itemId: string;
+        unitName: string;
+        quantity: string;
+        unitPrice: string;
+      }>;
+      const lines: CartLine[] = [];
+      for (const entry of saved) {
+        const detail = state.data.details.find((d) => d.item.id === entry.itemId);
+        if (!detail) continue;
+        lines.push({
+          key: nextKey++,
+          detail,
+          unitName: entry.unitName,
+          quantity: entry.quantity,
+          unitPrice: priceLocked
+            ? defaultPrice(detail, entry.unitName)
+            : entry.unitPrice,
+          discountType: 'none',
+          discountValue: '',
+        });
+      }
+      if (lines.length > 0) setCart(lines);
+    } catch {
+      // Corrupt saved cart: start empty rather than crash the till.
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.status]);
+  useEffect(() => {
+    if (!cartRestored) return;
+    if (cart.length === 0) {
+      localStorage.removeItem(cartStorageKey);
+    } else {
+      localStorage.setItem(
+        cartStorageKey,
+        JSON.stringify(
+          cart.map((line) => ({
+            itemId: line.detail.item.id,
+            unitName: line.unitName,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+          })),
+        ),
+      );
+    }
+  }, [cart, cartRestored, cartStorageKey]);
 
   const categories = useMemo(() => {
     if (state.status !== 'ready') return [];
@@ -170,15 +226,15 @@ export default function InvoiceBuilder({
 
   const filtered = useMemo(() => {
     if (state.status !== 'ready') return [];
-    const term = search.trim().toLowerCase();
+    const term = normalizeSearch(search);
     const rank = (id: string) => state.data.bestRank.get(id) ?? Number.MAX_SAFE_INTEGER;
     return state.data.details
       .filter(
         (detail) =>
           (!category || detail.item.category === category) &&
           (!term ||
-            detail.item.name.toLowerCase().includes(term) ||
-            detail.item.sku.toLowerCase().includes(term) ||
+            normalizeSearch(detail.item.name).includes(term) ||
+            normalizeSearch(detail.item.sku).includes(term) ||
             detail.units.some((u) => u.barcode === term)),
       )
       .sort((a, b) => rank(a.item.id) - rank(b.item.id) || a.item.name.localeCompare(b.item.name, 'ar'));

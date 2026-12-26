@@ -354,6 +354,54 @@ impl Db {
         })
     }
 
+    /// All item details in 3 queries (POS load used to fetch each
+    /// item separately: N+1 requests after every sale).
+    pub async fn list_item_details(&self, company_id: Uuid) -> DbResult<Vec<ItemDetail>> {
+        let items = self.list_items(company_id).await?;
+        let ids: Vec<Uuid> = items.iter().map(|item| item.id).collect();
+        let units = sqlx::query_as::<_, ItemUnit>(
+            "SELECT * FROM item_units WHERE company_id = $1 AND item_id = ANY($2)
+              ORDER BY factor_to_base",
+        )
+        .bind(company_id)
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await?;
+        #[derive(sqlx::FromRow)]
+        struct PriceRow {
+            item_id: Uuid,
+            list_type: String,
+            price: Decimal,
+        }
+        let prices = sqlx::query_as::<_, PriceRow>(
+            "SELECT item_id, list_type, price FROM item_prices
+              WHERE company_id = $1 AND item_id = ANY($2)",
+        )
+        .bind(company_id)
+        .bind(&ids)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(items
+            .into_iter()
+            .map(|item| ItemDetail {
+                units: units
+                    .iter()
+                    .filter(|unit| unit.item_id == item.id)
+                    .cloned()
+                    .collect(),
+                prices: prices
+                    .iter()
+                    .filter(|price| price.item_id == item.id)
+                    .map(|price| ItemPrice {
+                        list_type: price.list_type.clone(),
+                        price: price.price,
+                    })
+                    .collect(),
+                item,
+            })
+            .collect())
+    }
+
     pub async fn list_items(&self, company_id: Uuid) -> DbResult<Vec<Item>> {
         Ok(
             sqlx::query_as::<_, Item>("SELECT * FROM items WHERE company_id = $1 ORDER BY name")
