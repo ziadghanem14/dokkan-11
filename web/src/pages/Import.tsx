@@ -4,6 +4,7 @@ import { post } from '../api';
 import { Empty, Field, PageHeader } from '../components/ui';
 import { useSession } from '../context';
 import { todayIso } from '../format';
+import { readExcelRows } from '../excel';
 
 type ImportKind = 'items' | 'parties' | 'opening-stock' | 'opening-balances';
 
@@ -176,8 +177,9 @@ export default function ImportPage() {
     setParseError(null);
     setFileName(file.name);
     try {
-      const text = await file.text();
-      const parsed = parseCsv(text);
+      const parsed = /\.(xlsx|xls)$/i.test(file.name)
+        ? await readExcelRows(file)
+        : parseCsv(await file.text());
       if (parsed.length < 2) {
         setRows([]);
         setParseError('الملف فارغ أو فيه عنوان فقط دون صفوف بيانات');
@@ -196,7 +198,7 @@ export default function ImportPage() {
       });
       setRows(dataRows);
     } catch {
-      setParseError('لا أستطيع قراءة الملف، تأكد أنه ملف CSV محفوظ من Excel');
+      setParseError('لا أستطيع قراءة الملف، تأكد أنه ملف Excel أو CSV سليم');
     }
   }
 
@@ -240,7 +242,7 @@ export default function ImportPage() {
     <div>
       <PageHeader
         title="الاستيراد والترحيل"
-        subtitle="انقل أصنافك وعملاءك وأرصدتك من Excel أو نظامك القديم بملفات CSV"
+        subtitle="انقل أصنافك وعملاءك وأرصدتك من ملف Excel أو CSV من نظامك القديم"
       />
 
       {!canImport && (
@@ -282,7 +284,7 @@ export default function ImportPage() {
           <input
             ref={fileRef}
             type="file"
-            accept=".csv,text/csv"
+            accept=".csv,.xlsx,.xls,text/csv"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];

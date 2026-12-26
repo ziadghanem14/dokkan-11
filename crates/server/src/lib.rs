@@ -1521,6 +1521,54 @@ async fn profit_loss(
     ))
 }
 
+async fn item_profit(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<PeriodQuery>,
+) -> ApiResult<Vec<dokkan_db::reports::ItemProfit>> {
+    user.require_permission("reports")?;
+    Ok(Json(
+        state
+            .db
+            .item_profit(user.company_id, query.from, query.to)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct BulkPrice {
+    percent: Decimal,
+    category: Option<String>,
+}
+
+async fn bulk_adjust_prices(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<BulkPrice>,
+) -> ApiResult<serde_json::Value> {
+    user.require_permission("items")?;
+    let changed = state
+        .db
+        .bulk_adjust_prices(
+            user.company_id,
+            body.percent,
+            body.category.as_deref().filter(|c| !c.is_empty()),
+        )
+        .await?;
+    state
+        .db
+        .log_audit(
+            user.company_id,
+            Some(user.user_id),
+            "items.bulk_price",
+            "item",
+            None,
+            serde_json::json!({ "percent": body.percent.to_string(), "changed": changed }),
+        )
+        .await;
+    Ok(Json(serde_json::json!({ "changed": changed })))
+}
+
 #[derive(Deserialize)]
 struct AnalysisQuery {
     #[serde(rename = "type")]
@@ -2565,6 +2613,8 @@ pub fn router(state: AppState) -> Router {
         .route("/cash-balance", get(cash_balance))
         .route("/period-lock", post(lock_period))
         .route("/reports/profit-loss", get(profit_loss))
+        .route("/reports/item-profit", get(item_profit))
+        .route("/items/bulk-price", post(bulk_adjust_prices))
         .route("/reports/analysis", get(invoice_analysis))
         .route("/reports/vat", get(vat_report))
         .route("/reports/item-movement", get(item_movement))

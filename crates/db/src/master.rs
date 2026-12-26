@@ -411,6 +411,37 @@ impl Db {
         )
     }
 
+    /// Bulk-adjust base-unit selling prices by percent (e.g. +10 or
+    /// -5), optionally one category. Returns rows changed.
+    pub async fn bulk_adjust_prices(
+        &self,
+        company_id: Uuid,
+        percent: Decimal,
+        category: Option<&str>,
+    ) -> DbResult<u64> {
+        if percent <= Decimal::from(-100) {
+            return Err(crate::DbError::Validation(
+                "نسبة التعديل لا يجوز أن تلغي السعر أو تجعله سالبًا".into(),
+            ));
+        }
+        let factor = Decimal::ONE + percent / Decimal::from(100);
+        let result = sqlx::query(
+            "UPDATE item_units u
+                SET selling_price = ROUND(u.selling_price * $2, 2)
+               FROM items it
+              WHERE it.company_id = u.company_id AND it.id = u.item_id
+                AND u.company_id = $1 AND u.is_base
+                AND u.selling_price IS NOT NULL AND u.selling_price > 0
+                AND ($3::text IS NULL OR it.category = $3)",
+        )
+        .bind(company_id)
+        .bind(factor)
+        .bind(category)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
     pub async fn set_item_price(
         &self,
         company_id: Uuid,

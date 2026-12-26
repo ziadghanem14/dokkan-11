@@ -38,6 +38,16 @@ pub struct AgingReport {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ItemProfit {
+    pub item_id: Uuid,
+    pub name: String,
+    pub quantity: Decimal,
+    pub revenue: Decimal,
+    pub cost: Decimal,
+    pub profit: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ProfitLoss {
     pub from: NaiveDate,
     pub to: NaiveDate,
@@ -128,6 +138,47 @@ impl Db {
         Ok(rows
             .into_iter()
             .map(|(item_id, quantity, invoices)| BestSeller { item_id, quantity, invoices })
+            .collect())
+    }
+
+    /// Per-item profit: signed line net minus applied cost, returns
+    /// netted. This is gross profit per item before expenses.
+    pub async fn item_profit(
+        &self,
+        company_id: Uuid,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> DbResult<Vec<ItemProfit>> {
+        let rows: Vec<(Uuid, String, Decimal, Decimal, Decimal)> = sqlx::query_as(
+            "SELECT l.item_id, it.name,
+                    SUM(CASE WHEN i.invoice_type='sale_return' THEN -l.quantity_base ELSE l.quantity_base END),
+                    SUM(CASE WHEN i.invoice_type='sale_return' THEN -l.net ELSE l.net END),
+                    SUM(CASE WHEN i.invoice_type='sale_return' THEN -1 ELSE 1 END
+                        * COALESCE(l.unit_cost_applied,0) * l.quantity_base)
+               FROM invoices i
+               JOIN invoice_lines l ON l.company_id = i.company_id AND l.invoice_id = i.id
+               JOIN items it ON it.company_id = i.company_id AND it.id = l.item_id
+              WHERE i.company_id = $1 AND i.invoice_type IN ('sale','sale_return')
+                AND i.status = 'posted' AND l.item_id IS NOT NULL
+                AND i.business_date BETWEEN $2 AND $3
+              GROUP BY l.item_id, it.name
+              ORDER BY 5 DESC",
+        )
+        .bind(company_id)
+        .bind(from)
+        .bind(to)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(item_id, name, quantity, revenue, cost)| ItemProfit {
+                item_id,
+                name,
+                quantity,
+                revenue,
+                cost,
+                profit: revenue - cost,
+            })
             .collect())
     }
 

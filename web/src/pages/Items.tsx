@@ -1,10 +1,11 @@
-import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Barcode, FileSpreadsheet, Pencil, Percent, Plus, Search, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { get, patch, post, type Item, type ItemDetail, type StockPosition } from '../api';
 import { Empty, ErrorBox, Field, Loading, Modal, PageHeader } from '../components/ui';
 import { useSession } from '../context';
 import { Decimal, money, normalizeSearch, qty, todayIso } from '../format';
 import { useLoad } from '../hooks';
+import { exportExcel } from '../excel';
 
 interface UnitRow {
   name: string;
@@ -20,6 +21,8 @@ export default function Items() {
   const [showCreate, setShowCreate] = useState(false);
   const [detail, setDetail] = useState<ItemDetail | null>(null);
   const [editing, setEditing] = useState<ItemDetail | null>(null);
+  const [showBulk, setShowBulk] = useState(false);
+  const [labels, setLabels] = useState<ItemDetail[] | null>(null);
 
   const { state, reload } = useLoad(async () => {
     const [items, positions] = await Promise.all([
@@ -52,10 +55,52 @@ export default function Items() {
         title="الأصناف"
         subtitle="كل صنف بوحداته ورمزه الشريطي وسعر بيعه"
         actions={
-          <button className="btn-primary" onClick={() => setShowCreate(true)}>
-            <Plus className="h-4 w-4" />
-            صنف جديد
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              className="btn-outline"
+              onClick={async () => {
+                try {
+                  setLabels(await get<ItemDetail[]>('/items/details'));
+                } catch {
+                  session.toast('تعذّر تحميل الأصناف للملصقات', 'error');
+                }
+              }}
+            >
+              <Barcode className="h-4 w-4" />
+              ملصقات باركود
+            </button>
+            <button className="btn-outline" onClick={() => setShowBulk(true)}>
+              <Percent className="h-4 w-4" />
+              تعديل أسعار بالجملة
+            </button>
+            <button
+              className="btn-outline"
+              disabled={state.status !== 'ready'}
+              onClick={() => {
+                if (state.status !== 'ready') return;
+                void exportExcel(
+                  'dokkan-items.xlsx',
+                  'الأصناف',
+                  state.data.items.map((item) => ({
+                    الرمز: item.sku,
+                    الاسم: item.name,
+                    التصنيف: item.category,
+                    الوحدة: item.base_unit_name,
+                    الرصيد: Number(
+                      state.data.positions.find((pos) => pos.item_id === item.id)?.quantity ?? 0,
+                    ),
+                  })),
+                );
+              }}
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              تصدير Excel
+            </button>
+            <button className="btn-primary" onClick={() => setShowCreate(true)}>
+              <Plus className="h-4 w-4" />
+              صنف جديد
+            </button>
+          </div>
         }
       />
 
@@ -122,6 +167,21 @@ export default function Items() {
           </div>
         ))}
 
+      {showBulk && (
+        <BulkPriceModal
+          categories={
+            state.status === 'ready'
+              ? [...new Set(state.data.items.map((i) => i.category).filter(Boolean))]
+              : []
+          }
+          onClose={() => setShowBulk(false)}
+          onDone={() => {
+            setShowBulk(false);
+            void reload();
+          }}
+        />
+      )}
+      {labels && <LabelsModal details={labels} onClose={() => setLabels(null)} />}
       {showCreate && (
         <CreateItem
           onClose={() => setShowCreate(false)}
@@ -508,5 +568,151 @@ function WholesalePrices({ detail, onSaved }: { detail: ItemDetail; onSaved: () 
         </button>
       </div>
     </div>
+  );
+}
+
+function BulkPriceModal({
+  categories,
+  onClose,
+  onDone,
+}: {
+  categories: string[];
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const session = useSession();
+  const [percent, setPercent] = useState('');
+  const [category, setCategory] = useState('');
+  const [busy, setBusy] = useState(false);
+  const apply = async () => {
+    if (!percent || Number(percent) === 0) return;
+    if (
+      !window.confirm(
+        `سيتغير سعر بيع ${category ? `أصناف «${category}»` : 'كل الأصناف'} بنسبة ${percent}%. متأكد؟`,
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await post<{ changed: number }>('/items/bulk-price', {
+        percent,
+        category: category || null,
+      });
+      session.toast(`عُدّلت أسعار ${result.changed} صنف`);
+      onDone();
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'تعذّر التعديل', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="تعديل أسعار البيع بالجملة" onClose={onClose}>
+      <div className="space-y-3">
+        <Field label="النسبة % (موجبة للزيادة وسالبة للتخفيض)">
+          <input
+            className="input text-center"
+            dir="ltr"
+            type="number"
+            step="any"
+            value={percent}
+            onChange={(e) => setPercent(e.target.value)}
+            placeholder="10 أو -5"
+          />
+        </Field>
+        <Field label="التصنيف">
+          <select className="input" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="">كل الأصناف</option>
+            {categories.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <button className="btn-primary" disabled={busy || !percent} onClick={() => void apply()}>
+          {busy ? 'جارٍ التعديل…' : 'تطبيق التعديل'}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function BarcodeSvg({ value }: { value: string }) {
+  const ref = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void import('jsbarcode').then((module) => {
+      if (!cancelled && ref.current) {
+        try {
+          module.default(ref.current, value, {
+            format: 'CODE128',
+            width: 1.6,
+            height: 42,
+            fontSize: 12,
+            margin: 2,
+          });
+        } catch {
+          // Unencodable value: the printed text under it still shows.
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [value]);
+  return <svg ref={ref} />;
+}
+
+function LabelsModal({
+  details,
+  onClose,
+}: {
+  details: ItemDetail[];
+  onClose: () => void;
+}) {
+  const [copies, setCopies] = useState('1');
+  const printable = details.filter((d) => d.item.is_active);
+  const count = Math.max(1, Math.min(20, Number(copies) || 1));
+  return (
+    <Modal title="ملصقات الرمز الشريطي" onClose={onClose} wide>
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <Field label="نسخ لكل صنف">
+          <input
+            className="input !w-24 text-center"
+            type="number"
+            min="1"
+            max="20"
+            value={copies}
+            onChange={(e) => setCopies(e.target.value)}
+          />
+        </Field>
+        <button className="btn-primary" onClick={() => window.print()}>
+          طباعة الملصقات
+        </button>
+        <p className="text-sm text-stone-500">
+          {printable.length} صنف. الصنف دون رمز شريطي يُطبع برمزه الداخلي.
+        </p>
+      </div>
+      <div id="labels-print" className="grid grid-cols-3 gap-2">
+        {printable.flatMap((detail) => {
+          const base = detail.units.find((u) => u.is_base) ?? detail.units[0];
+          const code = base?.barcode || detail.item.sku;
+          return Array.from({ length: count }, (_, index) => (
+            <div
+              key={`${detail.item.id}-${index}`}
+              className="label-cell rounded-lg border border-stone-200 p-2 text-center"
+            >
+              <p className="truncate text-[13px] font-bold">{detail.item.name}</p>
+              <BarcodeSvg value={code} />
+              {base?.selling_price && (
+                <p className="text-sm font-extrabold">{money(base.selling_price)}</p>
+              )}
+            </div>
+          ));
+        })}
+      </div>
+    </Modal>
   );
 }

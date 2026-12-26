@@ -4,6 +4,7 @@ import { Empty, ErrorBox, Field, Loading, PageHeader } from '../components/ui';
 import { Decimal, addDaysIso, money, normalizeSearch, qty, todayIso } from '../format';
 import { useSession } from '../context';
 import { useLoad } from '../hooks';
+import { exportExcel } from '../excel';
 
 const accountNames: Record<string, string> = {
   '101': 'الخزينة',
@@ -23,6 +24,8 @@ const accountNames: Record<string, string> = {
   '502': 'فروق تقريب',
   '503': 'مصروفات تشغيل',
   '504': 'تسوية جرد',
+  '106': 'البنك والمحافظ',
+  '205': 'فوائد تقسيط مؤجلة',
 };
 
 interface TrialBalance {
@@ -214,7 +217,7 @@ function AccountsTab() {
 }
 
 
-type ReportTab = 'accounts' | 'profit' | 'analysis';
+type ReportTab = 'accounts' | 'profit' | 'analysis' | 'item-profit';
 
 export default function Reports() {
   const session = useSession();
@@ -222,6 +225,7 @@ export default function Reports() {
   const tabs: Array<[ReportTab, string]> = [
     ['profit', 'أرباح وخسائر'],
     ['analysis', 'تحليل مبيعات ومشتريات'],
+    ['item-profit', 'ربح كل صنف'],
     ['accounts', session.advanced ? 'كشف حساب وميزان' : 'كشف حساب'],
   ];
   return (
@@ -241,6 +245,7 @@ export default function Reports() {
       {tab === 'accounts' && <AccountsTab />}
       {tab === 'profit' && <ProfitLossTab />}
       {tab === 'analysis' && <AnalysisTab />}
+      {tab === 'item-profit' && <ItemProfitTab />}
     </div>
   );
 }
@@ -654,5 +659,84 @@ export function ItemMovementTab() {
         </>
       )}
     </div>
+  );
+}
+
+
+interface ItemProfitRow {
+  item_id: string;
+  name: string;
+  quantity: string;
+  revenue: string;
+  cost: string;
+  profit: string;
+}
+
+function ItemProfitTab() {
+  const [from, setFrom] = useState(monthStartIso());
+  const [to, setTo] = useState(todayIso());
+  const { state, reload } = useLoad(
+    () => get<ItemProfitRow[]>(`/reports/item-profit?from=${from}&to=${to}`),
+    [from, to],
+  );
+  return (
+    <section className="card p-5">
+      <PeriodPicker from={from} to={to} setFrom={setFrom} setTo={setTo} />
+      {state.status === 'loading' && <Loading />}
+      {state.status === 'error' && <ErrorBox message={state.message} onRetry={reload} />}
+      {state.status === 'ready' &&
+        (state.data.length === 0 ? (
+          <Empty title="لا مبيعات في هذه الفترة" hint="غيّر الفترة أو سجّل بيعة أولًا" />
+        ) : (
+          <>
+            <button
+              className="btn-outline mb-4"
+              onClick={() =>
+                void exportExcel(
+                  'dokkan-item-profit.xlsx',
+                  'ربح كل صنف',
+                  state.data.map((row) => ({
+                    الصنف: row.name,
+                    الكمية: Number(row.quantity),
+                    الإيراد: Number(row.revenue),
+                    التكلفة: Number(row.cost),
+                    الربح: Number(row.profit),
+                  })),
+                )
+              }
+            >
+              تصدير Excel
+            </button>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px]">
+                <thead className="border-b border-stone-100">
+                  <tr>
+                    <th className="th">الصنف</th>
+                    <th className="th">الكمية المباعة</th>
+                    <th className="th">الإيراد</th>
+                    <th className="th">التكلفة</th>
+                    <th className="th">الربح</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {state.data.map((row) => (
+                    <tr key={row.item_id}>
+                      <td className="td font-semibold">{row.name}</td>
+                      <td className="td">{qty(row.quantity)}</td>
+                      <td className="td">{money(row.revenue)}</td>
+                      <td className="td">{money(row.cost)}</td>
+                      <td
+                        className={`td font-bold ${new Decimal(row.profit).lt(0) ? 'text-brick' : 'text-brand-800'}`}
+                      >
+                        {money(row.profit)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ))}
+    </section>
   );
 }
