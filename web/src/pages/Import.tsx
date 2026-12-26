@@ -149,7 +149,7 @@ export default function ImportPage() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const spec = KINDS[kind];
-  const canImport = session.me.role === 'owner' || session.me.role === 'admin';
+  const canImport = !session.me.permissions || session.me.permissions.includes('import');
 
   const payloadRows = useMemo(
     () =>

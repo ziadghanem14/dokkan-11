@@ -33,8 +33,6 @@ interface TrialBalance {
 }
 
 function AccountsTab() {
-  const session = useSession();
-  const advanced = session.advanced;
   const [partyId, setPartyId] = useState(() => sessionStorage.getItem('dokkan.statement_party') ?? '');
   const [from, setFrom] = useState(addDaysIso(todayIso(), -90));
   const [to, setTo] = useState(todayIso());
@@ -45,11 +43,11 @@ function AccountsTab() {
   const { state, reload } = useLoad(async () => {
     const [parties, aging, trial] = await Promise.all([
       get<Party[]>('/parties'),
-      advanced ? get<Aging>(`/aging?as_of=${todayIso()}`) : Promise.resolve(null),
-      advanced ? get<TrialBalance>('/trial-balance') : Promise.resolve(null),
+      get<Aging>(`/aging?as_of=${todayIso()}`),
+      get<TrialBalance>('/trial-balance'),
     ]);
     return { parties, aging, trial };
-  }, [advanced]);
+  }, []);
 
   useEffect(() => {
     if (!partyId) {
@@ -149,7 +147,7 @@ function AccountsTab() {
           )}
         </section>
 
-        {advanced && aging && trial && (
+        {aging && trial && (
         <div className="space-y-4">
           <section className="card p-5">
             <h2 className="mb-4 font-bold">أعمار ديون العملاء (اليوم)</h2>
@@ -220,13 +218,12 @@ function AccountsTab() {
 type ReportTab = 'accounts' | 'profit' | 'analysis' | 'item-profit';
 
 export default function Reports() {
-  const session = useSession();
   const [tab, setTab] = useState<ReportTab>('profit');
   const tabs: Array<[ReportTab, string]> = [
     ['profit', 'أرباح وخسائر'],
     ['analysis', 'تحليل مبيعات ومشتريات'],
     ['item-profit', 'ربح كل صنف'],
-    ['accounts', session.advanced ? 'كشف حساب وميزان' : 'كشف حساب'],
+    ['accounts', 'كشف حساب وميزان'],
   ];
   return (
     <div>

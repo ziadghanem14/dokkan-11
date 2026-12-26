@@ -56,7 +56,7 @@ const NAV: Array<{
   permissions?: string[];
 }> = [
   { page: 'dashboard', label: 'لوحة المتابعة', icon: LayoutDashboard },
-  { page: 'pos', label: 'نقطة البيع', icon: ShoppingCart, permissions: ['sell'] },
+  { page: 'pos', label: 'نقطة البيع', icon: ShoppingCart, permissions: ['sell', 'sales_history'] },
   { page: 'goods', label: 'البضاعة', icon: Package, permissions: ['items', 'stock'] },
   { page: 'purchase', label: 'المشتريات', icon: Truck, permissions: ['purchase'] },
   {
@@ -94,7 +94,7 @@ const NAV_PARENT: Partial<Record<Page, Page>> = {
 /** Permissions (any-of) each page needs; used to fall back to the
  * dashboard when a permission is revoked mid-session. */
 const PAGE_PERMISSIONS: Partial<Record<Page, string[]>> = {
-  pos: ['sell'],
+  pos: ['sell', 'sales_history'],
   purchase: ['purchase'],
   sale_return: ['returns'],
   purchase_return: ['returns'],
@@ -717,7 +717,7 @@ function AlertStrip({
           // alerts are best-effort
         }
       }
-      if (branchId && has('shift', 'sell')) {
+      if (branchId && has('shift')) {
         try {
           const current = await get<unknown>(`/shifts/current?branch_id=${branchId}`);
           if (!current) {

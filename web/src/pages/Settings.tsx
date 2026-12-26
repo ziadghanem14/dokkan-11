@@ -225,10 +225,11 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
               <div className="grid items-start gap-4 lg:grid-cols-2">
                 <ShopIdentitySection />
                 <PinSection />
+                <PasswordSection />
                 <DevicePrefsSection />
                 {phoneSection}
                 {session.advanced && branchesSection}
-                {session.advanced && periodLockSection}
+                {canLock && periodLockSection}
               </div>
             ),
           },
@@ -669,6 +670,79 @@ function ShopIdentitySection() {
             <input type="file" accept="image/*" className="hidden" onChange={(e) => onLogo(e.target.files?.[0])} />
           </label>
         </div>
+      </div>
+    </section>
+  );
+}
+
+function PasswordSection() {
+  const session = useSession();
+  const [current, setCurrent] = useState('');
+  const [next, setNext] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    if (next !== confirm) {
+      session.toast('كلمة المرور الجديدة وتأكيدها غير متطابقتين', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await post('/me/password', { current_password: current, new_password: next });
+      setCurrent('');
+      setNext('');
+      setConfirm('');
+      session.toast('غُيّرت كلمة المرور، وسجّل الدخول بها في المرة القادمة');
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'حدثت مشكلة', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card p-5">
+      <h2 className="mb-1 flex items-center gap-2 font-bold">
+        <Lock className="h-5 w-5 text-brand-700" />
+        تغيير كلمة المرور
+      </h2>
+      <p className="mb-4 text-sm leading-relaxed text-stone-500">
+        غيّر كلمة مرور حسابك بنفسك. بعد التغيير تنتهي جلساتك على الأجهزة الأخرى.
+      </p>
+      <div className="space-y-3">
+        <input
+          className="input"
+          type="password"
+          autoComplete="current-password"
+          placeholder="كلمة المرور الحالية"
+          value={current}
+          onChange={(e) => setCurrent(e.target.value)}
+        />
+        <input
+          className="input"
+          type="password"
+          autoComplete="new-password"
+          placeholder="كلمة المرور الجديدة (8 أحرف على الأقل)"
+          value={next}
+          onChange={(e) => setNext(e.target.value)}
+        />
+        <input
+          className="input"
+          type="password"
+          autoComplete="new-password"
+          placeholder="تأكيد كلمة المرور الجديدة"
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+        />
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={busy || !current || next.length < 8 || !confirm}
+          onClick={() => void save()}
+        >
+          تغيير كلمة المرور
+        </button>
       </div>
     </section>
   );

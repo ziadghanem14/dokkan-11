@@ -101,7 +101,6 @@ export function GoodsPage({ initialTab }: { initialTab?: string }) {
 }
 
 export function MoneyPage({ initialTab }: { initialTab?: string }) {
-  const session = useSession();
   const has = useHasPermission();
   return (
     <Tabs
@@ -124,13 +123,13 @@ export function MoneyPage({ initialTab }: { initialTab?: string }) {
         {
           id: 'cheques',
           label: 'الشيكات',
-          visible: session.advanced && has('cheques'),
+          visible: has('cheques'),
           content: <Cheques />,
         },
         {
           id: 'installments',
           label: 'الأقساط',
-          visible: session.advanced && has('installments'),
+          visible: has('installments'),
           content: <Installments />,
         },
       ]}

@@ -465,6 +465,40 @@ async fn set_my_pin(
     Ok(Json(serde_json::json!({ "ok": true, "has_pin": true })))
 }
 
+#[derive(Deserialize)]
+struct ChangePassword {
+    current_password: String,
+    new_password: String,
+}
+
+/// Change your own password. Every role can do this; before, only
+/// the owner could reset someone else's, so a cashier whose
+/// password leaked had no way to change it himself.
+async fn change_my_password(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<ChangePassword>,
+) -> ApiResult<serde_json::Value> {
+    let me = state
+        .db
+        .get_user_by_email(&user.email)
+        .await?
+        .ok_or_else(|| ApiError::unauthorized("الحساب غير موجود"))?;
+    if !verify_password(&body.current_password, &me.password_hash) {
+        return Err(ApiError::unauthorized("كلمة المرور الحالية غير صحيحة"));
+    }
+    if body.new_password.len() < 8 {
+        return Err(ApiError::bad_request(
+            "كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل",
+        ));
+    }
+    state
+        .db
+        .reset_user_password(user.company_id, user.user_id, &hash_secret(&body.new_password)?)
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 async fn remove_my_pin(
     State(state): State<AppState>,
     user: AuthUser,
@@ -2686,6 +2720,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", post(login))
         .route("/auth/pin-login", post(pin_login))
         .route("/me/pin", post(set_my_pin).delete(remove_my_pin))
+        .route("/me/password", post(change_my_password))
         .route("/auth/refresh", post(refresh))
         .route("/auth/logout", post(logout))
         .route("/me", get(me))

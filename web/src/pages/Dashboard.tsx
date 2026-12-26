@@ -32,7 +32,9 @@ export default function Dashboard() {
         return fallback;
       });
     const [cash, items, parties, positions, shortages, hourly] = await Promise.all([
-      guard(get<{ balance: string }>('/cash-balance'), null),
+      (session.me.permissions?.some((k) => k === 'shift' || k === 'sell') ?? true)
+        ? guard(get<{ balance: string }>('/cash-balance'), null)
+        : Promise.resolve(null),
       get<Item[]>('/items'),
       get<Party[]>('/parties'),
       get<StockPosition[]>(`/stock/positions?warehouse_id=${session.warehouseId}`),
@@ -121,14 +123,18 @@ export default function Dashboard() {
         subtitle="أرقام حقيقية من مخزونك وحساباتك الآن"
         actions={
           <>
-            <button className="btn-outline" onClick={() => session.navigate('purchase')}>
-              <Truck className="h-4 w-4" />
-              فاتورة شراء
-            </button>
-            <button className="btn-amber" onClick={() => session.navigate('pos')}>
-              <ShoppingCart className="h-4 w-4" />
-              بيع جديد
-            </button>
+            {(!session.me.permissions || session.me.permissions.includes('purchase')) && (
+              <button className="btn-outline" onClick={() => session.navigate('purchase')}>
+                <Truck className="h-4 w-4" />
+                فاتورة شراء
+              </button>
+            )}
+            {(!session.me.permissions || session.me.permissions.includes('sell')) && (
+              <button className="btn-amber" onClick={() => session.navigate('pos')}>
+                <ShoppingCart className="h-4 w-4" />
+                بيع جديد
+              </button>
+            )}
           </>
         }
       />

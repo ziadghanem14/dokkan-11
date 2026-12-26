@@ -204,6 +204,8 @@ function CreateParty({
   onClose: () => void;
   onCreated: () => void;
 }) {
+  const session = useSession();
+  const canCredit = !session.me.permissions || session.me.permissions.includes('party_credit');
   const [name, setName] = useState(existing?.name ?? '');
   const [phone, setPhone] = useState(existing?.phone ?? '');
   const [taxId, setTaxId] = useState(existing?.tax_id ?? '');
@@ -259,15 +261,18 @@ function CreateParty({
             <input className="input" dir="ltr" value={taxId} onChange={(e) => setTaxId(e.target.value)} />
           </Field>
           <Field label="حد الائتمان (اختياري)">
-            <input className="input" type="number" min="0" step="any" value={creditLimit} onChange={(e) => setCreditLimit(e.target.value)} placeholder="دون حد" />
+            <input className="input" type="number" min="0" step="any" value={creditLimit} onChange={(e) => setCreditLimit(e.target.value)} placeholder="دون حد" disabled={!canCredit} />
           </Field>
           <Field label="عند تجاوز الحد">
-            <select className="input" value={creditPolicy} onChange={(e) => setCreditPolicy(e.target.value as 'warn' | 'block')}>
+            <select className="input" value={creditPolicy} onChange={(e) => setCreditPolicy(e.target.value as 'warn' | 'block')} disabled={!canCredit}>
               <option value="warn">تحذير فقط</option>
               <option value="block">منع البيع</option>
             </select>
           </Field>
         </div>
+        {!canCredit && (
+          <p className="text-sm text-stone-500">حد الائتمان وسياسته يعدّلهما المالك أو المدير فقط.</p>
+        )}
         {existing && (
           <label className="flex items-center gap-2 text-sm font-medium">
             <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} className="h-4 w-4 accent-brand-700" />
