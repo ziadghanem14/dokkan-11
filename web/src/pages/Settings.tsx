@@ -623,13 +623,32 @@ function ShopIdentitySection() {
   };
   const onLogo = (file: File | undefined) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      localStorage.setItem('dokkan.logo', String(reader.result));
-      session.toast('حُفظ الشعار على هذا الجهاز');
-      void session.refreshOrg();
+    // Downscale before storing: a phone photo is megabytes and
+    // localStorage (and the webview) choke on it, which looked like
+    // a lost server connection.
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(url);
+      const size = 256;
+      const scale = Math.min(1, size / Math.max(image.width, image.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
+      try {
+        localStorage.setItem('dokkan.logo', canvas.toDataURL('image/png'));
+        session.toast('حُفظ الشعار على هذا الجهاز');
+        void session.refreshOrg();
+      } catch {
+        session.toast('الصورة كبيرة جدًا، اختر صورة أصغر', 'error');
+      }
     };
-    reader.readAsDataURL(file);
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      session.toast('لا أستطيع قراءة هذه الصورة', 'error');
+    };
+    image.src = url;
   };
   return (
     <section className="card p-5">
