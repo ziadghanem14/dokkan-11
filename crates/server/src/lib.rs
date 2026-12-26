@@ -2186,7 +2186,7 @@ pub fn load_cloud_sync_status() -> serde_json::Value {
 /// Push a full snapshot of the local company to the cloud mirror.
 /// The shop PC stays the master; the cloud copy is for viewing.
 pub async fn run_cloud_sync(db: &Db, company_id: Uuid) -> Result<serde_json::Value, String> {
-    let config = load_cloud_sync_config().ok_or("لم تُضبط المزامنة بعد")?;
+    let config = load_cloud_sync_config().ok_or("لم تُضبط المزامنة بعد، أدخل رابط الخادم ومفتاح المزامنة من الإعدادات")?;
     let attempt = Utc::now().to_rfc3339();
     let result = async {
         let snapshot = db
@@ -2343,7 +2343,7 @@ async fn save_cloud_sync_config(
         && !url.starts_with("http://localhost")
     {
         return Err(ApiError::bad_request(
-            "يجب أن يكون رابط النسخة المنشورة https حتى لا ينتقل مفتاح المزامنة والبيانات مكشوفة",
+            "يجب أن يبدأ رابط الخادم عبر الإنترنت بـ https حتى لا تنتقل البيانات ومفتاح المزامنة مكشوفة",
         ));
     }
     if body.key.trim().len() < 16 {
@@ -2528,7 +2528,7 @@ async fn apply_update(
     user.require_permission("users")?;
     let manifest = fetch_update_manifest().await?;
     if !version_newer(&manifest.version, &body.current_version) {
-        return Err(ApiError::bad_request("أنت على أحدث نسخة أصلًا"));
+        return Err(ApiError::bad_request("أنت على أحدث نسخة بالفعل"));
     }
     let installer_url = manifest
         .installer_url

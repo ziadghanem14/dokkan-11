@@ -131,7 +131,7 @@ impl fmt::Display for StockError {
                 item_id.0
             ),
             StockError::SameWarehouseTransfer => {
-                write!(f, "مصدر التحويل ووجهته المخزن نفسه")
+                write!(f, "لا يجوز التحويل إلى المخزن نفسه، اختر مخزنًا آخر")
             }
         }
     }

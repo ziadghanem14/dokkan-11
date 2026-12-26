@@ -358,7 +358,7 @@ function BackupSection({ canManage }: { canManage: boolean }) {
         <Modal title="استرجاع نسخة احتياطية" onClose={() => setRestoreTarget(null)}>
           <p className="leading-relaxed text-stone-600">
             ستعود البيانات إلى حالة النسخة <b dir="ltr">{restoreTarget.filename}</b>، وكل ما سُجّل
-            بعدها سيُحذف نهائيًا. هل أنت متأكد؟
+            بعدها سيُحذف نهائيًا. هل أنت هل أنت متأكد؟
           </p>
           <div className="mt-5 flex gap-2">
             <button className="btn-primary !bg-brick hover:!bg-brick" onClick={() => void restore()} disabled={busy !== null}>
@@ -632,7 +632,7 @@ function ShopIdentitySection() {
     reader.onload = () => {
       const image = new Image();
       image.onerror = () =>
-        session.toast('صيغة الصورة غير مدعومة، جرّب صورة PNG أو JPG', 'error');
+        session.toast('صيغة الصورة غير مدعومة، استخدم صورة PNG أو JPG', 'error');
       image.onload = () => {
         const size = 256;
         const scale = Math.min(1, size / Math.max(image.width, image.height));
@@ -808,7 +808,7 @@ function DevicePrefsSection() {
     icon: typeof Moon;
   }> = [
     { key: 'dark', label: 'الوضع الليلي', hint: 'ألوان داكنة مريحة للعين في الإضاءة الضعيفة', icon: Moon },
-    { key: 'touch', label: 'وضع اللمس', hint: 'أزرار وبلاطات أصناف أكبر للشاشات اللمسية', icon: Hand },
+    { key: 'touch', label: 'وضع اللمس', hint: 'أزرار وبطاقات أصناف أكبر للشاشات اللمسية', icon: Hand },
     { key: 'sound', label: 'صوت تأكيد عند إتمام البيع', hint: 'نغمة قصيرة عند تسجيل كل عملية بيع', icon: Volume2 },
   ];
 
@@ -839,12 +839,12 @@ function DevicePrefsSection() {
         ))}
         <label className="flex flex-wrap items-center gap-3 pt-1">
           <Lock size={18} className="shrink-0 text-brand-700" />
-          <span className="text-sm font-bold">القفل التلقائي عند الخمول</span>
+          <span className="text-sm font-bold">القفل التلقائي عند عدم الاستخدام</span>
           <select
             className="input !w-auto"
             value={prefs.autoLockMinutes}
             onChange={(e) => update({ autoLockMinutes: Number(e.target.value) })}
-            aria-label="القفل التلقائي عند الخمول"
+            aria-label="القفل التلقائي عند عدم الاستخدام"
           >
             <option value={0}>دون قفل</option>
             <option value={5}>بعد 5 دقائق</option>

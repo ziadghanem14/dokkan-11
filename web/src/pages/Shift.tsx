@@ -32,7 +32,7 @@ const MOVEMENT_LABEL: Record<string, string> = {
   cheque: 'شيكات حُصّلت/صُرفت',
   receipt: 'سندات قبض من العملاء',
   payment: 'سندات صرف للموردين',
-  drawer_movement: 'سحب وإيداع خزنة',
+  drawer_movement: 'سحب وإيداع من الدرج',
   installment_plan: 'دفعات مقدمة للأقساط',
   installment_payment: 'سداد أقساط',
   other: 'حركات أخرى',
@@ -87,7 +87,7 @@ export default function Shift() {
       const diff = new Decimal(closed.difference ?? '0');
       session.toast(
         diff.eq(0)
-          ? 'أُقفلت الوردية والدرج مضبوط تمامًا'
+          ? 'أُقفلت الوردية والدرج مطابق تمامًا'
           : diff.gt(0)
             ? `أُقفلت الوردية وتوجد زيادة ${money(diff)} عن المتوقع`
             : `أُقفلت الوردية ويوجد عجز ${money(diff.abs())} عن المتوقع`,
@@ -162,12 +162,12 @@ export default function Shift() {
               })}
               {expected ? (
                 <div className="flex items-center justify-between border-t border-stone-200 pt-2.5">
-                  <dt className="font-bold">المفترض وجوده في الدرج الآن</dt>
+                  <dt className="font-bold">المتوقع وجوده في الدرج الآن</dt>
                   <dd className="text-2xl font-extrabold tabular-nums text-brand-800">{money(expected)}</dd>
                 </div>
               ) : (
                 <p className="border-t border-stone-200 pt-2.5 text-sm text-stone-500">
-                  العدّ أعمى: عُدّ النقود وأدخلها، وسيظهر المتوقع والفرق بعد إقفال الوردية.
+                  عدّ دون إظهار المتوقع: عُدّ النقود وأدخلها، وسيظهر المتوقع والفرق بعد إقفال الوردية.
                 </p>
               )}
             </dl>
@@ -197,7 +197,7 @@ export default function Shift() {
                   }`}
                 >
                   {difference.eq(0)
-                    ? 'الدرج مضبوط، لا يوجد فرق'
+                    ? 'الدرج مطابق، لا يوجد فرق'
                     : difference.gt(0)
                       ? `توجد زيادة ${money(difference)} عن المتوقع`
                       : `يوجد عجز ${money(difference.abs())} عن المتوقع`}
@@ -267,7 +267,7 @@ function DrawerMovements() {
   const session = useSession();
   const [direction, setDirection] = useState<'out' | 'in'>('out');
   const [amount, setAmount] = useState('');
-  const [reason, setReason] = useState('توريد للمالك');
+  const [reason, setReason] = useState('تسليم للمالك');
   const [busy, setBusy] = useState(false);
   const { state, reload } = useLoad(
     () => get<DrawerMovement[]>(`/drawer-movements?branch_id=${session.branchId}`),
@@ -288,7 +288,7 @@ function DrawerMovements() {
         note: '',
         business_date: todayIso(),
       });
-      session.toast(direction === 'out' ? 'سُجّل السحب من الخزنة' : 'سُجّل الإيداع في الخزنة');
+      session.toast(direction === 'out' ? 'سُجّل السحب من الخزينة' : 'سُجّل الإيداع في الخزينة');
       setAmount('');
       void reload();
     } catch (error) {
@@ -300,9 +300,9 @@ function DrawerMovements() {
 
   return (
     <section className="card mt-4 p-5">
-      <h2 className="mb-1 font-bold">سحب وإيداع خزنة</h2>
+      <h2 className="mb-1 font-bold">سحب وإيداع من الدرج</h2>
       <p className="mb-4 text-sm leading-relaxed text-stone-500">
-        نقود تخرج من الدرج أو تدخله وليست بيعًا ولا مصروفًا: توريد للمالك، أو عهدة، أو نقود يضعها المالك
+        نقود تخرج من الدرج أو تدخله وليست بيعًا ولا مصروفًا: تسليم للمالك، أو عهدة، أو نقود يضعها المالك
         في الدرج. تُحسب في إقفال الوردية ولا تؤثر في الربح.
       </p>
       <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
@@ -328,7 +328,7 @@ function DrawerMovements() {
         </Field>
         <Field label="السبب">
           <select className="input !w-48" value={reason} onChange={(e) => setReason(e.target.value)}>
-            <option>توريد للمالك</option>
+            <option>تسليم للمالك</option>
             <option>عهدة</option>
             <option>إيداع من المالك</option>
             <option>فئات نقدية صغيرة للدرج</option>

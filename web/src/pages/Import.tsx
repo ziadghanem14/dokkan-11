@@ -73,7 +73,7 @@ const KINDS: Record<ImportKind, KindSpec> = {
   },
   'opening-balances': {
     label: 'أرصدة افتتاحية',
-    hint: 'ديون العملاء والموردون من النظام القديم: بتظهر في أعمار الديون وكشف الحساب وقابلة للتحصيل بسندات، من غير ما تدخل في المبيعات. استورد العملاء والموردون الأول',
+    hint: 'ديون العملاء والموردين من النظام القديم: تظهر في أعمار الديون وكشف الحساب، ويمكن تحصيلها بسندات، دون أن تدخل في المبيعات. استورد العملاء والموردين أولًا',
     endpoint: '/import/opening-balances',
     columns: [
       { key: 'party_name', label: 'اسم العميل / المورد', type: 'text', required: true },
@@ -311,7 +311,7 @@ export default function ImportPage() {
         </div>
 
         <ol className="mt-4 list-decimal space-y-1 ps-5 text-sm text-stone-500">
-          <li>نزّل القالب واملأه في Excel، أو جهّز ملفك بعناوين الأعمدة نفسها</li>
+          <li>حمّل القالب واملأه في Excel، أو جهّز ملفك بعناوين الأعمدة نفسها</li>
           <li>احفظ الملف بصيغة CSV وارفعه هنا وراجع المعاينة</li>
           <li>نفّذ الاستيراد: يُرفض الصف الخاطئ وحده وتكمل بقية الصفوف</li>
         </ol>
@@ -367,7 +367,7 @@ export default function ImportPage() {
         )}
 
         {rows.length === 0 && !parseError && (
-          <Empty title="لا يوجد ملف بعد" hint="نزّل القالب أو ارفع ملف CSV جاهزًا لترى المعاينة هنا" />
+          <Empty title="لا يوجد ملف بعد" hint="حمّل القالب أو ارفع ملفًا جاهزًا جاهزًا لترى المعاينة هنا" />
         )}
 
         {result && (

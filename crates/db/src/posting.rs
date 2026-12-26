@@ -385,7 +385,7 @@ impl Db {
         for line in &input.lines {
             if line.unit_price.scale() > 2 {
                 return Err(DbError::Validation(
-                    "سعر الوحدة بمنزلتين عشريتين على الأكثر".into(),
+                    "يجب ألا يزيد سعر الوحدة على منزلتين عشريتين".into(),
                 ));
             }
         }
@@ -398,7 +398,7 @@ impl Db {
             }
         }
         if input.lines.is_empty() {
-            return Err(DbError::Validation("الفاتورة دون سطور".into()));
+            return Err(DbError::Validation("أضف صنفًا واحدًا على الأقل إلى الفاتورة".into()));
         }
         let settlement = match input.settlement.as_str() {
             "cash" => Settlement::Cash,
@@ -410,7 +410,7 @@ impl Db {
             }
         };
         if settlement == Settlement::Credit && input.party_id.is_none() {
-            return Err(DbError::Validation("الفاتورة الآجلة تحتاج إلى طرف".into()));
+            return Err(DbError::Validation("اختر العميل أو المورد للفاتورة الآجلة".into()));
         }
 
         let mut tx = self.pool.begin().await?;
@@ -563,7 +563,7 @@ impl Db {
             match input.original_invoice_id {
                 None if !input.allow_price_override => {
                     return Err(DbError::Validation(
-                        "المرتجع يجب أن يكون من فاتورة أصلية: افتح الفاتورة من سجل المبيعات واضغط مرتجع، أو تواصل مع المالك".into(),
+                        "المرتجع يجب أن يكون من فاتورة أصلية: افتح الفاتورة من سجل المبيعات واضغط زر «مرتجع»، أو تواصل مع المالك".into(),
                     ));
                 }
                 Some(original_id) => {
@@ -594,7 +594,7 @@ impl Db {
                     for line in &prepared {
                         let Some(item) = &line.item else {
                             return Err(DbError::Validation(
-                                "سطور المرتجع المرتبط بفاتورة يجب أن تكون أصنافًا".into(),
+                                "كل سطر في هذا المرتجع يجب أن يكون صنفًا مسجلًا، ولا يجوز فيه سطر حر".into(),
                             ));
                         };
                         let sold: Decimal = sqlx::query_scalar(
@@ -703,7 +703,7 @@ impl Db {
                 let net_per_base = adjusted.net / line.quantity_base;
                 if net_per_base < average_cost {
                     return Err(DbError::Validation(format!(
-                        "سعر بيع {} ({}) أقل من تكلفته ({}). ارفع السعر أو تواصل مع المالك ليمنحك صلاحية البيع دون التكلفة",
+                        "سعر بيع {} ({}) أقل من تكلفته ({}). ارفع السعر أو تواصل مع المالك ليمنحك صلاحية البيع بأقل من التكلفة",
                         item.name,
                         net_per_base.round_dp(2),
                         average_cost.round_dp(2)
@@ -1256,7 +1256,7 @@ impl Db {
         .await?
         .ok_or(DbError::NotFound("الفاتورة"))?;
         if invoice.status != "posted" {
-            return Err(DbError::Validation("هذه الفاتورة ملغاة أصلًا".into()));
+            return Err(DbError::Validation("هذه الفاتورة ملغاة بالفعل".into()));
         }
         if invoice.invoice_type == "opening_balance" {
             return Err(DbError::Validation(

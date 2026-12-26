@@ -159,7 +159,7 @@ export default function RecentInvoices({
                     </span>
                     <span className="text-sm text-stone-500">
                       {detail.invoice.business_date} ·{' '}
-                      {detail.invoice.party_name ?? 'نقدي دون طرف'} ·{' '}
+                      {detail.invoice.party_name ?? 'نقدي دون عميل أو مورد'} ·{' '}
                       {detail.invoice.settlement === 'cash' ? 'نقدي' : 'آجل'}
                       {detail.invoice.status === 'void' ? ' · ملغاة' : ''}
                     </span>

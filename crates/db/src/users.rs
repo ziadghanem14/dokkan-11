@@ -38,7 +38,7 @@ impl Db {
                 .await?;
         if existing.is_some() {
             return Err(DbError::Forbidden(
-                "إنشاء شركة جديدة مغلق، سجّل الدخول بحسابك".to_string(),
+                "إنشاء محل جديد مغلق، سجّل الدخول بحسابك".to_string(),
             ));
         }
         let company_id = Uuid::now_v7();

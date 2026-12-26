@@ -840,7 +840,7 @@ export default function InvoiceBuilder({
               <div className="grid grid-cols-3 rounded-xl bg-stone-200/60 p-1 text-sm font-semibold">
                 {(
                   [
-                    ['cash', 'كاش'],
+                    ['cash', 'نقدي'],
                     ['wallet', 'محفظة'],
                     ['bank', 'بنك'],
                   ] as const
@@ -1031,7 +1031,7 @@ export default function InvoiceBuilder({
             </div>
           ))}
           <p className="receipt-total">الإجمالي {money(success.total)}</p>
-          <p>{success.method === 'wallet' ? 'محفظة' : success.method === 'bank' ? 'بنك' : 'كاش'}</p>
+          <p>{success.method === 'wallet' ? 'محفظة' : success.method === 'bank' ? 'بنك' : 'نقدي'}</p>
           {success.change !== undefined && new Decimal(success.change).gt(0) && (
             <p>المتبقي {money(success.change)}</p>
           )}

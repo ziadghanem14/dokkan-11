@@ -67,7 +67,7 @@ impl fmt::Display for UnitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             UnitError::EmptyUnitSet => write!(f, "الصنف دون وحدات"),
-            UnitError::NoBaseUnit => write!(f, "يحتاج الصنف إلى وحدة أساسية واحدة بالضبط (عاملها 1)"),
+            UnitError::NoBaseUnit => write!(f, "يحتاج الصنف إلى وحدة أساسية واحدة فقط (عاملها 1)"),
             UnitError::MultipleBaseUnits => write!(f, "للصنف أكثر من وحدة أساسية"),
             UnitError::NonPositiveFactor { unit, factor } => {
                 write!(f, "يجب أن يكون عامل الوحدة {unit} موجبًا، والقيمة {factor}")

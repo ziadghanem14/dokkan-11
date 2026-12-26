@@ -265,7 +265,7 @@ impl fmt::Display for InstallmentError {
                 write!(f, "لا يجوز أن تكون نسبة الفائدة سالبة، والقيمة {percent}")
             }
             InstallmentError::NonPositiveInterval { interval_days } => {
-                write!(f, "يجب أن يكون الفاصل أيامًا موجبة، والقيمة {interval_days}")
+                write!(f, "يجب أن يكون الفاصل بين الأقساط عددًا موجبًا من الأيام، والقيمة {interval_days}")
             }
         }
     }

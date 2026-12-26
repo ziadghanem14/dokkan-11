@@ -467,7 +467,7 @@ impl Db {
         let group_expr = match group_by {
             "day" => "i.business_date::text",
             "item" => "COALESCE(it.name, l.description)",
-            "party" => "COALESCE(p.name, 'نقدي دون طرف')",
+            "party" => "COALESCE(p.name, 'نقدي دون عميل أو مورد')",
             "rep" => "COALESCE(i.sales_rep, 'دون مندوب')",
             _ => {
                 return Err(DbError::Validation(

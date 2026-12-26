@@ -61,7 +61,7 @@ export default function Dashboard() {
       const cash = await get<{ balance: string }>('/cash-balance');
       setCashOverride(cash.balance);
     } catch {
-      session.toast('تعذّر تحديث رصيد الدرج، تأكد من الاتصال', 'error');
+      session.toast('تعذّر تحديث رصيد الخزينة، تأكد من الاتصال', 'error');
     } finally {
       setRefreshingCash(false);
     }
@@ -149,8 +149,8 @@ export default function Dashboard() {
                     type="button"
                     onClick={() => void refreshCash()}
                     disabled={refreshingCash}
-                    title="تحديث رصيد الدرج الآن"
-                    aria-label="تحديث رصيد الدرج الآن"
+                    title="تحديث رصيد الخزينة الآن"
+                    aria-label="تحديث رصيد الخزينة الآن"
                     className="flex h-9 w-9 items-center justify-center rounded-xl text-stone-400 transition hover:bg-stone-100 hover:text-brand-700 disabled:opacity-50"
                   >
                     <RefreshCw className={`h-[18px] w-[18px] ${refreshingCash ? 'animate-spin' : ''}`} />
@@ -209,14 +209,14 @@ export default function Dashboard() {
         <section className="card p-5">
           <h2 className="mb-1 flex items-center gap-2 font-bold">
             <AlertTriangle className="h-5 w-5 text-amber2" />
-            أصناف قاربت على النفاد
+            أصناف قاربت النفاد
             {shortages.length > 0 && (
               <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-bold text-brick">{shortages.length}</span>
             )}
           </h2>
           {shortages.length === 0 ? (
             <Empty
-              title="لا توجد أصناف ناقصة الآن"
+              title="لا توجد أصناف قاربت النفاد الآن"
               hint="حدّد حدًا أدنى لمخزون كل صنف من شاشة الأصناف، وسيظهر هنا ما يقترب من النفاد"
             />
           ) : (
@@ -242,17 +242,17 @@ export default function Dashboard() {
                     const text = shortages
                       .map((x) => `${x.sku} - ${x.name}: موجود ${qty(x.quantity)} ${x.base_unit_name}`)
                       .join('\n');
-                    void navigator.clipboard.writeText(`قائمة الأصناف الناقصة:\n${text}`);
-                    session.toast('نُسخت قائمة الأصناف الناقصة، الصقها في واتساب للمورد');
+                    void navigator.clipboard.writeText(`قائمة الأصناف القريبة من النفاد:\n${text}`);
+                    session.toast('نُسخت قائمة الأصناف القريبة من النفاد، الصقها في واتساب للمورد');
                   }}
                 >
-                  نسخ قائمة الأصناف الناقصة
+                  نسخ قائمة الأصناف القريبة من النفاد
                 </button>
                 <a
                   className="btn-ghost !px-2 !text-brand-700"
                   href={whatsappLink(
                     null,
-                    `قائمة الأصناف الناقصة:\n${shortages
+                    `قائمة الأصناف القريبة من النفاد:\n${shortages
                       .map((x) => `${x.sku} - ${x.name}: موجود ${qty(x.quantity)} ${x.base_unit_name}`)
                       .join('\n')}`,
                   )}

@@ -67,11 +67,11 @@ export default function Items() {
               }}
             >
               <Barcode className="h-4 w-4" />
-              ملصقات باركود
+              ملصقات الرمز الشريطي
             </button>
             <button className="btn-outline" onClick={() => setShowBulk(true)}>
               <Percent className="h-4 w-4" />
-              تعديل أسعار بالجملة
+              تعديل جماعي للأسعار
             </button>
             <button
               className="btn-outline"
@@ -251,7 +251,7 @@ export default function Items() {
             <thead className="border-b border-stone-100">
               <tr>
                 <th className="th !px-2">الوحدة</th>
-                <th className="th !px-2">كم وحدة أساسية فيها</th>
+                <th className="th !px-2">عدد الوحدات الأساسية فيها</th>
                 <th className="th !px-2">الرمز الشريطي</th>
                 <th className="th !px-2">سعر البيع</th>
               </tr>
@@ -413,7 +413,7 @@ function CreateItem({
                 <Field label={index === 0 ? 'اسم الوحدة' : ''}>
                   <input className="input disabled:opacity-60" value={unit.name} onChange={(e) => updateUnit(index, { name: e.target.value })} required placeholder="قطعة" disabled={existingUnitNames.has(unit.name)} />
                 </Field>
-                <Field label={index === 0 ? 'عامل التحويل' : ''}>
+                <Field label={index === 0 ? 'معامل التحويل' : ''}>
                   <input
                     className="input"
                     type="number"
@@ -449,7 +449,7 @@ function CreateItem({
             ))}
           </div>
           <p className="mt-2 text-[13px] text-stone-400">
-            عامل التحويل يعني كم وحدة أساسية تحتويها هذه الوحدة؛ مثال: الكرتونة 12 قطعة.
+            ممعامل التحويل هو عدد الوحدات الأساسية في هذه الوحدة هذه الوحدة؛ مثال: الكرتونة 12 قطعة.
             {existing && ' أسماء الوحدات الموجودة وعواملها ثابتة حفاظًا على الفواتير القديمة، لكن يمكنك تغيير سعرها ورمزها الشريطي وإضافة وحدة جديدة.'}
           </p>
         </div>
@@ -588,7 +588,7 @@ function BulkPriceModal({
     if (!percent || Number(percent) === 0) return;
     if (
       !window.confirm(
-        `سيتغير سعر بيع ${category ? `أصناف «${category}»` : 'كل الأصناف'} بنسبة ${percent}%. متأكد؟`,
+        `سيتغير سعر بيع ${category ? `أصناف «${category}»` : 'كل الأصناف'} بنسبة ${percent}%. هل أنت متأكد؟`,
       )
     ) {
       return;
@@ -608,7 +608,7 @@ function BulkPriceModal({
     }
   };
   return (
-    <Modal title="تعديل أسعار البيع بالجملة" onClose={onClose}>
+    <Modal title="تعديل جماعي لأسعار البيع" onClose={onClose}>
       <div className="space-y-3">
         <Field label="النسبة % (موجبة للزيادة وسالبة للتخفيض)">
           <input

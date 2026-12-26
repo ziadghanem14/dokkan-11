@@ -25,7 +25,7 @@ export const PERMISSION_LABELS: Array<[string, string]> = [
   ['sales_history', 'سجل المبيعات والفواتير'],
   ['void_invoice', 'إلغاء الفواتير'],
   ['stock_adjust', 'جرد وتسوية وتحويل مخزون'],
-  ['drawer', 'سحب وإيداع خزنة'],
+  ['drawer', 'سحب وإيداع من الدرج'],
   ['below_cost', 'البيع دون التكلفة'],
   ['price_override', 'تغيير سعر البيع والخصم'],
   ['party_credit', 'تعديل حدود ائتمان العملاء'],
@@ -83,7 +83,7 @@ export default function UsersSection() {
       <div className="mb-1 flex items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 font-bold">
           <ShieldCheck className="h-5 w-5 text-brand-700" />
-          المستخدمين والصلاحيات
+          المستخدمون والصلاحيات
         </h2>
         <button className="btn-primary !py-2" onClick={() => setShowCreate(true)}>
           <Plus className="h-4 w-4" />
@@ -380,7 +380,7 @@ function EditUser({
           </Field>
         </div>
         <p className="text-sm text-stone-500">
-          كل علامة تُحفظ في لحظتها، ولا يوجد زر حفظ تضغطه.
+          كل تغيير يُحفظ فورًا، ولا يوجد زر حفظ.
         </p>
         <PermissionCheckboxes role={role} selected={selected} onChange={changeSelected} />
         {error && (

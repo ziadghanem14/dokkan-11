@@ -189,7 +189,7 @@ export function MultiInvoice({ kind }: { kind: 'sale' | 'purchase' }) {
   function closeTab(id: number, confirmFirst: boolean) {
     const tab = tabs.find((t) => t.id === id);
     if (confirmFirst && tab && tab.count > 0) {
-      if (!window.confirm('هذه الفاتورة فيها أصناف لم تُسجَّل بعد. إغلاقها وحذف ما فيها؟')) return;
+      if (!window.confirm('هذه الفاتورة فيها أصناف لم تُسجَّل بعد. هل تريد إغلاقها وحذف ما فيها؟')) return;
     }
     setTabs((current) => {
       const next = current.filter((t) => t.id !== id);
@@ -240,7 +240,7 @@ export function MultiInvoice({ kind }: { kind: 'sale' | 'purchase' }) {
           onClick={addTab}
           disabled={tabs.length >= 6}
           className="btn-outline !py-2 text-sm disabled:opacity-40"
-          title={tabs.length >= 6 ? 'الحد الأقصى 6 فواتير مفتوحة' : undefined}
+          title={tabs.length >= 6 ? 'الحد الأقصى 6 فواتير غير مسدَّدة' : undefined}
         >
           <Plus size={16} />
           فاتورة جديدة

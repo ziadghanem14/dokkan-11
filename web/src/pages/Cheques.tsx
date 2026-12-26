@@ -111,7 +111,7 @@ export default function Cheques() {
         <div className="card">
           <Empty
             title={direction === 'in' ? 'لا توجد شيكات واردة بعد' : 'لا توجد شيكات صادرة بعد'}
-            hint="يقلل الشيك حساب العميل/المورد من يوم استلامه، وتدخل النقود الدرج عندما يُحصَّل فعلًا"
+            hint="يقلل الشيك حساب العميل/المورد من يوم استلامه، وتدخل النقود البنك عندما يُحصَّل الشيك فعلًا"
           />
         </div>
       ) : (
@@ -139,7 +139,7 @@ export default function Cheques() {
                     <td className="td text-stone-500">{cheque.bank || '—'}</td>
                     <td className={`td tabular-nums ${overdue ? 'font-bold text-brick' : ''}`} dir="ltr">
                       {cheque.due_date}
-                      {overdue && <span className="ms-1.5 text-xs">فات موعده</span>}
+                      {overdue && <span className="ms-1.5 text-xs">تجاوز موعد استحقاقه</span>}
                     </td>
                     <td className="td">
                       <span className={`rounded-full px-2.5 py-1 text-[13px] font-bold ${stateInfo.classes}`}>{stateInfo.label}</span>
@@ -263,7 +263,7 @@ function CreateCheque({
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!partyId) {
-      setError(direction === 'in' ? 'اختر العميل صاحب الشيك' : 'اختر المورد الذي الشيك له');
+      setError(direction === 'in' ? 'اختر العميل صاحب الشيك' : 'اختر المورد المستفيد من الشيك');
       return;
     }
     if (!amount || new Decimal(amount).lte(0)) {
@@ -320,7 +320,7 @@ function CreateCheque({
         <p className="text-[13px] leading-relaxed text-stone-500">
           {direction === 'in'
             ? 'سيقلل الشيك ما على العميل من الآن، وتدخل النقود الدرج عندما تودعه ثم يُحصَّل.'
-            : 'سيقلل الشيك ما عليك للمورد من الآن، وتخرج النقود من الدرج عندما تصرفه.'}
+            : 'سيقلل الشيك ما عليك للمورد من الآن، وتخرج النقود من البنك عندما تصرف الشيك.'}
         </p>
         {error && <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-brick">{error}</p>}
         <div className="flex gap-2">

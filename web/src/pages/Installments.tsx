@@ -80,7 +80,7 @@ export default function Installments() {
     <div>
       <PageHeader
         title="الأقساط"
-        subtitle={`إجمالي الأقساط المتبقية لدى العملاء: ${money(summary.remaining)}${summary.overdue ? ` — منها ${summary.overdue} قسط فات موعده` : ''}`}
+        subtitle={`إجمالي الأقساط المتبقية لدى العملاء: ${money(summary.remaining)}${summary.overdue ? ` — منها ${summary.overdue} قسط تجاوز موعد استحقاقه` : ''}`}
         actions={
           <button className="btn-primary" onClick={() => setShowCreate(true)}>
             <Plus className="h-4 w-4" />
@@ -93,7 +93,7 @@ export default function Installments() {
         <div className="card">
           <Empty
             title="لا توجد خطط تقسيط بعد"
-            hint="قسّط حساب عميل على دفعات شهرية، وسيذكّرك البرنامج بما فات موعده"
+            hint="قسّط حساب عميل على دفعات شهرية، وسيذكّرك البرنامج بما تجاوز موعد استحقاقه"
           />
         </div>
       ) : (
@@ -151,7 +151,7 @@ export default function Installments() {
                           <span className={`tabular-nums ${overdue ? 'font-bold text-brick' : 'text-stone-500'}`} dir="ltr">
                             {installment.due_date}
                           </span>
-                          {overdue && <span className="text-[13px] font-bold text-brick">فات موعده</span>}
+                          {overdue && <span className="text-[13px] font-bold text-brick">تجاوز موعد استحقاقه</span>}
                           <span className="flex-1" />
                           <span className="font-bold tabular-nums">{money(installment.amount)}</span>
                           {done ? (

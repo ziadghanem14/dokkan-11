@@ -126,7 +126,7 @@ function CreateExpense({
       return;
     }
     if (settlement === 'credit' && !partyId) {
-      setError('اختر المورد الذي المصروف آجل عنده');
+      setError('اختر المورد صاحب المصروف الآجل');
       return;
     }
     setBusy(true);

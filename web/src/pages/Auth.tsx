@@ -243,13 +243,13 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
               ) : (
                 <>
                   <h2 className="text-lg font-extrabold">
-                    {mode === 'login' ? 'الدخول بحساب آخر' : 'إنشاء شركة جديدة'}
+                    {mode === 'login' ? 'الدخول بحساب آخر' : 'إنشاء محل جديد'}
                   </h2>
                   <div className="mt-4 space-y-4">
                     {mode === 'register' && (
                       <div>
                         <label className="mb-1.5 block font-bold" htmlFor="auth-company">
-                          اسم الشركة / المحل
+                          اسم المحل
                         </label>
                         <input
                           id="auth-company"

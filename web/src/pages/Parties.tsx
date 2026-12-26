@@ -147,7 +147,7 @@ export default function Parties() {
                                   ? kind === 'customer'
                                     ? `مرحبًا ${party.name}، نذكّرك بأن المتبقي من حسابك عندنا ${money(balance)}. شكرًا لتعاملك معنا.`
                                     : `مرحبًا ${party.name}، نؤكد أن المتبقي من حسابكم عندنا ${money(balance)}.`
-                                  : `مرحبًا ${party.name}، حسابك عندنا مضبوط ولا يوجد مبلغ متبقٍّ. شكرًا لتعاملك معنا.`,
+                                  : `مرحبًا ${party.name}، حسابك عندنا مسدَّد بالكامل ولا يوجد مبلغ متبقٍّ. شكرًا لتعاملك معنا.`,
                               )}
                               target="_blank"
                               rel="noreferrer"

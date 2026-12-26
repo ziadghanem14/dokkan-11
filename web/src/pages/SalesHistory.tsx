@@ -133,7 +133,7 @@ export default function SalesHistory() {
       {state.status === 'ready' &&
         (state.data.length === 0 ? (
           <div className="card">
-            <Empty title="لا توجد فواتير في هذه الفترة" hint="جرّب توسيع التاريخ أو تغيير النوع" />
+            <Empty title="لا توجد فواتير في هذه الفترة" hint="وسّع نطاق التاريخ أو تغيير النوع" />
           </div>
         ) : (
           <div className="card overflow-x-auto">
@@ -161,7 +161,7 @@ export default function SalesHistory() {
                     <td className="td text-stone-500">
                       {row.business_date} · {new Date(row.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
                     </td>
-                    <td className="td">{row.party_name ?? 'نقدي دون طرف'}</td>
+                    <td className="td">{row.party_name ?? 'نقدي دون عميل أو مورد'}</td>
                     <td className="td text-stone-500">
                       {row.settlement === 'cash' ? 'نقدي' : `آجل${new Decimal(row.remaining_amount).gt(0) ? ` (المتبقي ${money(row.remaining_amount)})` : ' (سُدّد)'}`}
                     </td>
@@ -200,7 +200,7 @@ export default function SalesHistory() {
       {detail && (
         <Modal title={`${TYPE_LABEL[detail.invoice.invoice_type] ?? ''} — ${detail.invoice.document_number}`} onClose={() => setDetail(null)}>
           <p className="mb-3 text-sm text-stone-500">
-            {detail.invoice.business_date} · {detail.invoice.party_name ?? 'نقدي دون طرف'} ·{' '}
+            {detail.invoice.business_date} · {detail.invoice.party_name ?? 'نقدي دون عميل أو مورد'} ·{' '}
             {detail.invoice.settlement === 'cash' ? 'نقدي' : 'آجل'}
             {detail.invoice.status === 'void' && ` · ملغاة: ${detail.invoice.void_reason ?? ''}`}
           </p>

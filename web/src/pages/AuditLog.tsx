@@ -31,7 +31,7 @@ const ACTION_LABEL: Record<string, string> = {
   'cheque.transition': 'حركة شيك',
   'installment_plan.created': 'خطة أقساط',
   'installment.paid': 'سداد قسط',
-  'drawer_movement.created': 'سحب/إيداع خزنة',
+  'drawer_movement.created': 'سحب/إيداع من الدرج',
   'stock.adjusted': 'جرد وتسوية مخزون',
   'stock.transferred': 'تحويل مخزون',
   'import.opening_stock': 'رصيد افتتاحي',
@@ -98,7 +98,7 @@ function summarize(entry: AuditEntry): string {
   if (d.is_active === false) parts.push('عُطّل');
   amount('total', 'الإجمالي');
   amount('amount', 'المبلغ');
-  amount('opening_cash', 'رصيد فتح الدرج');
+  amount('opening_cash', 'رصيد بداية الوردية');
   amount('expected_cash', 'المتوقع');
   amount('counted_cash', 'المعدود');
   amount('difference', 'الفرق');
@@ -117,7 +117,7 @@ function summarize(entry: AuditEntry): string {
 const FILTERS: Array<[string, string]> = [
   ['', 'كل الحركات'],
   ['invoice.', 'فواتير وإلغاء'],
-  ['drawer_movement.', 'خزنة'],
+  ['drawer_movement.', 'الدرج'],
   ['item.', 'أصناف وأسعار'],
   ['user.', 'مستخدمون وصلاحيات'],
   ['shift.', 'ورديات'],

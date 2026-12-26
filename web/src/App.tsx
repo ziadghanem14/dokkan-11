@@ -236,9 +236,9 @@ export default function App() {
       if (summary) {
         setOnline(true);
         const done = summary.posted + summary.duplicates;
-        if (done > 0) toast(`زُومنت ${done} فاتورة سُجّلت دون اتصال`);
+        if (done > 0) toast(`زُومِنَت ${done} فاتورة سُجّلت دون اتصال`);
         if (summary.failed > 0) {
-          toast(`${summary.failed} فاتورة لم تُزامَن بعد، راجعها وحاول مرة أخرى`, 'error');
+          toast(`${summary.failed} فاتورة لم تُزامَنْ بعد، راجعها وحاول مرة أخرى`, 'error');
         }
         for (const warning of summary.warnings) toast(warning, 'error');
       }
@@ -451,7 +451,7 @@ export default function App() {
   if (!session) {
     return (
       <div className="flex min-h-full items-center justify-center">
-        <Loading label="جارٍ تجهيز محلك…" />
+        <Loading label="جارٍ تجهيز البرنامج…" />
       </div>
     );
   }
@@ -558,7 +558,7 @@ export default function App() {
               {!online && (
                 <span className="flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1.5 text-[13px] font-bold text-amber-800">
                   <CloudOff className="h-4 w-4" />
-                  دون اتصال — البيع يعمل
+                  لا يوجد اتصال — البيع يعمل
                 </span>
               )}
               {pendingCount > 0 && (

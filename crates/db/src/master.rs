@@ -421,7 +421,7 @@ impl Db {
     ) -> DbResult<u64> {
         if percent <= Decimal::from(-100) {
             return Err(crate::DbError::Validation(
-                "نسبة التعديل لا يجوز أن تلغي السعر أو تجعله سالبًا".into(),
+                "يجب أن تكون نسبة التعديل أكبر من ‎-100%‎ حتى لا يصبح السعر صفرًا أو سالبًا".into(),
             ));
         }
         let factor = Decimal::ONE + percent / Decimal::from(100);

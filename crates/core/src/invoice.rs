@@ -79,7 +79,7 @@ pub enum InvoiceError {
 impl fmt::Display for InvoiceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            InvoiceError::EmptyInvoice => write!(f, "الفاتورة دون سطور"),
+            InvoiceError::EmptyInvoice => write!(f, "أضف صنفًا واحدًا على الأقل إلى الفاتورة"),
             InvoiceError::NonPositiveQuantity { quantity } => {
                 write!(f, "يجب أن تكون كمية السطر موجبة، والقيمة {quantity}")
             }

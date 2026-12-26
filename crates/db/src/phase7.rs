@@ -519,9 +519,9 @@ impl Db {
             Some(kind) if kind == expected_kind => {}
             Some(_) => {
                 return Err(DbError::Validation(if new.direction == "in" {
-                    "الشيك الوارد يكون من عميل".into()
+                    "اختر عميلًا للشيك الوارد".into()
                 } else {
-                    "الشيك الصادر يكون لمورد".into()
+                    "اختر موردًا للشيك الصادر".into()
                 }))
             }
             None => return Err(DbError::NotFound("الطرف")),
@@ -808,7 +808,7 @@ impl Db {
         .await
         .map_err(|e| match DbError::map_conflict(e) {
             DbError::Conflict(_) => {
-                DbError::Validation("توجد وردية مفتوحة أصلًا في هذا الفرع، أغلقها أولًا".into())
+                DbError::Validation("توجد وردية مفتوحة بالفعل في هذا الفرع، أغلقها أولًا".into())
             }
             other => other,
         })
@@ -895,7 +895,7 @@ impl Db {
     ) -> DbResult<Shift> {
         if close.counted_cash < Decimal::ZERO {
             return Err(DbError::Validation(
-                "لا يجوز أن يكون المبلغ المعدود سالبًا".into(),
+                "لا يجوز أن يكون المبلغ الذي عددته سالبًا".into(),
             ));
         }
         let mut tx = self.pool.begin().await?;
@@ -1095,7 +1095,7 @@ impl Db {
                 .await?;
         match kind.as_deref() {
             Some("customer") => {}
-            Some(_) => return Err(DbError::Validation("التقسيط للعملاء فقط".into())),
+            Some(_) => return Err(DbError::Validation("اختر عميلًا، فالتقسيط للعملاء فقط".into())),
             None => return Err(DbError::NotFound("الطرف")),
         }
 
@@ -1308,7 +1308,7 @@ impl Db {
         }
         let remaining = row.amount - row.paid_amount;
         if remaining <= Decimal::ZERO {
-            return Err(DbError::Validation("هذا القسط مدفوع بالكامل أصلًا".into()));
+            return Err(DbError::Validation("هذا القسط مدفوع بالكامل بالفعل".into()));
         }
         let amount = pay.amount.unwrap_or(remaining);
         if amount <= Decimal::ZERO || amount > remaining {
@@ -1519,9 +1519,9 @@ impl Db {
                 company_id,
                 business_date: new.business_date,
                 memo: if new.direction == "out" {
-                    "سحب من الخزنة"
+                    "سحب من الخزينة"
                 } else {
-                    "إيداع في الخزنة"
+                    "إيداع في الخزينة"
                 },
                 document_type: "drawer_movement",
                 document_id: movement_id,
@@ -1637,7 +1637,7 @@ impl Db {
         let difference = adjustment.counted_quantity - before;
         if difference == Decimal::ZERO {
             return Err(DbError::Validation(format!(
-                "العدّ مطابق للرصيد ({before})، ولا توجد تسوية تُجرى"
+                "الكمية المعدودة مطابقة للرصيد ({before})، فلا تسوية لازمة"
             )));
         }
 
@@ -1671,7 +1671,7 @@ impl Db {
         let (unit_name, selling_price) = base_unit.ok_or(DbError::NotFound("وحدة الصنف"))?;
         let unit_price = selling_price.filter(|price| *price > Decimal::ZERO).ok_or_else(|| {
                 DbError::Validation(format!(
-                    "لا يوجد سعر بيع مسجل للصنف {item_name}، حدّد سعر بيع أولًا حتى يُفوتر فرق الجرد تلقائيًا"
+                    "لا يوجد سعر بيع مسجل للصنف {item_name}، حدّد سعر بيع أولًا حتى تُسجَّل فاتورة بفرق الجرد تلقائيًا"
                 ))
             })?;
         // Release the position lock; post_invoice runs its own

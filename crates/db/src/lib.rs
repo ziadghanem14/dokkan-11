@@ -21,7 +21,7 @@ use std::time::Duration;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
-    #[error("خطأ في قاعدة البيانات: {0}")]
+    #[error("حدث خطأ داخلي، حاول مرة أخرى، وإن تكرر تواصل مع الدعم")]
     Sqlx(#[from] sqlx::Error),
     #[error("{0} غير موجود")]
     NotFound(&'static str),
@@ -29,7 +29,7 @@ pub enum DbError {
     Validation(String),
     #[error("{0}")]
     Forbidden(String),
-    #[error("تعارض: {0}")]
+    #[error("هذه البيانات مسجلة من قبل")]
     Conflict(String),
     #[error("{0}")]
     Invoice(#[from] dokkan_core::invoice::InvoiceError),
@@ -44,7 +44,7 @@ pub enum DbError {
         locked_through: chrono::NaiveDate,
         business_date: chrono::NaiveDate,
     },
-    #[error("تُجاوز حد الائتمان: الحد {limit}، وسيصبح الرصيد {balance_after}")]
+    #[error("سيتجاوز هذا حد الائتمان: الحد {limit}، وسيصبح الرصيد {balance_after}")]
     CreditLimitExceeded {
         limit: rust_decimal::Decimal,
         balance_after: rust_decimal::Decimal,

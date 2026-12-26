@@ -686,7 +686,7 @@ function ItemProfitTab() {
       {state.status === 'error' && <ErrorBox message={state.message} onRetry={reload} />}
       {state.status === 'ready' &&
         (state.data.length === 0 ? (
-          <Empty title="لا مبيعات في هذه الفترة" hint="غيّر الفترة أو سجّل بيعة أولًا" />
+          <Empty title="لا مبيعات في هذه الفترة" hint="غيّر الفترة أو سجّل عملية بيع أولًا" />
         ) : (
           <>
             <button

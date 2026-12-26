@@ -265,14 +265,14 @@ function CreatePayment({
         {partyId && (
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <h3 className="font-bold">تخصيص على فواتير مفتوحة</h3>
+              <h3 className="font-bold">تخصيص على فواتير غير مسدَّدة</h3>
               <button type="button" className="btn-ghost !py-1.5 text-[13px]" onClick={autoAllocate} disabled={!amount}>
                 خصّص الأقدم أولًا
               </button>
             </div>
             {openInvoices.length === 0 ? (
               <p className="rounded-xl bg-paper px-4 py-3 text-sm text-stone-500">
-                لا توجد فواتير مفتوحة لهذا الطرف، وسيُسجَّل المبلغ دفعة مقدمة
+                لا توجد فواتير غير مسدَّدة لهذا الطرف، وسيُسجَّل المبلغ دفعة مقدمة
               </p>
             ) : (
               <ul className="divide-y divide-stone-100 rounded-2xl border border-stone-200">

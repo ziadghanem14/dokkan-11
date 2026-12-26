@@ -125,7 +125,7 @@ function CountAdjustment({
       const diff = new Decimal(result.difference);
       session.toast(
         diff.gt(0)
-          ? `زيادة جرد ${qty(result.difference)} × ${money(result.unit_price ?? '0')}: أُنشئت فاتورة استرداد نقدية ${result.invoice_number ?? ''} بقيمة ${money(result.value)}`
+          ? `زيادة جرد ${qty(result.difference)} × ${money(result.unit_price ?? '0')}: أُنشئت فاتورة مرتجع بيع نقدية ${result.invoice_number ?? ''} بقيمة ${money(result.value)}`
           : `عجز جرد ${qty(diff.abs().toString())} × ${money(result.unit_price ?? '0')}: أُنشئت فاتورة بيع نقدية ${result.invoice_number ?? ''} بقيمة ${money(result.value)}`,
         diff.gt(0) ? 'success' : 'error',
       );
@@ -142,7 +142,7 @@ function CountAdjustment({
     <section className="card p-5">
       <h2 className="mb-1 font-bold">جرد وتسوية</h2>
       <p className="mb-4 text-sm text-stone-500">
-        عُدّ الصنف فعليًا واكتب ما وجدته، وسيتعامل البرنامج مع الفرق في الخلفية بسعر بيع الصنف: النقص فاتورة بيع نقدية، والزيادة فاتورة استرداد نقدية.
+        عُدّ الصنف فعليًا واكتب ما وجدته، وسيعالج البرنامج الفرق تلقائيًا بسعر بيع الصنف: النقص فاتورة بيع نقدية، والزيادة فاتورة مرتجع بيع نقدية.
       </p>
       <form onSubmit={submit} className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
@@ -171,7 +171,7 @@ function CountAdjustment({
           </p>
         )}
         <div className="flex items-end gap-3">
-          <Field label="الكمية التي عددتها فعليًا">
+          <Field label="الكمية المعدودة فعليًا">
             <input className="input !w-44 text-center font-bold" dir="ltr" type="number" min="0" step="any" required value={counted} onChange={(e) => setCounted(e.target.value)} placeholder="0" />
           </Field>
           <button type="submit" className="btn-primary" disabled={busy || !itemId}>
