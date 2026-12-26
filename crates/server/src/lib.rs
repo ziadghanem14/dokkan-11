@@ -2308,6 +2308,7 @@ async fn receive_backup(
         let _ = std::fs::remove_file(old.path());
     }
     Ok(Json(serde_json::json!({ "ok": true, "bytes": body.len() })))
+}
 
 async fn cloud_sync_status(
     State(_state): State<AppState>,
