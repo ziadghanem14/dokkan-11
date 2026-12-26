@@ -82,9 +82,9 @@ export default function Dashboard() {
     ...(cashBalance !== null
       ? [
           {
-            label: 'الموجود في الدرج الآن',
+            label: 'رصيد الخزينة',
             value: money(cashOverride ?? cashBalance),
-            hint: 'مبيعات نقدية وسندات قبض، مطروحًا منها المصروفات والسحوبات المسجلة',
+            hint: 'النقدية المسجلة في الدرج: مبيعات وسندات قبض، بعد المصروفات والسحوبات',
             icon: Wallet,
             accent: 'bg-amber-50 text-amber2',
             refreshable: true,
