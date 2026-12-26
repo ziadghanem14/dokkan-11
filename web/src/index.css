@@ -167,3 +167,35 @@ html.touch main button { min-height: 44px; }
   }
   #labels-print .label-cell { border: 1px dashed #bbb; page-break-inside: avoid; }
 }
+
+/* ---- Mobile design (phone PWA / APK), after the owner's reference:
+   warm cream canvas, one orange for actions, everything pill-rounded,
+   floating bottom navigation. Desktop stays calm and dense. ---- */
+@media (max-width: 767px) {
+  body { background: #f7f0e6; }
+  .card {
+    border-radius: 1.5rem;
+    border-color: #f3e3cf;
+    box-shadow: 0 6px 20px rgba(190, 120, 40, 0.08);
+  }
+  .btn { border-radius: 9999px; padding: 0.7rem 1.25rem; }
+  .btn-primary, .btn-amber { background: #ee6c00; }
+  .btn-primary:hover, .btn-amber:hover { background: #d95f00; }
+  .btn-outline { border-color: #f0d9bd; color: #b45309; }
+  .btn-ghost { color: #b45309; }
+  .input {
+    border-radius: 1rem;
+    border-color: #f0dcc2;
+    padding: 0.75rem 1rem;
+  }
+  .input:focus { border-color: #ee6c00; box-shadow: 0 0 0 3px #fdeeda; }
+  .pos-tile {
+    border-radius: 1.5rem !important;
+    border-color: #f3e3cf !important;
+    background: #fffaf3;
+    box-shadow: 0 4px 14px rgba(190, 120, 40, 0.07);
+  }
+  html.dark body { background: #171310; }
+  html.dark .card { border-color: #3a2f24; }
+  html.dark .pos-tile { background: #211a14; border-color: #3a2f24 !important; }
+}

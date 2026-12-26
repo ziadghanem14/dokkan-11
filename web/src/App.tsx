@@ -510,9 +510,9 @@ export default function App() {
         </aside>
 
         {/* Main column */}
-        <div className="min-w-0 flex-1 max-md:pb-20">
-          <header className="sticky top-0 z-30 flex flex-wrap items-center gap-3 border-b border-stone-200/80 bg-paper/90 px-5 py-3 backdrop-blur">
-            <span className="flex items-center gap-2 text-sm font-semibold text-stone-500">
+        <div className="min-w-0 flex-1 max-md:pb-24">
+          <header className="sticky top-0 z-30 flex flex-wrap items-center gap-3 border-b border-stone-200/80 bg-paper/90 px-5 py-3 backdrop-blur max-md:border-[#f3e3cf] max-md:bg-[#f7f0e6]/90">
+            <span className="flex items-center gap-2 text-sm font-semibold text-stone-500 max-md:hidden">
               <ReceiptText className="h-4 w-4 text-brand-700" />
               الفرع والمخزن الحاليان
             </span>
@@ -529,7 +529,7 @@ export default function App() {
               ))}
             </select>
             <select
-              className="input !w-auto !py-1.5 font-semibold"
+              className="input !w-auto !py-1.5 font-semibold max-md:hidden"
               value={warehouseId}
               onChange={(e) => setWarehouseId(e.target.value)}
               aria-label="المخزن الحالي"
@@ -550,7 +550,7 @@ export default function App() {
               >
                 <Search className="h-4 w-4" />
                 بحث شامل
-                <span dir="ltr" className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] font-bold text-stone-500">
+                <span dir="ltr" className="rounded bg-stone-100 px-1.5 py-0.5 text-[11px] font-bold text-stone-500 max-md:hidden">
                   Ctrl+K
                 </span>
               </button>
@@ -615,9 +615,9 @@ export default function App() {
       {/* Phone bottom navigation (monitoring app) */}
       <nav
         aria-label="التنقل في الهاتف"
-        className="fixed inset-x-0 bottom-0 z-40 hidden border-t border-white/10 bg-brand-800 px-1 pb-[env(safe-area-inset-bottom)] text-white max-md:block"
+        className="fixed inset-x-3 bottom-3 z-40 hidden rounded-full bg-white/95 p-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] shadow-[0_10px_30px_rgba(120,70,10,0.18)] backdrop-blur max-md:block"
       >
-        <div className="flex">
+        <div className="flex items-center justify-between gap-1">
           {NAV.filter((item) => {
             const permissions = session.me.permissions;
             if (!permissions || !item.permissions) return true;
@@ -629,12 +629,15 @@ export default function App() {
                 key={item.page}
                 onClick={() => setPage(item.page)}
                 aria-current={active ? 'page' : undefined}
-                className={`flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-bold ${
-                  active ? 'text-amber2' : 'text-brand-100/75'
+                className={`flex items-center justify-center gap-1.5 rounded-full text-[12px] font-bold transition-all ${
+                  active
+                    ? 'bg-[#ee6c00] px-4 py-2.5 text-white'
+                    : 'bg-[#faf1e3] p-2.5 text-stone-600'
                 }`}
               >
-                <item.icon className="h-5 w-5" />
-                {item.label.replace('لوحة المتابعة', 'المتابعة').replace('نقطة البيع', 'البيع')}
+                <item.icon className="h-5 w-5 shrink-0" />
+                {active &&
+                  item.label.replace('لوحة المتابعة', 'المتابعة').replace('نقطة البيع', 'البيع')}
               </button>
             );
           })}
