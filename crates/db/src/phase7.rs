@@ -3,8 +3,8 @@
 //! machines); this module persists documents + journal atomically.
 
 use crate::posting::{
-    audit, check_period_lock, insert_journal, DiscountInput, InvoiceKind, JournalInsert,
-    PostInvoice, PostInvoiceLine,
+    audit, check_period_lock, insert_journal, next_document_number, DiscountInput, InvoiceKind,
+    JournalInsert, PostInvoice, PostInvoiceLine,
 };
 use crate::{Db, DbError, DbResult};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -377,6 +377,48 @@ impl Db {
             },
         )
         .await?;
+        // A credit expense is an open item the supplier voucher can
+        // allocate against (and aging can see), like a purchase.
+        if settlement == Settlement::Credit {
+            if let Some(party_id) = new.party_id {
+                let warehouse_id: Option<Uuid> = sqlx::query_scalar(
+                    "SELECT id FROM warehouses WHERE company_id = $1 ORDER BY created_at LIMIT 1",
+                )
+                .bind(company_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if let Some(warehouse_id) = warehouse_id {
+                    let (sequence, document_number) = next_document_number(
+                        &mut tx,
+                        company_id,
+                        new.branch_id,
+                        "expense",
+                        "expense",
+                        "EXP",
+                    )
+                    .await?;
+                    sqlx::query(
+                        "INSERT INTO invoices (id, company_id, branch_id, warehouse_id, party_id,
+                            invoice_type, device_id, sequence, document_number, business_date,
+                            settlement, gross, net, total, remaining_amount, created_by)
+                         VALUES ($1,$2,$3,$4,$5,'expense','expense',$6,$7,$8,'credit',
+                                 $9,$9,$9,$9,$10)",
+                    )
+                    .bind(expense_id)
+                    .bind(company_id)
+                    .bind(new.branch_id)
+                    .bind(warehouse_id)
+                    .bind(party_id)
+                    .bind(sequence)
+                    .bind(&document_number)
+                    .bind(new.business_date)
+                    .bind(new.amount)
+                    .bind(created_by)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+        }
         audit(
             &mut tx,
             company_id,
@@ -1079,12 +1121,16 @@ impl Db {
             .await?;
         }
 
-        // Interest is added to what the customer owes (income), the down
-        // payment is cash received against the receivable now.
+        // Interest is added to what the customer owes but recognized
+        // as income only as installments are paid (deferred account),
+        // the down payment is cash received against the receivable now.
         let mut lines = Vec::new();
         if interest_amount > Decimal::ZERO {
             lines.push(JournalLine::debit(Account::Receivables, interest_amount));
-            lines.push(JournalLine::credit(Account::OtherIncome, interest_amount));
+            lines.push(JournalLine::credit(
+                Account::DeferredInterest,
+                interest_amount,
+            ));
         }
         if new.down_payment > Decimal::ZERO {
             lines.push(JournalLine::debit(Account::Cash, new.down_payment));
@@ -1190,9 +1236,13 @@ impl Db {
             party_id: Uuid,
             amount: Decimal,
             paid_amount: Decimal,
+            interest_amount: Decimal,
+            plan_total: Decimal,
+            down_payment: Decimal,
         }
         let row = sqlx::query_as::<_, Row>(
-            "SELECT i.plan_id, p.party_id, i.amount, i.paid_amount
+            "SELECT i.plan_id, p.party_id, i.amount, i.paid_amount,
+                    p.interest_amount, p.total AS plan_total, p.down_payment
                FROM installments i
                JOIN installment_plans p ON p.company_id = i.company_id AND p.id = i.plan_id
               WHERE i.company_id = $1 AND i.id = $2 FOR UPDATE OF i",
@@ -1251,11 +1301,26 @@ impl Db {
         .fetch_one(&mut *tx)
         .await?;
 
-        let entry = JournalEntry::new(vec![
+        // Recognize the interest share of this payment as income.
+        let payable = row.plan_total - row.down_payment + row.interest_amount;
+        let interest_share = if payable > Decimal::ZERO && row.interest_amount > Decimal::ZERO {
+            (amount * row.interest_amount / payable).round_dp(2)
+        } else {
+            Decimal::ZERO
+        };
+        let mut entry_lines = vec![
             JournalLine::debit(Account::Cash, amount),
             JournalLine::credit(Account::Receivables, amount),
-        ])
-        .map_err(|e| DbError::Validation(e.to_string()))?;
+        ];
+        if interest_share > Decimal::ZERO {
+            entry_lines.push(JournalLine::debit(
+                Account::DeferredInterest,
+                interest_share,
+            ));
+            entry_lines.push(JournalLine::credit(Account::OtherIncome, interest_share));
+        }
+        let entry = JournalEntry::new(entry_lines)
+            .map_err(|e| DbError::Validation(e.to_string()))?;
         insert_journal(
             &mut tx,
             JournalInsert {

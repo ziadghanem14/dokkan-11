@@ -135,7 +135,10 @@ impl Db {
             let (invoice_type, invoice_party, remaining, status) =
                 row.ok_or(DbError::NotFound("الفاتورة"))?;
             // Opening-balance documents are open items for both sides.
-            if invoice_type != expected_invoice_type && invoice_type != "opening_balance" {
+            if invoice_type != expected_invoice_type
+                && invoice_type != "opening_balance"
+                && !(input.kind == "payment" && invoice_type == "expense")
+            {
                 return Err(DbError::Validation(format!(
                     "{} can only allocate to {expected_invoice_type} or opening_balance invoices, got {invoice_type}",
                     input.kind

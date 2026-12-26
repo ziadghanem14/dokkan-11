@@ -1,5 +1,5 @@
 import { AlertTriangle, Inbox, Loader2, X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
 export function PageHeader({
   title,
@@ -68,12 +68,24 @@ export function Modal({
   children: ReactNode;
   wide?: boolean;
 }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    panelRef.current?.querySelector<HTMLElement>(
+      'input, select, textarea, button:not([aria-label="إغلاق"])',
+    )?.focus();
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
   return (
     <div
       className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-ink/45 p-4 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
+        ref={panelRef}
         className={`card mt-10 w-full ${wide ? 'max-w-2xl' : 'max-w-lg'} p-6`}
         onClick={(e) => e.stopPropagation()}
         role="dialog"

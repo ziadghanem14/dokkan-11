@@ -7,7 +7,7 @@ use crate::models::{Invoice, InvoiceDetail, InvoiceLineRow, Item, ItemUnit, Part
 use crate::{Db, DbError, DbResult};
 use chrono::NaiveDate;
 use dokkan_core::accounting::{
-    purchase_invoice_entry, purchase_return_entry, sales_invoice_entry, sales_return_entry,
+    purchase_invoice_entry, sales_invoice_entry, sales_return_entry,
     Account, JournalEntry, Settlement,
 };
 use dokkan_core::invoice::{
@@ -366,6 +366,21 @@ impl Db {
     }
 
     pub async fn post_invoice(&self, input: &PostInvoice) -> DbResult<PostedInvoice> {
+        // No future-dated documents: cash in the drawer today must
+        // appear in today's sales. One day of timezone slack.
+        let today = (chrono::Utc::now() + chrono::Duration::hours(2)).date_naive();
+        if input.business_date > today + chrono::Duration::days(1) {
+            return Err(DbError::Validation(
+                "لا يجوز تسجيل مستند بتاريخ مستقبلي".into(),
+            ));
+        }
+        for line in &input.lines {
+            if line.unit_price.scale() > 2 {
+                return Err(DbError::Validation(
+                    "سعر الوحدة بمنزلتين عشريتين على الأكثر".into(),
+                ));
+            }
+        }
         if let Some(client_uuid) = input.client_uuid {
             if let Some(existing) = self
                 .invoice_by_client_uuid(input.company_id, client_uuid)
@@ -796,10 +811,29 @@ impl Db {
             let core_item = ItemId(item_id.as_u128());
             match input.invoice_type {
                 InvoiceKind::SaleReturn => {
-                    // Goods come back at current average cost, else the
-                    // last inbound cost, else 0 (documented assumption).
+                    // Goods come back at the original sale's applied
+                    // cost when linked, else current average, else the
+                    // last inbound cost, else 0.
+                    let original_cost: Option<Decimal> = match input.original_invoice_id {
+                        Some(original_id) => {
+                            sqlx::query_scalar(
+                                "SELECT unit_cost_applied FROM invoice_lines
+                                  WHERE company_id = $1 AND invoice_id = $2
+                                    AND item_id = $3 AND unit_cost_applied IS NOT NULL
+                                  ORDER BY line_no LIMIT 1",
+                            )
+                            .bind(input.company_id)
+                            .bind(original_id)
+                            .bind(item_id)
+                            .fetch_optional(&mut *tx)
+                            .await?
+                        }
+                        None => None,
+                    };
                     let position = ledger.position(core_item);
-                    let unit_cost = if position.average_cost > Decimal::ZERO {
+                    let unit_cost = if let Some(cost) = original_cost {
+                        cost
+                    } else if position.average_cost > Decimal::ZERO {
                         position.average_cost
                     } else {
                         let last: Option<Decimal> = sqlx::query_scalar(
@@ -1035,7 +1069,29 @@ impl Db {
             InvoiceKind::Sale => sales_invoice_entry(&totals, settlement, cogs_total)?,
             InvoiceKind::Purchase => purchase_invoice_entry(&totals, settlement)?,
             InvoiceKind::SaleReturn => sales_return_entry(&totals, settlement, cogs_total)?,
-            InvoiceKind::PurchaseReturn => purchase_return_entry(&totals, settlement)?,
+            InvoiceKind::PurchaseReturn => {
+                // Stock leaves at average cost; the supplier credit is
+                // at invoice value. The difference is an inventory
+                // adjustment, so GL inventory always matches stock value.
+                use dokkan_core::accounting::{Account, JournalEntry, JournalLine};
+                let stock_value: Decimal = movements.iter().map(|m| m.total_cost).sum();
+                let debit_account = match settlement {
+                    Settlement::Cash => Account::Cash,
+                    Settlement::Credit => Account::Payables,
+                };
+                let mut lines = vec![
+                    JournalLine::debit(debit_account, totals.total),
+                    JournalLine::credit(Account::Inventory, stock_value),
+                    JournalLine::credit(Account::VatInput, totals.tax),
+                ];
+                let diff = (totals.net + totals.table_tax) - stock_value;
+                if diff > Decimal::ZERO {
+                    lines.push(JournalLine::credit(Account::InventoryAdjustment, diff));
+                } else if diff < Decimal::ZERO {
+                    lines.push(JournalLine::debit(Account::InventoryAdjustment, -diff));
+                }
+                JournalEntry::new(lines)?
+            }
         };
         insert_journal(
             &mut tx,

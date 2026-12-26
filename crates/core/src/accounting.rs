@@ -32,6 +32,8 @@ pub enum Account {
     InventoryAdjustment,
     NotesReceivable,
     NotesPayable,
+    /// Installment interest not yet earned (recognized as paid).
+    DeferredInterest,
     TableTaxPayable,
     RoundingDifference,
     /// Equity contra-account for opening balances migrated from a
@@ -59,6 +61,7 @@ impl Account {
             Account::InventoryAdjustment => "504",
             Account::NotesReceivable => "105",
             Account::NotesPayable => "203",
+            Account::DeferredInterest => "205",
             Account::TableTaxPayable => "204",
             Account::RoundingDifference => "502",
             Account::OpeningBalanceEquity => "301",
@@ -83,6 +86,7 @@ impl Account {
             Account::InventoryAdjustment => "تسوية جرد",
             Account::NotesReceivable => "أوراق قبض",
             Account::NotesPayable => "أوراق دفع",
+            Account::DeferredInterest => "فوائد تقسيط مؤجلة",
             Account::TableTaxPayable => "ضريبة جدول مستحقة",
             Account::RoundingDifference => "فروق تقريب",
             Account::OpeningBalanceEquity => "أرصدة افتتاحية",

@@ -1,5 +1,5 @@
 import logo from '../assets/logo.png';
-import { Building2, KeyRound, LockOpen, LogOut, Mail, X } from 'lucide-react';
+import { KeyRound, LockOpen, Mail, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import {
   forgetAccount,
@@ -337,28 +337,6 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
           >
             <Mail size={17} />
             حساب آخر
-          </button>
-          <button
-            type="button"
-            className="flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 font-extrabold text-brand-800 transition hover:bg-brand-50"
-            onClick={() => {
-              setMode('register');
-              setError(null);
-            }}
-          >
-            <Building2 size={17} />
-            شركة جديدة
-          </button>
-          <span className="mx-1 hidden rounded-xl bg-brand-800 px-4 py-2.5 font-extrabold sm:block">
-            عربي
-          </span>
-          <button
-            type="button"
-            className="ms-auto flex items-center gap-2 rounded-xl bg-white px-6 py-2.5 font-extrabold text-brand-800 transition hover:bg-brand-50"
-            onClick={() => window.close()}
-          >
-            <LogOut size={17} />
-            خروج
           </button>
         </div>
       </footer>

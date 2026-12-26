@@ -286,7 +286,7 @@ impl Db {
                          AND ((p.kind = 'customer'
                                AND i.invoice_type IN ('sale', 'opening_balance'))
                               OR (p.kind = 'supplier'
-                                  AND i.invoice_type IN ('purchase', 'opening_balance')))))",
+                                  AND i.invoice_type IN ('purchase', 'opening_balance', 'expense')))))",
         )
         .bind(company_id)
         .bind(party_id)

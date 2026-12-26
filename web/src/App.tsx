@@ -143,13 +143,17 @@ export default function App() {
     setAdvancedState(value);
     localStorage.setItem('dokkan.advanced', value ? '1' : '0');
   }, []);
-  const [toastState, setToastState] = useState<{ message: string; kind: 'success' | 'error' } | null>(
-    null,
-  );
+  const [toasts, setToasts] = useState<
+    Array<{ id: number; message: string; kind: 'success' | 'error' }>
+  >([]);
 
   const toast = useCallback((message: string, kind: 'success' | 'error' = 'success') => {
-    setToastState({ message, kind });
-    window.setTimeout(() => setToastState(null), 4200);
+    const id = Date.now() + Math.random();
+    setToasts((current) => [...current.slice(-2), { id, message, kind }]);
+    window.setTimeout(
+      () => setToasts((current) => current.filter((t) => t.id !== id)),
+      4200,
+    );
   }, []);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -171,6 +175,7 @@ export default function App() {
   useEffect(() => {
     if (!authenticated) return;
     const onKey = (event: KeyboardEvent) => {
+      if (locked) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setPaletteOpen((current) => !current);
@@ -178,7 +183,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [authenticated]);
+  }, [authenticated, locked]);
 
   // Idle auto-lock: the app stays mounted (open invoice carts survive),
   // only an overlay asks for the PIN/password again.
@@ -623,21 +628,24 @@ export default function App() {
         />
       )}
 
-      {toastState && (
-        <div
-          role="status"
-          className={`fixed bottom-5 start-5 z-50 flex items-center gap-2.5 rounded-2xl px-4 py-3 text-sm font-semibold text-white shadow-lg ${
-            toastState.kind === 'success' ? 'bg-brand-800' : 'bg-brick'
-          }`}
-        >
-          {toastState.kind === 'success' ? (
-            <CheckCircle2 className="h-5 w-5 text-amber2" />
-          ) : (
-            <XCircle className="h-5 w-5" />
-          )}
-          {toastState.message}
-        </div>
-      )}
+      <div className="fixed bottom-5 start-5 z-50 flex flex-col gap-2">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            role="status"
+            className={`flex items-center gap-2.5 rounded-2xl px-4 py-3 text-sm font-semibold text-white shadow-lg ${
+              t.kind === 'success' ? 'bg-brand-800' : 'bg-brick'
+            }`}
+          >
+            {t.kind === 'success' ? (
+              <CheckCircle2 className="h-5 w-5 text-amber2" />
+            ) : (
+              <XCircle className="h-5 w-5" />
+            )}
+            {t.message}
+          </div>
+        ))}
+      </div>
     </SessionContext.Provider>
   );
 }

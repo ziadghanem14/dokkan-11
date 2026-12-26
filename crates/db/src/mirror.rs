@@ -103,6 +103,19 @@ impl Db {
         let existing: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM companies")
             .fetch_all(&self.pool)
             .await?;
+        // A delayed older snapshot must never overwrite newer data.
+        let last: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
+            "SELECT last_generated_at FROM mirror_state WHERE company_id = $1",
+        )
+        .bind(snapshot.company_id)
+        .fetch_optional(&self.pool)
+        .await
+        .unwrap_or(None);
+        if let Some(last) = last {
+            if snapshot.generated_at <= last {
+                return Ok(0);
+            }
+        }
         if existing.iter().any(|id| *id != snapshot.company_id) {
             return Err(DbError::Validation(
                 "على الخادم عبر الإنترنت شركة مختلفة، ورُفضت المزامنة حتى لا تختلط البيانات"
@@ -151,6 +164,14 @@ impl Db {
             sqlx::query(&sql).bind(rows).execute(&mut *tx).await?;
             total += count;
         }
+        sqlx::query(
+            "INSERT INTO mirror_state (company_id, last_generated_at) VALUES ($1,$2)
+             ON CONFLICT (company_id) DO UPDATE SET last_generated_at = EXCLUDED.last_generated_at",
+        )
+        .bind(snapshot.company_id)
+        .bind(snapshot.generated_at)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(total)
     }

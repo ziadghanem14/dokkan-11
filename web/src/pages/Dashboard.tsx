@@ -19,20 +19,27 @@ interface DashboardData {
   parties: Party[];
   positions: StockPosition[];
   shortages: Shortage[];
+  partial?: boolean;
 }
 
 export default function Dashboard() {
   const session = useSession();
   const { state, reload } = useLoad<DashboardData>(async () => {
+    let partial = false;
+    const guard = <T,>(promise: Promise<T>, fallback: T): Promise<T> =>
+      promise.catch(() => {
+        partial = true;
+        return fallback;
+      });
     const [cash, items, parties, positions, shortages, hourly] = await Promise.all([
-      get<{ balance: string }>('/cash-balance').catch(() => null),
+      guard(get<{ balance: string }>('/cash-balance'), null),
       get<Item[]>('/items'),
       get<Party[]>('/parties'),
       get<StockPosition[]>(`/stock/positions?warehouse_id=${session.warehouseId}`),
-      get<Shortage[]>(`/stock/shortages?warehouse_id=${session.warehouseId}`).catch(() => []),
-      get<HourlyRow[]>(`/reports/sales-by-hour?date=${todayIso()}`).catch(() => []),
+      guard(get<Shortage[]>(`/stock/shortages?warehouse_id=${session.warehouseId}`), []),
+      guard(get<HourlyRow[]>(`/reports/sales-by-hour?date=${todayIso()}`), []),
     ]);
-    return { cashBalance: cash?.balance ?? null, items, parties, positions, shortages, hourly };
+    return { cashBalance: cash?.balance ?? null, items, parties, positions, shortages, hourly, partial };
   }, [session.warehouseId]);
 
   const [cashOverride, setCashOverride] = useState<string | null>(null);
@@ -114,6 +121,11 @@ export default function Dashboard() {
           </>
         }
       />
+      {state.data.partial && (
+        <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
+          تعذّر تحديث بعض الأرقام، المعروض قد لا يكون كاملًا. تحقق من الاتصال ثم حدّث الصفحة.
+        </p>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((card) => (
