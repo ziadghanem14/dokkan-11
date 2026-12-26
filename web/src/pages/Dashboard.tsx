@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, BarChart3, Boxes, Package, RefreshCw, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
 import { get, type Item, type Party, type Shortage, type StockPosition } from '../api';
 import { Empty, ErrorBox, Loading, PageHeader } from '../components/ui';
@@ -41,6 +41,17 @@ export default function Dashboard() {
     ]);
     return { cashBalance: cash?.balance ?? null, items, parties, positions, shortages, hourly, partial };
   }, [session.warehouseId]);
+
+  // Right after an update the local server may still be starting;
+  // retry a few times instead of leaving incomplete numbers up.
+  const retries = useRef(0);
+  useEffect(() => {
+    if (state.status === 'ready' && state.data.partial && retries.current < 3) {
+      retries.current += 1;
+      const timer = window.setTimeout(() => void reload(), 4000);
+      return () => window.clearTimeout(timer);
+    }
+  }, [state, reload]);
 
   const [cashOverride, setCashOverride] = useState<string | null>(null);
   const [refreshingCash, setRefreshingCash] = useState(false);

@@ -129,7 +129,23 @@ interface OrgState {
 }
 
 export default function App() {
-  const [authenticated, setAuthenticated] = useState(() => storedTokens() !== null);
+  const [authenticated, setAuthenticated] = useState(() => {
+    // Desktop app: every launch starts signed out (owner's rule).
+    // After an update the app used to reopen straight into the
+    // account while the local server was still starting, showing
+    // incomplete numbers until a manual close/reopen. The sign-in
+    // screen waits for the server, so this also fixes that.
+    // sessionStorage survives a reload inside one launch, not a
+    // restart. Browser/PWA keeps its session.
+    const isDesktop = '__TAURI_INTERNALS__' in window;
+    if (isDesktop && !sessionStorage.getItem('dokkan.launched')) {
+      sessionStorage.setItem('dokkan.launched', '1');
+      clearTokens();
+      clearCache();
+      return false;
+    }
+    return storedTokens() !== null;
+  });
   const [org, setOrg] = useState<OrgState | null>(null);
   const [orgError, setOrgError] = useState<string | null>(null);
   const [page, setPage] = useState<Page>('dashboard');
