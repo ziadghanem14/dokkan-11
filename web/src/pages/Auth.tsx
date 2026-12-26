@@ -105,13 +105,13 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
         <div className="mx-auto flex max-w-5xl items-center gap-5">
           <img
             src={logo}
-            alt="MVP Gaming Center"
+            alt="دكان"
             className="h-20 w-20 shrink-0 rounded-3xl bg-white object-contain p-1.5 shadow-lg"
           />
           <div>
             <h1 className="text-4xl font-extrabold leading-tight sm:text-5xl">أهلًا وسهلًا</h1>
             <p className="mt-1 text-base text-brand-100/90 sm:text-lg">
-              إدارة المحل والمخزون والحسابات في مكان واحد
+              دكان — إدارة المحل والمخزون والحسابات في مكان واحد
             </p>
           </div>
           <span className="ms-auto hidden text-xs font-semibold text-brand-100/60 sm:block" dir="ltr">
@@ -256,7 +256,7 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
                           className="input !py-3"
                           value={companyName}
                           onChange={(e) => setCompanyName(e.target.value)}
-                          placeholder="مثال: MVP Gaming Center"
+                          placeholder="مثال: سوبر ماركت النور"
                           required
                         />
                       </div>

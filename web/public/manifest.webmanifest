@@ -1,6 +1,6 @@
 {
-  "name": "MVP Gaming Center — إدارة المحل",
-  "short_name": "MVP",
+  "name": "دكان — إدارة المحل والمخزون",
+  "short_name": "دكان",
   "description": "متابعة المحل والمخزون والحسابات والتقارير من الهاتف",
   "lang": "ar",
   "dir": "rtl",
@@ -11,8 +11,21 @@
   "theme_color": "#0C5B4C",
   "background_color": "#F7F3EA",
   "icons": [
-    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }
