@@ -170,6 +170,7 @@ fn invoice(
         business_date: date("2026-12-24"),
         due_date: Some(date("2027-01-23")),
         settlement: settlement.into(),
+        payment_method: "cash".into(),
         invoice_discount: DiscountInput::none(),
         table_tax_percent: Decimal::ZERO,
         lines: vec![PostInvoiceLine {

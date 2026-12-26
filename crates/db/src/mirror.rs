@@ -57,6 +57,28 @@ pub struct MirrorSnapshot {
 }
 
 impl Db {
+    pub async fn company_name(&self, company_id: Uuid) -> DbResult<Option<String>> {
+        Ok(
+            sqlx::query_scalar("SELECT name FROM companies WHERE id = $1")
+                .bind(company_id)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
+    pub async fn rename_company(&self, company_id: Uuid, name: &str) -> DbResult<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(crate::DbError::Validation("اسم المحل لا يجوز أن يكون فارغًا".into()));
+        }
+        sqlx::query("UPDATE companies SET name = $2 WHERE id = $1")
+            .bind(company_id)
+            .bind(name)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     pub async fn first_company_id(&self) -> DbResult<Option<Uuid>> {
         let id: Option<Uuid> =
             sqlx::query_scalar("SELECT id FROM companies ORDER BY created_at LIMIT 1")

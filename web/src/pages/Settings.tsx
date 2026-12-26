@@ -1,6 +1,6 @@
 import { CloudUpload, DatabaseBackup, Download, Hand, KeyRound, Lock, Moon, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Smartphone, Volume2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { del, get, post, rememberAccount,
+import { del, get, patch, post, rememberAccount,
   storeTokens,
   type Tokens, type BackupInfo, type Branch, type Warehouse } from '../api';
 import { Modal, PageHeader } from '../components/ui';
@@ -223,6 +223,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
             visible: true,
             content: (
               <div className="grid items-start gap-4 lg:grid-cols-2">
+                <ShopIdentitySection />
                 <PinSection />
                 <DevicePrefsSection />
                 {phoneSection}
@@ -600,6 +601,56 @@ function normalizeDigits(value: string): string {
     .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
     .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
     .replace(/\D/g, '');
+}
+
+function ShopIdentitySection() {
+  const session = useSession();
+  const [name, setName] = useState(session.me.company_name ?? '');
+  const [busy, setBusy] = useState(false);
+  const canEdit = !session.me.permissions || session.me.permissions.includes('users');
+  if (!canEdit) return null;
+  const save = async () => {
+    setBusy(true);
+    try {
+      await patch('/company', { name });
+      session.toast('حُفظ اسم المحل');
+      await session.refreshOrg();
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'تعذّر الحفظ', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const onLogo = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      localStorage.setItem('dokkan.logo', String(reader.result));
+      session.toast('حُفظ الشعار على هذا الجهاز');
+      void session.refreshOrg();
+    };
+    reader.readAsDataURL(file);
+  };
+  return (
+    <section className="card p-5">
+      <h2 className="mb-1 text-base font-bold">اسم المحل وشعاره</h2>
+      <p className="mb-4 text-sm text-stone-500">
+        يظهر الاسم في البرنامج وعلى الإيصال المطبوع. الشعار يُحفظ على هذا الجهاز.
+      </p>
+      <div className="space-y-3">
+        <input className="input" value={name} onChange={(e) => setName(e.target.value)} aria-label="اسم المحل" />
+        <div className="flex flex-wrap gap-2">
+          <button className="btn-primary" disabled={busy || !name.trim()} onClick={() => void save()}>
+            حفظ الاسم
+          </button>
+          <label className="btn-outline cursor-pointer">
+            اختيار شعار
+            <input type="file" accept="image/*" className="hidden" onChange={(e) => onLogo(e.target.files?.[0])} />
+          </label>
+        </div>
+      </div>
+    </section>
+  );
 }
 
 function PinSection() {

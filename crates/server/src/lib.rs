@@ -506,8 +506,10 @@ async fn logout(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
-async fn me(user: AuthUser) -> ApiResult<serde_json::Value> {
+async fn me(State(state): State<AppState>, user: AuthUser) -> ApiResult<serde_json::Value> {
+    let company_name = state.db.company_name(user.company_id).await.ok().flatten();
     Ok(Json(serde_json::json!({
+        "company_name": company_name,
         "user_id": user.user_id,
         "company_id": user.company_id,
         "role": user.role,
@@ -523,6 +525,21 @@ async fn me(user: AuthUser) -> ApiResult<serde_json::Value> {
             "accountant": dokkan_db::permissions::role_defaults("accountant").into_iter().collect::<Vec<_>>(),
         },
     })))
+}
+
+#[derive(Deserialize)]
+struct RenameCompany {
+    name: String,
+}
+
+async fn rename_company(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<RenameCompany>,
+) -> ApiResult<serde_json::Value> {
+    user.require_permission("users")?;
+    state.db.rename_company(user.company_id, &body.name).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
@@ -1209,6 +1226,62 @@ async fn run_pg_tool(tool: &str, args: Vec<String>) -> Result<(), ApiError> {
         StatusCode::INTERNAL_SERVER_ERROR,
         format!("{tool} failed: {tail}"),
     ))
+}
+
+/// Daily automatic backup: called hourly from main; creates a dump
+/// when the newest is older than a day and prunes beyond 14 files.
+/// A shop that never presses the backup button still has yesterday.
+pub async fn auto_backup(database_url: &str) {
+    let dir = backup_dir();
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".dump"))
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort_by_key(|e| e.file_name());
+    let newest_age = files
+        .last()
+        .and_then(|e| e.metadata().ok())
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.elapsed().ok());
+    if newest_age.map(|age| age.as_secs() < 24 * 3600).unwrap_or(false) {
+        return;
+    }
+    let filename = format!("dokkan-auto-{}.dump", Utc::now().format("%Y%m%d-%H%M%S"));
+    let path = dir.join(&filename);
+    if run_pg_tool(
+        "pg_dump",
+        vec![
+            "--format=custom".into(),
+            "--no-owner".into(),
+            "--file".into(),
+            path.to_string_lossy().into_owned(),
+            database_url.to_string(),
+        ],
+    )
+    .await
+    .is_ok()
+    {
+        let mut all: Vec<_> = std::fs::read_dir(&dir)
+            .map(|entries| {
+                entries
+                    .filter_map(|e| e.ok())
+                    .filter(|e| e.file_name().to_string_lossy().ends_with(".dump"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        all.sort_by_key(|e| e.file_name());
+        while all.len() > 14 {
+            let old = all.remove(0);
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
 }
 
 async fn create_backup(State(state): State<AppState>, user: AuthUser) -> ApiResult<BackupInfo> {
@@ -2468,6 +2541,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/refresh", post(refresh))
         .route("/auth/logout", post(logout))
         .route("/me", get(me))
+        .route("/company", patch(rename_company))
         .route("/branches", get(list_branches).post(create_branch))
         .route("/warehouses", get(list_warehouses).post(create_warehouse))
         .route("/parties", get(list_parties).post(create_party))

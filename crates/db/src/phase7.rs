@@ -127,6 +127,7 @@ pub struct Expense {
     pub category: String,
     pub amount: Decimal,
     pub settlement: String,
+                payment_method: "cash".into(),
     pub party_id: Option<Uuid>,
     pub party_name: Option<String>,
     pub business_date: NaiveDate,
@@ -1656,6 +1657,7 @@ impl Db {
                 business_date: adjustment.business_date,
                 due_date: None,
                 settlement: "cash".into(),
+                payment_method: "cash".into(),
                 invoice_discount: DiscountInput::none(),
                 table_tax_percent: Decimal::ZERO,
                 lines: vec![PostInvoiceLine {

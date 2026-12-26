@@ -233,6 +233,7 @@ export const patch = <T,>(path: string, body: unknown) =>
 export interface Me {
   user_id: string;
   company_id: string;
+  company_name?: string;
   role: 'owner' | 'admin' | 'cashier' | 'accountant';
   name?: string;
   email?: string;

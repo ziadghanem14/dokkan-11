@@ -56,6 +56,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    {
+        let database_url = database_url.clone();
+        tokio::spawn(async move {
+            loop {
+                dokkan_server::auto_backup(&database_url).await;
+                tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+            }
+        });
+    }
+
     let app = router(AppState {
         db,
         jwt_secret,

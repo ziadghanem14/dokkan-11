@@ -7,7 +7,7 @@ use crate::models::{Invoice, InvoiceDetail, InvoiceLineRow, Item, ItemUnit, Part
 use crate::{Db, DbError, DbResult};
 use chrono::NaiveDate;
 use dokkan_core::accounting::{
-    purchase_invoice_entry, sales_invoice_entry, sales_return_entry,
+    purchase_invoice_entry_money, sales_invoice_entry_money, sales_return_entry_money, MoneyAccount,
     Account, JournalEntry, Settlement,
 };
 use dokkan_core::invoice::{
@@ -89,6 +89,10 @@ pub struct PostInvoiceLine {
     pub price_includes_tax: Option<bool>,
 }
 
+fn default_payment_method() -> String {
+    "cash".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PostInvoice {
     pub company_id: Uuid,
@@ -101,6 +105,10 @@ pub struct PostInvoice {
     pub due_date: Option<NaiveDate>,
     /// "cash" or "credit"
     pub settlement: String,
+    /// "cash" | "wallet" | "bank" — where cash-settled money lands.
+    /// Wallet/bank go to account 106, never the drawer.
+    #[serde(default = "default_payment_method")]
+    pub payment_method: String,
     #[serde(default = "DiscountInput::none")]
     pub invoice_discount: DiscountInput,
     #[serde(default)]
@@ -939,8 +947,8 @@ impl Db {
             "INSERT INTO invoices (id, company_id, branch_id, warehouse_id, party_id, invoice_type,
                 device_id, sequence, document_number, business_date, due_date, settlement,
                 gross, discount, invoice_discount, net, tax, table_tax, total, cogs_total,
-                remaining_amount, created_by, client_uuid, sales_rep, original_invoice_id)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)",
+                remaining_amount, created_by, client_uuid, sales_rep, original_invoice_id, payment_method)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)",
         )
         .bind(invoice_id)
         .bind(input.company_id)
@@ -967,6 +975,7 @@ impl Db {
         .bind(input.client_uuid)
         .bind(input.sales_rep.as_deref().map(str::trim).filter(|v| !v.is_empty()))
         .bind(input.original_invoice_id)
+        .bind(&input.payment_method)
         .execute(&mut *tx)
         .await
         .map_err(DbError::map_conflict)?;
@@ -1065,10 +1074,21 @@ impl Db {
             .await?;
         }
 
+        let money_account = if input.payment_method == "cash" {
+            MoneyAccount::Cash
+        } else {
+            MoneyAccount::Bank
+        };
         let entry = match input.invoice_type {
-            InvoiceKind::Sale => sales_invoice_entry(&totals, settlement, cogs_total)?,
-            InvoiceKind::Purchase => purchase_invoice_entry(&totals, settlement)?,
-            InvoiceKind::SaleReturn => sales_return_entry(&totals, settlement, cogs_total)?,
+            InvoiceKind::Sale => {
+                sales_invoice_entry_money(&totals, settlement, cogs_total, money_account)?
+            }
+            InvoiceKind::Purchase => {
+                purchase_invoice_entry_money(&totals, settlement, money_account)?
+            }
+            InvoiceKind::SaleReturn => {
+                sales_return_entry_money(&totals, settlement, cogs_total, money_account)?
+            }
             InvoiceKind::PurchaseReturn => {
                 // Stock leaves at average cost; the supplier credit is
                 // at invoice value. The difference is an inventory
@@ -1076,7 +1096,7 @@ impl Db {
                 use dokkan_core::accounting::{Account, JournalEntry, JournalLine};
                 let stock_value: Decimal = movements.iter().map(|m| m.total_cost).sum();
                 let debit_account = match settlement {
-                    Settlement::Cash => Account::Cash,
+                    Settlement::Cash => money_account.account(),
                     Settlement::Credit => Account::Payables,
                 };
                 let mut lines = vec![

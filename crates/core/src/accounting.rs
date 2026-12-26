@@ -226,8 +226,17 @@ pub fn sales_invoice_entry(
     settlement: Settlement,
     cogs_total: Decimal,
 ) -> Result<JournalEntry, AccountingError> {
+    sales_invoice_entry_money(totals, settlement, cogs_total, MoneyAccount::Cash)
+}
+
+pub fn sales_invoice_entry_money(
+    totals: &InvoiceTotals,
+    settlement: Settlement,
+    cogs_total: Decimal,
+    money: MoneyAccount,
+) -> Result<JournalEntry, AccountingError> {
     let debit_account = match settlement {
-        Settlement::Cash => Account::Cash,
+        Settlement::Cash => money.account(),
         Settlement::Credit => Account::Receivables,
     };
     JournalEntry::new(vec![
@@ -250,8 +259,16 @@ pub fn purchase_invoice_entry(
     totals: &InvoiceTotals,
     settlement: Settlement,
 ) -> Result<JournalEntry, AccountingError> {
+    purchase_invoice_entry_money(totals, settlement, MoneyAccount::Cash)
+}
+
+pub fn purchase_invoice_entry_money(
+    totals: &InvoiceTotals,
+    settlement: Settlement,
+    money: MoneyAccount,
+) -> Result<JournalEntry, AccountingError> {
     let credit_account = match settlement {
-        Settlement::Cash => Account::Cash,
+        Settlement::Cash => money.account(),
         Settlement::Credit => Account::Payables,
     };
     JournalEntry::new(vec![
@@ -272,8 +289,17 @@ pub fn sales_return_entry(
     settlement: Settlement,
     return_cost: Decimal,
 ) -> Result<JournalEntry, AccountingError> {
+    sales_return_entry_money(totals, settlement, return_cost, MoneyAccount::Cash)
+}
+
+pub fn sales_return_entry_money(
+    totals: &InvoiceTotals,
+    settlement: Settlement,
+    return_cost: Decimal,
+    money: MoneyAccount,
+) -> Result<JournalEntry, AccountingError> {
     let credit_account = match settlement {
-        Settlement::Cash => Account::Cash,
+        Settlement::Cash => money.account(),
         Settlement::Credit => Account::Receivables,
     };
     JournalEntry::new(vec![

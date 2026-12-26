@@ -139,3 +139,21 @@ html.touch .input { padding: 0.8rem 1rem; font-size: 1rem; }
 html.touch .nav-item { padding: 1rem; }
 html.touch .pos-tile { padding: 1.4rem 1rem; font-size: 1.05rem; }
 html.touch main button { min-height: 44px; }
+
+/* ---- Thermal receipt (80mm): only the receipt prints ---- */
+@media print {
+  body * { visibility: hidden; }
+  #receipt-print, #receipt-print * { visibility: visible; }
+  #receipt-print {
+    position: absolute; inset: 0 auto auto 0; width: 72mm;
+    font-family: inherit; color: #000; background: #fff;
+    padding: 2mm; font-size: 13px; text-align: center;
+  }
+  #receipt-print h1 { font-size: 18px; font-weight: 800; margin-bottom: 2mm; }
+  #receipt-print .receipt-line {
+    display: flex; justify-content: space-between; gap: 4mm;
+    border-bottom: 1px dashed #999; padding: 1mm 0; text-align: start;
+  }
+  #receipt-print .receipt-total { font-size: 16px; font-weight: 800; margin-top: 3mm; }
+  @page { size: 80mm auto; margin: 0; }
+}

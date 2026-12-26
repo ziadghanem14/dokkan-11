@@ -446,10 +446,18 @@ export default function App() {
         {/* Sidebar (right in RTL) */}
         <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col bg-brand-800 p-4 text-white max-lg:w-[76px] max-lg:px-2.5 max-md:hidden">
           <div className="mb-7 flex items-center gap-3 px-1.5 pt-1">
-            <img src={logo} alt="MVP Gaming Center" className="h-11 w-11 shrink-0 rounded-2xl bg-white object-contain p-0.5" />
+            <img
+              src={localStorage.getItem('dokkan.logo') || logo}
+              alt={session.me.company_name || 'المحل'}
+              className="h-11 w-11 shrink-0 rounded-2xl bg-white object-contain p-0.5"
+            />
             <span className="leading-tight max-lg:hidden">
-              <span className="block text-lg font-extrabold tracking-wide" dir="ltr">MVP</span>
-              <span className="block text-[11px] font-semibold text-brand-100/70" dir="ltr">GAMING CENTER</span>
+              <span className="block text-lg font-extrabold tracking-wide">
+                {session.me.company_name || 'المحل'}
+              </span>
+              <span className="block text-[11px] font-semibold text-brand-100/70">
+                إدارة المحل والمخزون
+              </span>
             </span>
           </div>
 

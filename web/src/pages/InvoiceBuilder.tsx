@@ -85,6 +85,7 @@ export default function InvoiceBuilder({
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
   const [settlement, setSettlement] = useState<'cash' | 'credit'>('cash');
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'wallet' | 'bank'>('cash');
   const [partyId, setPartyId] = useState('');
   const [salesRep, setSalesRep] = useState('');
   const [category, setCategory] = useState('');
@@ -111,7 +112,14 @@ export default function InvoiceBuilder({
     }
   });
   const [busy, setBusy] = useState(false);
-  const [success, setSuccess] = useState<{ total: string; number: string; offline?: boolean; change?: string } | null>(null);
+  const [success, setSuccess] = useState<{
+    total: string;
+    number: string;
+    offline?: boolean;
+    change?: string;
+    receipt?: { name: string; quantity: string; unitPrice: string }[];
+    method?: string;
+  } | null>(null);
 
   // Success popup dismisses itself; no button press between sales.
   useEffect(() => {
@@ -369,6 +377,7 @@ export default function InvoiceBuilder({
       business_date: businessDate,
       due_date: settlement === 'credit' && !isReturn ? dueDate : null,
       settlement,
+      payment_method: paymentMethod,
       invoice_discount: { type: invoiceDiscountType, value: invoiceDiscountValue || '0' },
       table_tax_percent: tableTax || '0',
       lines: cart.map((line) => ({
@@ -384,6 +393,12 @@ export default function InvoiceBuilder({
     };
     const finish = (invoice: PostedInvoice, offline: boolean) => {
       setSuccess({
+        receipt: cart.map((line) => ({
+          name: line.detail.item.name,
+          quantity: line.quantity,
+          unitPrice: line.unitPrice,
+        })),
+        method: paymentMethod,
         total: invoice.total,
         number: invoice.sequence > 0 ? `#${invoice.sequence}` : invoice.document_number,
         offline,
@@ -399,6 +414,7 @@ export default function InvoiceBuilder({
       // previous customer on credit.
       setPartyId('');
       setSettlement('cash');
+      setPaymentMethod('cash');
       setSalesRep('');
       setBusinessDate(todayIso());
       setDueDate(addDaysIso(todayIso(), 30));
@@ -820,6 +836,26 @@ export default function InvoiceBuilder({
               />
             </div>
 
+            {settlement === 'cash' && (
+              <div className="grid grid-cols-3 rounded-xl bg-stone-200/60 p-1 text-sm font-semibold">
+                {(
+                  [
+                    ['cash', 'كاش'],
+                    ['wallet', 'محفظة'],
+                    ['bank', 'بنك'],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    onClick={() => setPaymentMethod(value)}
+                    className={`rounded-lg py-1.5 ${paymentMethod === value ? 'bg-white shadow-card' : 'text-stone-500'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div>
               <select className="input" value={partyId} onChange={(e) => setPartyId(e.target.value)} aria-label={isSale ? 'العميل' : 'المورد'}>
                 <option value="">{settlement === 'credit' ? (isSale ? 'اختر العميل…' : 'اختر المورد…') : isSale ? 'دون عميل (نقدي)' : 'دون مورد (نقدي)'}</option>
@@ -968,12 +1004,37 @@ export default function InvoiceBuilder({
                 المتبقي للعميل {money(success.change)}
               </p>
             )}
+            <button
+              className="pointer-events-auto mt-2 rounded-xl bg-brand-700 px-5 py-2 font-bold text-white"
+              onClick={() => window.print()}
+            >
+              طباعة الإيصال
+            </button>
             {success.offline && (
               <p className="mt-1 rounded-full bg-amber-50 px-3 py-1 text-[13px] font-semibold text-amber-800">
                 دون اتصال — ستُزامَن عند عودة الإنترنت
               </p>
             )}
           </div>
+        </div>
+      )}
+      {success?.receipt && (
+        <div id="receipt-print" className="hidden print:block">
+          <h1>{session.me.company_name || 'المحل'}</h1>
+          <p dir="ltr">{success.number}</p>
+          {success.receipt.map((line, index) => (
+            <div key={index} className="receipt-line">
+              <span>{line.name}</span>
+              <span>
+                {line.quantity} × {money(line.unitPrice)}
+              </span>
+            </div>
+          ))}
+          <p className="receipt-total">الإجمالي {money(success.total)}</p>
+          <p>{success.method === 'wallet' ? 'محفظة' : success.method === 'bank' ? 'بنك' : 'كاش'}</p>
+          {success.change !== undefined && new Decimal(success.change).gt(0) && (
+            <p>المتبقي {money(success.change)}</p>
+          )}
         </div>
       )}
     </div>
