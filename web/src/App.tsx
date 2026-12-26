@@ -66,12 +66,11 @@ const NAV: Array<{
     permissions: ['shift', 'expenses', 'payments', 'parties', 'cheques', 'installments'],
   },
   { page: 'reports', label: 'التقارير', icon: BarChart3, permissions: ['reports'] },
-  {
-    page: 'settings',
-    label: 'الإعدادات',
-    icon: SettingsIcon,
-    permissions: ['settings', 'users', 'backup', 'period_lock', 'import'],
-  },
+  // Settings is visible to everyone: the general tab holds each
+  // user's own PIN and device preferences. Sensitive tabs inside
+  // stay permission-gated. (Cashiers could not set a PIN before
+  // because the whole page was hidden from them.)
+  { page: 'settings', label: 'الإعدادات', icon: SettingsIcon },
 ];
 
 /** Old page values still work for internal navigation; they render the
