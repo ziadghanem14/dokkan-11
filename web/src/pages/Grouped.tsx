@@ -39,12 +39,12 @@ export function Tabs({ tabs, initialTab }: { tabs: TabDef[]; initialTab?: string
   return (
     <div>
       {visible.length > 1 && (
-        <div className="mb-3 flex flex-wrap gap-1 rounded-2xl bg-stone-200/60 p-1 text-sm font-semibold sm:inline-flex">
+        <div className="tab-bar mb-3 flex flex-wrap gap-1 rounded-2xl bg-stone-200/60 p-1 text-sm font-semibold sm:inline-flex">
           {visible.map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActive(tab.id)}
-              className={`rounded-xl px-4 py-1.5 transition-colors ${current.id === tab.id ? 'bg-white shadow-card' : 'text-stone-500'}`}
+              className={`tab-btn rounded-xl px-4 py-1.5 transition-colors ${current.id === tab.id ? 'tab-active bg-white shadow-card' : 'text-stone-500'}`}
               aria-current={current.id === tab.id ? 'page' : undefined}
             >
               {tab.label}
