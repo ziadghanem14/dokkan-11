@@ -1,7 +1,7 @@
 // Dokkan service worker: the app shell and assets work offline after
 // the first load, so the POS opens with the connection down. API calls
 // are never cached here — data caching/outbox live in the app itself.
-const CACHE = 'dokkan-shell-v1';
+const CACHE = 'dokkan-shell-v2';
 const API_PREFIXES = [
   '/auth/', '/me', '/branches', '/warehouses', '/parties', '/items',
   '/invoices', '/payments', '/stock/', '/aging', '/trial-balance',
@@ -29,6 +29,23 @@ self.addEventListener('fetch', (event) => {
   if (API_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(prefix))) {
     return;
   }
+  // Navigations are network-first: the cached shell once pinned the
+  // phone to an old build, so updates never appeared. Hashed assets
+  // stay cache-first with background refresh.
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request)
+        .then(async (response) => {
+          if (response.ok) {
+            const cache = await caches.open(CACHE);
+            cache.put('/', response.clone());
+          }
+          return response;
+        })
+        .catch(() => caches.match('/')),
+    );
+    return;
+  }
   event.respondWith(
     caches.match(event.request).then(async (cached) => {
       const network = fetch(event.request)
@@ -40,12 +57,9 @@ self.addEventListener('fetch', (event) => {
           return response;
         })
         .catch(() => cached);
-      // Cache-first for hashed assets, but refresh in the background;
-      // navigations fall back to the cached shell offline.
       if (cached) return cached;
       const response = await network;
       if (response) return response;
-      if (event.request.mode === 'navigate') return caches.match('/');
       return Response.error();
     }),
   );

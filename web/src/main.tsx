@@ -12,8 +12,19 @@ import App from './App';
 const inTauri = '__TAURI_INTERNALS__' in window;
 if (import.meta.env.PROD && !inTauri && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {
-      // Offline shell is an enhancement; the app still works online.
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then((registration) => registration.update())
+      .catch(() => {
+        // Offline shell is an enhancement; the app still works online.
+      });
+    // When a new service worker takes over, reload once so the phone
+    // actually shows the new build instead of the cached shell.
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloading) return;
+      reloading = true;
+      window.location.reload();
     });
   });
 }
