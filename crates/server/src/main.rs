@@ -35,21 +35,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokio::spawn(async move {
             let mut last_attempt: Option<std::time::Instant> = None;
             loop {
-                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                 let Some(config) = dokkan_server::load_cloud_sync_config() else {
                     continue;
                 };
-                let due = last_attempt
+                // Event-driven: a write syncs seconds later (debounced).
+                // The interval remains a fallback, and also pulls
+                // purchases entered on the mirror.
+                let interval_due = last_attempt
                     .map(|t| t.elapsed().as_secs() >= config.interval_minutes * 60)
                     .unwrap_or(true);
-                if !due {
+                let pending_due = !interval_due
+                    && last_attempt
+                        .map(|t| t.elapsed().as_secs() >= 30)
+                        .unwrap_or(false)
+                    && dokkan_server::cloud_has_pending_purchases().await;
+                if !interval_due && !pending_due && !dokkan_server::data_dirty_for_sync() {
                     continue;
                 }
+                dokkan_server::clear_data_dirty();
                 last_attempt = Some(std::time::Instant::now());
                 if let Ok(Some(company_id)) = db.first_company_id().await {
                     match dokkan_server::run_cloud_sync(&db, company_id).await {
                         Ok(body) => tracing::info!("cloud mirror synced: {body}"),
-                        Err(error) => tracing::warn!("cloud mirror sync failed: {error}"),
+                        Err(error) => { dokkan_server::mark_data_dirty(); tracing::warn!("cloud mirror sync failed: {error}"); }
                     }
                 }
             }

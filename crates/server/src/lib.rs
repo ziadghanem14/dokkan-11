@@ -2828,6 +2828,86 @@ async fn serve_update_file(Path(name): Path<String>) -> Result<Response, ApiErro
 
 /// Cloud mirror mode: viewing only. Sales and edits happen on the shop
 /// PC and arrive by sync, so the two copies can never diverge.
+/// Event-driven sync: any successful write marks the data dirty and
+/// the sync loop pushes within seconds (debounced), instead of only
+/// every interval. The interval stays as a fallback and for pulling
+/// pending purchases entered on the mirror.
+static DATA_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LAST_CHANGE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+pub fn data_dirty_for_sync() -> bool {
+    if !DATA_DIRTY.load(std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
+    // Debounce: wait for a quiet moment so a burst of sales syncs once.
+    LAST_CHANGE
+        .lock()
+        .ok()
+        .and_then(|t| *t)
+        .map(|t| t.elapsed().as_secs() >= 8)
+        .unwrap_or(true)
+}
+
+pub fn clear_data_dirty() {
+    DATA_DIRTY.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn mark_data_dirty() {
+    DATA_DIRTY.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Ok(mut t) = LAST_CHANGE.lock() {
+        *t = Some(std::time::Instant::now());
+    }
+}
+
+async fn mark_dirty_on_write(
+    request: Request<axum::body::Body>,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+    let response = next.run(request).await;
+    let is_write = method != Method::GET;
+    let excluded = path.starts_with("/auth/")
+        || path.starts_with("/sync/")
+        || path.starts_with("/backup")
+        || path == "/pending-purchases";
+    if is_write && !excluded && response.status().is_success() {
+        mark_data_dirty();
+    }
+    Ok(response)
+}
+
+/// Lightweight check: are purchases waiting on the mirror?
+pub async fn cloud_has_pending_purchases() -> bool {
+    let Some(config) = load_cloud_sync_config() else {
+        return false;
+    };
+    let base = config.url.trim().trim_end_matches('/');
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+    else {
+        return false;
+    };
+    let Ok(response) = client
+        .get(format!("{base}/sync/pending-purchases"))
+        .header("x-sync-key", &config.key)
+        .send()
+        .await
+    else {
+        return false;
+    };
+    if !response.status().is_success() {
+        return false;
+    }
+    response
+        .json::<Vec<serde_json::Value>>()
+        .await
+        .map(|rows| !rows.is_empty())
+        .unwrap_or(false)
+}
+
+
 async fn mirror_readonly(
     request: Request<axum::body::Body>,
     next: Next,
@@ -2938,6 +3018,7 @@ pub fn router(state: AppState) -> Router {
         .route("/updates/apply", post(apply_update))
         // Permissive CORS is for local development; tighten to the real
         // frontend origin before any public deployment.
+        .layer(middleware::from_fn(mark_dirty_on_write))
         .layer(middleware::from_fn(mirror_readonly))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
