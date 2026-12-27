@@ -8,6 +8,7 @@ pub mod master;
 pub mod mirror;
 pub mod models;
 pub mod payments;
+pub mod pending;
 pub mod permissions;
 pub mod phase7;
 pub mod posting;

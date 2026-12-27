@@ -239,6 +239,7 @@ export interface Me {
   email?: string;
   permissions?: string[];
   has_pin?: boolean;
+  is_mirror?: boolean;
   role_defaults?: Record<string, string[]>;
 }
 

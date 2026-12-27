@@ -551,6 +551,7 @@ async fn me(State(state): State<AppState>, user: AuthUser) -> ApiResult<serde_js
         "email": user.email,
         "permissions": user.permissions.iter().collect::<Vec<_>>(),
         "has_pin": user.has_pin,
+        "is_mirror": std::env::var("DOKKAN_MIRROR_READONLY").is_ok_and(|v| v == "1"),
         // Single source of truth for role defaults: the UI must not
         // keep its own copy (drift silently broke permission saves).
         "role_defaults": {
@@ -2223,15 +2224,67 @@ pub async fn run_cloud_sync(db: &Db, company_id: Uuid) -> Result<serde_json::Val
     let config = load_cloud_sync_config().ok_or("لم تُضبط المزامنة بعد، أدخل رابط الخادم ومفتاح المزامنة من الإعدادات")?;
     let attempt = Utc::now().to_rfc3339();
     let result = async {
-        let snapshot = db
-            .export_mirror(company_id)
-            .await
-            .map_err(|e| e.to_string())?;
-        let url = format!("{}/sync/mirror", config.url.trim().trim_end_matches('/'));
+        let base = config.url.trim().trim_end_matches('/');
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(120))
             .build()
             .map_err(|e| e.to_string())?;
+        // Purchases entered on the mirror (from home) post here first,
+        // so this same snapshot already carries them back.
+        if let Ok(response) = client
+            .get(format!("{base}/sync/pending-purchases"))
+            .header("x-sync-key", &config.key)
+            .send()
+            .await
+        {
+            if response.status().is_success() {
+                if let Ok(rows) = response
+                    .json::<Vec<serde_json::Value>>()
+                    .await
+                {
+                    for row in rows {
+                        let Some(id) = row.get("id").and_then(|v| v.as_str()) else {
+                            continue;
+                        };
+                        if row.get("company_id").and_then(|v| v.as_str())
+                            != Some(company_id.to_string().as_str())
+                        {
+                            continue;
+                        }
+                        let outcome = serde_json::from_value::<
+                            dokkan_db::posting::PostInvoice,
+                        >(
+                            row.get("payload").cloned().unwrap_or_default()
+                        )
+                        .map_err(|e| e.to_string());
+                        let outcome = match outcome {
+                            Ok(mut invoice) => {
+                                invoice.company_id = company_id;
+                                db.post_invoice(&invoice)
+                                    .await
+                                    .map(|_| ())
+                                    .map_err(|e| e.to_string())
+                            }
+                            Err(e) => Err(e),
+                        };
+                        let _ = client
+                            .post(format!("{base}/sync/pending-purchases/{id}/ack"))
+                            .header("x-sync-key", &config.key)
+                            .json(&serde_json::json!({
+                                "ok": outcome.is_ok(),
+                                "error": outcome.err(),
+                            }))
+                            .send()
+                            .await;
+                    }
+                }
+            }
+        }
+        let snapshot = db
+            .export_mirror(company_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let url = format!("{base}/sync/mirror");
         let response = client
             .post(&url)
             .header("x-sync-key", &config.key)
@@ -2270,6 +2323,85 @@ pub async fn run_cloud_sync(db: &Db, company_id: Uuid) -> Result<serde_json::Val
     }
     result
 }
+
+fn check_sync_key(headers: &HeaderMap) -> Result<(), ApiError> {
+    let expected = std::env::var("DOKKAN_SYNC_KEY").unwrap_or_default();
+    let provided = headers
+        .get("x-sync-key")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    if expected.len() < 16 || provided != expected {
+        return Err(ApiError::forbidden(
+            "مفتاح المزامنة خاطئ أو غير مضبوط على الخادم",
+        ));
+    }
+    Ok(())
+}
+
+/// A purchase entered on the cloud mirror (from home) is queued here;
+/// the shop PC pulls it on its next sync and posts it locally, so
+/// stock and money still change only on the master copy.
+async fn add_pending_purchase(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(mut body): Json<dokkan_db::posting::PostInvoice>,
+) -> ApiResult<serde_json::Value> {
+    user.require_permission("purchase")?;
+    if body.invoice_type != dokkan_db::posting::InvoiceKind::Purchase {
+        return Err(ApiError::bad_request(
+            "من النسخة المنشورة عبر الإنترنت يمكن إدخال فواتير الشراء فقط",
+        ));
+    }
+    body.company_id = user.company_id;
+    body.created_by = Some(user.user_id);
+    body.allow_below_cost = false;
+    body.allow_price_override = user.permissions.contains("price_override");
+    body.allow_negative_stock = false;
+    body.table_tax_percent = rust_decimal::Decimal::ZERO;
+    for line in &mut body.lines {
+        line.tax_rate_percent = Some(rust_decimal::Decimal::ZERO);
+        line.price_includes_tax = Some(false);
+    }
+    if body.client_uuid.is_none() {
+        body.client_uuid = Some(Uuid::now_v7());
+    }
+    let payload = serde_json::to_value(&body)
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let id = state
+        .db
+        .add_pending_purchase(user.company_id, user.user_id, &payload)
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true, "id": id, "pending": true })))
+}
+
+async fn list_pending_purchases(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Vec<dokkan_db::pending::PendingPurchase>> {
+    check_sync_key(&headers)?;
+    Ok(Json(state.db.list_pending_purchases().await?))
+}
+
+#[derive(Deserialize)]
+struct AckPending {
+    ok: bool,
+    error: Option<String>,
+}
+
+async fn ack_pending_purchase(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<AckPending>,
+) -> ApiResult<serde_json::Value> {
+    check_sync_key(&headers)?;
+    state
+        .db
+        .ack_pending_purchase(id, body.ok, body.error.as_deref())
+        .await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 
 async fn receive_mirror(
     State(state): State<AppState>,
@@ -2703,7 +2835,7 @@ async fn mirror_readonly(
     let readonly = std::env::var("DOKKAN_MIRROR_READONLY").is_ok_and(|v| v == "1");
     let path = request.uri().path().to_string();
     let allowed =
-        request.method() == Method::GET || path.starts_with("/auth/") || path == "/sync/mirror" || path == "/sync/backup";
+        request.method() == Method::GET || path.starts_with("/auth/") || path == "/sync/mirror" || path == "/sync/backup" || path == "/pending-purchases" || path.starts_with("/sync/pending-purchases");
     if readonly && !allowed {
         return Err(ApiError::forbidden(
             "النسخة المنشورة عبر الإنترنت للمتابعة فقط، والبيع والتعديل من جهاز المحل ويصلان إلى هنا بالمزامنة",
@@ -2737,6 +2869,9 @@ pub fn router(state: AppState) -> Router {
         .route("/items/{item_id}/prices", post(set_item_price))
         .route("/items/{item_id}/customer-prices", post(set_customer_price))
         .route("/invoices", get(list_invoices).post(post_invoice))
+        .route("/pending-purchases", post(add_pending_purchase))
+        .route("/sync/pending-purchases", get(list_pending_purchases))
+        .route("/sync/pending-purchases/{id}/ack", post(ack_pending_purchase))
         .route("/invoices/{invoice_id}", get(get_invoice))
         .route("/payments", get(list_payments).post(post_payment))
         .route("/stock/positions", get(stock_positions))

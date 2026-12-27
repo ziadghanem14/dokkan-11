@@ -429,6 +429,30 @@ export default function InvoiceBuilder({
     };
     setBusy(true);
     try {
+      // On the online mirror a purchase is queued and posted by the
+      // shop PC on its next sync (within minutes).
+      if (kind === 'purchase' && session.me.is_mirror) {
+        await post('/pending-purchases', payload);
+        finish(
+          {
+            invoice_id: 'pending',
+            document_number: 'بانتظار المزامنة',
+            sequence: 0,
+            gross: totals.gross.toString(),
+            discount: totals.discount.toString(),
+            invoice_discount: totals.invoiceDiscount.toString(),
+            net: totals.net.toString(),
+            tax: totals.tax.toString(),
+            table_tax: totals.tableTax.toString(),
+            total: totals.total.toString(),
+            cogs_total: '0',
+            credit_warning: false,
+          },
+          true,
+        );
+        session.toast('أُرسلت فاتورة الشراء، وستصل إلى جهاز المحل وتُسجَّل خلال دقائق');
+        return;
+      }
       const invoice = await post<PostedInvoice>('/invoices', payload);
       finish(invoice, false);
       if (invoice.credit_warning) {
