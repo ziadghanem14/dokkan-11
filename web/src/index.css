@@ -93,45 +93,54 @@ body {
 .animate-pop-in { animation: pop-in 0.25s ease-out; }
 
 /* ---- Dark mode (device preference, html.dark) ---- */
-html.dark body { background: #101613; color: #e8ece9; }
-html.dark .card { background: #1a211d; border-color: #2c362f; }
-html.dark .input { background: #141a17; border-color: #33413a; color: inherit; }
+html.dark body { background: #171210; color: #f5ecdf; }
+html.dark .card { background: #221a15; border-color: #3a2d22; }
+html.dark .input { background: #1c1511; border-color: #453627; color: inherit; }
 html.dark .input::placeholder { color: #7d8b83; }
-html.dark .btn-outline { background: #1a211d; color: #bfe3d4; border-color: #33413a; }
-html.dark .btn-outline:hover { background: #22302a; }
-html.dark .btn-ghost { color: #bfe3d4; }
-html.dark .btn-ghost:hover { background: #22302a; }
-html.dark .bg-white, html.dark .bg-paper { background-color: #1a211d; }
-html.dark .bg-stone-50 { background-color: #171e1a; }
-html.dark .bg-stone-100 { background-color: #1f2823; }
-html.dark .bg-stone-200 { background-color: #2a352f; }
-html.dark .bg-brand-50 { background-color: #1d2f28; }
-html.dark .bg-brand-100 { background-color: #24443a; }
+html.dark .btn-outline { background: #221a15; color: #ffd9b3; border-color: #453627; }
+html.dark .btn-outline:hover { background: #2e2119; }
+html.dark .btn-ghost { color: #ffd9b3; }
+html.dark .btn-ghost:hover { background: #2e2119; }
+html.dark .bg-white, html.dark .bg-paper { background-color: #221a15; }
+html.dark .bg-stone-50 { background-color: #1d1612; }
+html.dark .bg-stone-100 { background-color: #2a2019; }
+html.dark .bg-stone-200 { background-color: #3d2f24; }
+html.dark .bg-brand-50 { background-color: #33241a; }
+html.dark .bg-brand-100 { background-color: #45301f; }
 html.dark .bg-red-50 { background-color: #3a1f1a; }
 html.dark .bg-amber-100 { background-color: #3d2f14; }
 html.dark .bg-amber-50 { background-color: #332811; }
 html.dark .bg-emerald-50 { background-color: #173327; }
-html.dark .text-stone-300 { color: #8a968f; }
-html.dark .text-stone-400 { color: #93a29a; }
-html.dark .text-stone-500 { color: #a7b5ad; }
-html.dark .text-stone-600 { color: #c2cec7; }
-html.dark .text-stone-700 { color: #d7e0da; }
-html.dark .text-ink { color: #e8ece9; }
-html.dark .text-brand-700 { color: #7fc9ae; }
-html.dark .text-brand-800 { color: #a5dcc6; }
+html.dark .text-stone-300 { color: #b3a08c; }
+html.dark .text-stone-400 { color: #bfae99; }
+html.dark .text-stone-500 { color: #cdbba6; }
+html.dark .text-stone-600 { color: #e0d2bf; }
+html.dark .text-stone-700 { color: #efe3d2; }
+html.dark .text-ink { color: #f5ecdf; }
+html.dark .text-brand-700 { color: #ffb066; }
+html.dark .text-brand-800 { color: #ffc48f; }
 html.dark .text-amber-800 { color: #f2c879; }
 html.dark .text-emerald-700 { color: #7fd6ae; }
-html.dark .border-stone-100 { border-color: #26312b; }
-html.dark .border-stone-200 { border-color: #2c362f; }
-html.dark .border-stone-300 { border-color: #3a4740; }
-html.dark .border-brand-200 { border-color: #33584a; }
+html.dark .border-stone-100 { border-color: #32261d; }
+html.dark .border-stone-200 { border-color: #3a2d22; }
+html.dark .border-stone-300 { border-color: #4d3b2c; }
+html.dark .border-brand-200 { border-color: #5a4030; }
 html.dark .border-red-200 { border-color: #6b352a; }
-html.dark [class*="bg-paper/"] { background-color: rgba(16, 22, 19, 0.92); }
-html.dark [class*="bg-stone-200/"] { background-color: rgba(42, 53, 47, 0.7); }
-html.dark [class*="border-stone-200/"] { border-color: rgba(44, 54, 47, 0.8); }
-html.dark .th { color: #a7b5ad; }
-html.dark .divide-stone-100 > :not([hidden]) ~ :not([hidden]) { border-color: #26312b; }
-html.dark select.input option { background: #1a211d; color: #e8ece9; }
+html.dark [class*="bg-paper/"] { background-color: rgba(23, 18, 16, 0.92); }
+html.dark [class*="bg-stone-200/"] { background-color: rgba(61, 47, 36, 0.7); }
+html.dark [class*="border-stone-200/"] { border-color: rgba(58, 45, 34, 0.8); }
+html.dark .th { color: #cdbba6; }
+html.dark .divide-stone-100 > :not([hidden]) ~ :not([hidden]) { border-color: #32261d; }
+html.dark select.input option { background: #221a15; color: #f5ecdf; }
+
+html.dark .btn-primary, html.dark .btn-amber { background: #ee6c00; }
+html.dark .btn-primary:hover, html.dark .btn-amber:hover { background: #d95f00; }
+html.dark aside { background: #1f1712; }
+html.dark .nav-item-active { background: #ee6c00; color: #fff; }
+html.dark .nav-item-active:hover { background: #d95f00; color: #fff; }
+html.dark nav[aria-label="التنقل في الهاتف"] { background: rgba(34, 26, 21, 0.95); }
+html.dark .tab-bar { background: #2a2019; }
+html.dark .th { background: #2a2019; }
 
 /* ---- Touch mode (device preference, html.touch): bigger targets ---- */
 html.touch .btn { padding: 0.8rem 1.2rem; font-size: 1rem; }
@@ -200,7 +209,31 @@ html.touch main button { min-height: 44px; }
   .tab-active { background: #ee6c00 !important; color: #fff; }
   table { border-radius: 1.25rem; overflow: hidden; }
   .th { background: #faf1e3; }
-  html.dark body { background: #171310; }
-  html.dark .card { border-color: #3a2f24; }
-  html.dark .pos-tile { background: #211a14; border-color: #3a2f24 !important; }
+  html.dark body { background: #171210; }
+  html.dark .card { border-color: #3a2d22; }
+  html.dark .pos-tile { background: #221a15; border-color: #3a2d22 !important; }
 }
+
+/* ---- Light motion (owner picked idea 8): page fade-up, press
+   feedback, card hover lift on pointer devices, badge pop. ---- */
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.page-in { animation: page-in 0.25s ease-out; }
+.btn { transition: transform 0.08s ease, background-color 0.15s ease, filter 0.15s ease; }
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.pos-tile { transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease; }
+@media (hover: hover) {
+  .pos-tile:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(120, 80, 30, 0.12); }
+  .card { transition: box-shadow 0.2s ease, transform 0.2s ease; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-in, .animate-pop-in { animation: none; }
+  .btn, .pos-tile, .card { transition: none; }
+}
+
+html.dark .welcome-card { background: linear-gradient(to bottom left, #33241a, #45301f); }
+html.dark .welcome-card p { color: #e8d9c4; }
+html.dark .welcome-card .text-\[\#d95f00\] { color: #ffb066; }
+html.dark nav[aria-label="التنقل في الهاتف"] button:not([aria-current]) { background: #2a2019; color: #cdbba6; }

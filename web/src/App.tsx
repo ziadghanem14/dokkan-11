@@ -577,6 +577,7 @@ export default function App() {
           <AlertStrip session={session} onNavigate={setPage} />
 
           <main className="mx-auto max-w-[1600px] p-4">
+            <div key={page} className="page-in">
             {page === 'dashboard' && <Dashboard />}
             {page === 'pos' && <PosPage />}
             {page === 'sales_history' && <PosPage key="history" initialTab="history" />}
@@ -597,6 +598,7 @@ export default function App() {
             {page === 'import' && <Settings key="import" initialTab="import" />}
             {page === 'audit_log' && <Settings key="audit" initialTab="audit" />}
             {page === 'settings' && <Settings />}
+            </div>
           </main>
         </div>
       </div>

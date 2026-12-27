@@ -630,7 +630,7 @@ export default function InvoiceBuilder({
                       {detail.item.sku}
                     </span>
                     {inCartQty.gt(0) && (
-                      <span className="absolute end-2 top-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-brand-700 px-1.5 text-[13px] font-extrabold tabular-nums text-white">
+                      <span key={inCartQty.toString()} className="animate-pop-in absolute end-2 top-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-brand-700 px-1.5 text-[13px] font-extrabold tabular-nums text-white">
                         {qty(inCartQty.toString())}
                       </span>
                     )}

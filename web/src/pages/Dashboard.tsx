@@ -116,8 +116,31 @@ export default function Dashboard() {
     },
   ];
 
+  const todaySales = hourly.reduce((sum, h) => sum.plus(new Decimal(h.total)), new Decimal(0));
+  const todayInvoices = hourly.reduce((sum, h) => sum + h.invoices, 0);
+  const greeting = new Date().getHours() < 12 ? 'صباح الخير' : 'مساء الخير';
+  const firstName = (session.me.name ?? '').trim().split(' ')[0];
+  const shopLogo = localStorage.getItem('dokkan.logo');
+
   return (
     <div>
+      {/* Mobile welcome card (owner picked idea 4, phone only) */}
+      <section className="welcome-card mb-4 overflow-hidden rounded-[1.75rem] bg-gradient-to-bl from-[#fff4e3] to-[#ffe3c2] p-5 shadow-[0_8px_24px_rgba(190,120,40,0.12)] md:hidden">
+        <div className="flex items-center gap-3">
+          {shopLogo && <img src={shopLogo} alt="" className="h-12 w-12 rounded-2xl bg-white object-contain p-1" />}
+          <div>
+            <p className="text-lg font-extrabold text-stone-800">
+              {greeting}{firstName ? ` يا ${firstName}` : ''}
+            </p>
+            <p className="text-sm font-semibold text-stone-500">{session.me.company_name ?? 'دكان'}</p>
+          </div>
+        </div>
+        <p className="mt-4 text-sm font-semibold text-stone-500">مبيعات اليوم</p>
+        <p className="text-4xl font-extrabold tabular-nums text-[#d95f00]">{money(todaySales.toString())}</p>
+        <p className="mt-1 text-sm font-semibold text-stone-500">
+          {todayInvoices} فاتورة حتى الآن
+        </p>
+      </section>
       <PageHeader
         title="لوحة المتابعة"
         subtitle="أرقام حقيقية من مخزونك وحساباتك الآن"
