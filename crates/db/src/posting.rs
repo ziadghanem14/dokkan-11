@@ -545,7 +545,12 @@ impl Db {
         };
         let totals = invoice_totals_adjusted(&core_lines, &adjustments)?;
         let (adjusted_lines, _) = adjusted_line_totals(&core_lines, &adjustments)?;
-        if totals.total <= Decimal::ZERO {
+        // Owner/admin may give goods away: a zero-total sale is
+        // allowed for price_override holders, never for cashiers.
+        if totals.total < Decimal::ZERO
+            || (totals.total == Decimal::ZERO
+                && !(input.invoice_type == InvoiceKind::Sale && input.allow_price_override))
+        {
             return Err(DbError::Validation(
                 "الإجمالي صفر: أدخل سعر الوحدة قبل التسجيل".into(),
             ));
