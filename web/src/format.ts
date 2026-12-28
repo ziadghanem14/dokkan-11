@@ -152,3 +152,66 @@ export function normalizeSearch(text: string): string {
     .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
     .trim();
 }
+
+/** Calculator expressions in quantity/price fields: 4*24, 100/3,
+ *  (2+3)*10, Arabic-Indic digits, × and ÷. Returns null when the
+ *  text is not a valid expression. Decimal math, no eval. */
+export function evalExpression(raw: string): string | null {
+  const text = raw
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/,/g, '.')
+    .replace(/\s+/g, '');
+  if (!text || !/^[0-9.+\-*/()]+$/.test(text)) return null;
+  let pos = 0;
+  function parseExpr(): Decimal {
+    let value = parseTerm();
+    while (text[pos] === '+' || text[pos] === '-') {
+      const op = text[pos++];
+      const rhs = parseTerm();
+      value = op === '+' ? value.plus(rhs) : value.minus(rhs);
+    }
+    return value;
+  }
+  function parseTerm(): Decimal {
+    let value = parseFactor();
+    while (text[pos] === '*' || text[pos] === '/') {
+      const op = text[pos++];
+      const rhs = parseFactor();
+      if (op === '/' && rhs.isZero()) throw new Error('div0');
+      value = op === '*' ? value.times(rhs) : value.div(rhs);
+    }
+    return value;
+  }
+  function parseFactor(): Decimal {
+    if (text[pos] === '-') {
+      pos++;
+      return parseFactor().neg();
+    }
+    if (text[pos] === '(') {
+      pos++;
+      const value = parseExpr();
+      if (text[pos] !== ')') throw new Error('paren');
+      pos++;
+      return value;
+    }
+    const match = /^[0-9]*\.?[0-9]+/.exec(text.slice(pos));
+    if (!match) throw new Error('number');
+    pos += match[0].length;
+    return new Decimal(match[0]);
+  }
+  try {
+    const value = parseExpr();
+    if (pos !== text.length) return null;
+    return value.toDecimalPlaces(4).toString();
+  } catch {
+    return null;
+  }
+}
+
+/** Decimal from a field that may hold an expression; zero if invalid. */
+export function safeDecimal(raw: string): Decimal {
+  const evaluated = evalExpression(raw);
+  return evaluated === null ? new Decimal(0) : new Decimal(evaluated);
+}

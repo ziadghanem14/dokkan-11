@@ -11,7 +11,17 @@ import {
 } from '../api';
 import { Empty, ErrorBox, Field, Loading, PageHeader } from '../components/ui';
 import { useSession } from '../context';
-import { Decimal, addDaysIso, money, normalizeSearch, previewTotals, qty, todayIso } from '../format';
+import {
+  Decimal,
+  addDaysIso,
+  evalExpression,
+  money,
+  normalizeSearch,
+  previewTotals,
+  qty,
+  safeDecimal,
+  todayIso,
+} from '../format';
 import { useLoad } from '../hooks';
 import { deviceId, queueSale } from '../offline';
 import { playSuccessSound } from '../prefs';
@@ -271,8 +281,8 @@ export default function InvoiceBuilder({
     () =>
       previewTotals(
         cart.map((line) => ({
-          quantity: line.quantity,
-          unitPrice: line.unitPrice,
+          quantity: evalExpression(line.quantity) ?? '0',
+          unitPrice: evalExpression(line.unitPrice) ?? '0',
           discountType: line.discountType,
           discountValue: line.discountValue,
           // The shop charges no tax; price on the tile is the price paid.
@@ -367,11 +377,11 @@ export default function InvoiceBuilder({
       setError(isSale ? 'اختر العميل للتعامل الآجل' : 'اختر المورد للتعامل الآجل');
       return;
     }
-    if (cart.some((l) => new Decimal(l.quantity || '0').lte(0))) {
+    if (cart.some((l) => safeDecimal(l.quantity).lte(0))) {
       setError('راجع الكميات: يجب أن تكون كمية كل سطر أكبر من صفر');
       return;
     }
-    if (cart.some((l) => !l.unitPrice || new Decimal(l.unitPrice).lte(0))) {
+    if (cart.some((l) => safeDecimal(l.unitPrice).lte(0))) {
       setError(
         kind === 'purchase' || kind === 'purchase_return'
           ? 'أدخل سعر شراء القطعة (التكلفة) قبل التسجيل. إذا كانت البضاعة لديك أصلًا وأردت إدخالها بصفر، فأدخلها رصيدًا من شاشة الصنف نفسه'
@@ -403,8 +413,8 @@ export default function InvoiceBuilder({
         item_id: line.detail.item.id,
         description: null,
         unit_name: line.unitName,
-        quantity_in_unit: line.quantity,
-        unit_price: line.unitPrice,
+        quantity_in_unit: evalExpression(line.quantity) ?? line.quantity,
+        unit_price: evalExpression(line.unitPrice) ?? line.unitPrice,
         discount: { type: line.discountType, value: line.discountValue || '0' },
         tax_rate_percent: null,
         price_includes_tax: null,
@@ -648,7 +658,7 @@ export default function InvoiceBuilder({
                 const stockQty = new Decimal(position?.quantity ?? '0');
                 const inCartQty = cart
                   .filter((l) => l.detail.item.id === detail.item.id)
-                  .reduce((sum, l) => sum.plus(l.quantity || '0'), new Decimal(0));
+                  .reduce((sum, l) => sum.plus(safeDecimal(l.quantity)), new Decimal(0));
                 return (
                   <button
                     key={detail.item.id}
@@ -776,7 +786,7 @@ export default function InvoiceBuilder({
                           aria-label="إنقاص الكمية"
                           onClick={() =>
                             updateLine(line.key, {
-                              quantity: Decimal.max(new Decimal(line.quantity || '0').minus(1), 0).toString(),
+                              quantity: Decimal.max(safeDecimal(line.quantity).minus(1), 0).toString(),
                             })
                           }
                         >
@@ -789,6 +799,10 @@ export default function InvoiceBuilder({
                           step="any"
                           value={line.quantity}
                           onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
+                          onBlur={(e) => {
+                            const evaluated = evalExpression(e.target.value);
+                            if (evaluated !== null) updateLine(line.key, { quantity: evaluated });
+                          }}
                           aria-label="الكمية"
                         />
                         <button
@@ -796,7 +810,7 @@ export default function InvoiceBuilder({
                           aria-label="زيادة الكمية"
                           onClick={() =>
                             updateLine(line.key, {
-                              quantity: new Decimal(line.quantity || '0').plus(1).toString(),
+                              quantity: safeDecimal(line.quantity).plus(1).toString(),
                             })
                           }
                         >
@@ -834,6 +848,10 @@ export default function InvoiceBuilder({
                         title={priceLocked ? 'السعر من النظام ولا يتغير من هنا' : undefined}
                         value={line.unitPrice}
                         onChange={(e) => updateLine(line.key, { unitPrice: e.target.value })}
+                          onBlur={(e) => {
+                            const evaluated = evalExpression(e.target.value);
+                            if (evaluated !== null) updateLine(line.key, { unitPrice: evaluated });
+                          }}
                         placeholder="السعر"
                         aria-label="سعر الوحدة"
                       />
@@ -868,7 +886,7 @@ export default function InvoiceBuilder({
                       />
                     )}
                     <span className="ms-auto font-bold">
-                      {money(new Decimal(line.quantity || '0').times(line.unitPrice || '0'))}
+                      {money(safeDecimal(line.quantity).times(safeDecimal(line.unitPrice)))}
                     </span>
                   </div>
                 </li>
