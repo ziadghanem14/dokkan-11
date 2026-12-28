@@ -794,9 +794,8 @@ export default function InvoiceBuilder({
                         </button>
                         <input
                           className="w-full min-w-0 text-center text-[15px] font-extrabold tabular-nums outline-none" dir="ltr"
-                          type="number"
-                          min="0"
-                          step="any"
+                          type="text"
+                          inputMode="decimal"
                           value={line.quantity}
                           onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
                           onBlur={(e) => {
@@ -841,9 +840,8 @@ export default function InvoiceBuilder({
                     <label className="block">
 <input
                         className="input !py-1.5 text-center font-extrabold tabular-nums disabled:bg-stone-100 disabled:text-stone-500" dir="ltr"
-                        type="number"
-                        min="0"
-                        step="any"
+                        type="text"
+                        inputMode="decimal"
                         disabled={priceLocked}
                         title={priceLocked ? 'السعر من النظام ولا يتغير من هنا' : undefined}
                         value={line.unitPrice}
