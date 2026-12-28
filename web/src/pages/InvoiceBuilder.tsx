@@ -121,6 +121,8 @@ export default function InvoiceBuilder({
   const [invoiceDiscountType, setInvoiceDiscountType] = useState<'none' | 'percent' | 'amount'>('none');
   const [invoiceDiscountValue, setInvoiceDiscountValue] = useState('');
   const [tableTax, setTableTax] = useState('');
+  const [additionType, setAdditionType] = useState<'percent' | 'amount'>('percent');
+  const [additionValue, setAdditionValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   // Return opened from an original invoice in sales history: the
   // server caps returned quantities at that invoice's lines.
@@ -277,6 +279,19 @@ export default function InvoiceBuilder({
       );
   }, [state, search, category, favorites]);
 
+  const additionPercent =
+    additionType === 'percent'
+      ? additionValue
+      : (() => {
+          const base = cart.reduce(
+            (sum, line) => sum.plus(safeDecimal(line.quantity).times(safeDecimal(line.unitPrice))),
+            new Decimal(0),
+          );
+          return base.gt(0) && additionValue
+            ? safeDecimal(additionValue).div(base).times(100).toDecimalPlaces(6).toString()
+            : '';
+        })();
+
   const totals = useMemo(
     () =>
       previewTotals(
@@ -291,9 +306,9 @@ export default function InvoiceBuilder({
         })),
         invoiceDiscountType,
         invoiceDiscountValue,
-        tableTax,
+        kind === 'purchase' ? additionPercent : tableTax,
       ),
-    [cart, invoiceDiscountType, invoiceDiscountValue, tableTax],
+    [cart, invoiceDiscountType, invoiceDiscountValue, tableTax, additionPercent, kind],
   );
 
   useEffect(() => {
@@ -408,7 +423,7 @@ export default function InvoiceBuilder({
       settlement,
       payment_method: paymentMethod,
       invoice_discount: { type: invoiceDiscountType, value: invoiceDiscountValue || '0' },
-      table_tax_percent: tableTax || '0',
+      table_tax_percent: (kind === 'purchase' ? additionPercent : tableTax) || '0',
       lines: cart.map((line) => ({
         item_id: line.detail.item.id,
         description: null,
@@ -856,7 +871,72 @@ export default function InvoiceBuilder({
                     </label>
                   </div>
                   <div className="mt-1.5 flex items-center gap-2 text-[13px]">
-                    {!priceLocked && session.advanced && (
+                    {kind === 'purchase' && (
+              <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2 rounded-2xl border border-stone-200 p-2.5">
+                <label className="block">
+                  <span className="label">إضافة</span>
+                  <div className="flex gap-1.5">
+                    <input
+                      className="input text-center"
+                      type="text"
+                      inputMode="decimal"
+                      dir="ltr"
+                      value={additionValue}
+                      onChange={(e) => setAdditionValue(e.target.value)}
+                      placeholder="0"
+                      aria-label="قيمة الإضافة"
+                    />
+                    <select
+                      className="input !w-auto"
+                      value={additionType}
+                      onChange={(e) => setAdditionType(e.target.value as typeof additionType)}
+                      aria-label="نوع الإضافة"
+                    >
+                      <option value="percent">%</option>
+                      <option value="amount">مبلغ</option>
+                    </select>
+                  </div>
+                </label>
+                <label className="block">
+                  <span className="label">خصم %</span>
+                  <input
+                    className="input text-center"
+                    type="text"
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={invoiceDiscountType === 'percent' ? invoiceDiscountValue : ''}
+                    onChange={(e) => {
+                      setInvoiceDiscountType(e.target.value ? 'percent' : 'none');
+                      setInvoiceDiscountValue(e.target.value);
+                    }}
+                    placeholder="0"
+                    aria-label="خصم الفاتورة بالمئة"
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn-outline whitespace-nowrap"
+                  title="خصم كسور الجنيه من الإجمالي"
+                  onClick={() => {
+                    const fraction = totals.total.minus(totals.total.floor());
+                    if (fraction.lte(0)) return;
+                    const existing = totals.invoiceDiscount;
+                    setInvoiceDiscountType('amount');
+                    setInvoiceDiscountValue(existing.plus(fraction).toString());
+                  }}
+                >
+                  خصم الفكة
+                </button>
+                {(totals.tableTax.gt(0) || totals.invoiceDiscount.gt(0)) && (
+                  <p className="col-span-3 text-[13px] font-semibold text-stone-500">
+                    {totals.tableTax.gt(0) && <>إضافة {money(totals.tableTax)} </>}
+                    {totals.invoiceDiscount.gt(0) && <>· خصم {money(totals.invoiceDiscount)}</>}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {!priceLocked && session.advanced && kind !== 'purchase' && (
                     <select
                       className="input !w-auto !py-1 text-[13px]"
                       value={line.discountType}
