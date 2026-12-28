@@ -282,7 +282,7 @@ export default function InvoiceBuilder({
       previewTotals(
         cart.map((line) => ({
           quantity: evalExpression(line.quantity) ?? '0',
-          unitPrice: evalExpression(line.unitPrice) ?? '0',
+          unitPrice: evalExpression(line.unitPrice, 2) ?? '0',
           discountType: line.discountType,
           discountValue: line.discountValue,
           // The shop charges no tax; price on the tile is the price paid.
@@ -414,7 +414,7 @@ export default function InvoiceBuilder({
         description: null,
         unit_name: line.unitName,
         quantity_in_unit: evalExpression(line.quantity) ?? line.quantity,
-        unit_price: evalExpression(line.unitPrice) ?? line.unitPrice,
+        unit_price: evalExpression(line.unitPrice, 2) ?? line.unitPrice,
         discount: { type: line.discountType, value: line.discountValue || '0' },
         tax_rate_percent: null,
         price_includes_tax: null,
@@ -847,7 +847,7 @@ export default function InvoiceBuilder({
                         value={line.unitPrice}
                         onChange={(e) => updateLine(line.key, { unitPrice: e.target.value })}
                           onBlur={(e) => {
-                            const evaluated = evalExpression(e.target.value);
+                            const evaluated = evalExpression(e.target.value, 2);
                             if (evaluated !== null) updateLine(line.key, { unitPrice: evaluated });
                           }}
                         placeholder="السعر"
@@ -884,7 +884,7 @@ export default function InvoiceBuilder({
                       />
                     )}
                     <span className="ms-auto font-bold">
-                      {money(safeDecimal(line.quantity).times(safeDecimal(line.unitPrice)))}
+                      {money(safeDecimal(line.quantity).times(new Decimal(evalExpression(line.unitPrice, 2) ?? '0')))}
                     </span>
                   </div>
                 </li>

@@ -156,7 +156,7 @@ export function normalizeSearch(text: string): string {
 /** Calculator expressions in quantity/price fields: 4*24, 100/3,
  *  (2+3)*10, Arabic-Indic digits, × and ÷. Returns null when the
  *  text is not a valid expression. Decimal math, no eval. */
-export function evalExpression(raw: string): string | null {
+export function evalExpression(raw: string, places = 4): string | null {
   const text = raw
     .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
     .replace(/×/g, '*')
@@ -204,7 +204,7 @@ export function evalExpression(raw: string): string | null {
   try {
     const value = parseExpr();
     if (pos !== text.length) return null;
-    return value.toDecimalPlaces(4).toString();
+    return value.toDecimalPlaces(places).toString();
   } catch {
     return null;
   }
