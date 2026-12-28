@@ -508,11 +508,12 @@ mod tests {
     }
 
     #[test]
-    fn completely_empty_entry_is_rejected() {
-        assert!(matches!(
-            sales_invoice_entry(&totals("0.00", "0.00"), Settlement::Cash, Decimal::ZERO),
-            Err(AccountingError::EmptyEntry)
-        ));
+    fn zero_price_zero_cost_sale_has_no_journal() {
+        // Owner giving away zero-cost goods: posts with no entry.
+        let entry =
+            sales_invoice_entry(&totals("0.00", "0.00"), Settlement::Cash, Decimal::ZERO)
+                .unwrap();
+        assert!(entry.lines().is_empty());
     }
 
     #[test]
