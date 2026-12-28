@@ -13,7 +13,7 @@ export function PageHeader({
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 className="text-2xl font-bold text-ink">{title}</h1>
+        <h1 className="text-[26px] font-extrabold tracking-tight text-ink">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-stone-500">{subtitle}</p>}
       </div>
       {actions && <div className="flex gap-2">{actions}</div>}
@@ -33,8 +33,10 @@ export function Loading({ label = 'جارٍ التحميل…' }: { label?: stri
 export function Empty({ title, hint }: { title: string; hint?: string }) {
   return (
     <div className="flex flex-col items-center gap-2 py-14 text-center">
-      <Inbox className="h-8 w-8 text-stone-300" />
-      <p className="font-semibold text-stone-600">{title}</p>
+      <span className="mb-1 flex h-16 w-16 items-center justify-center rounded-full bg-brand-50">
+        <Inbox className="h-8 w-8 text-brand-300" />
+      </span>
+      <p className="font-bold text-stone-600">{title}</p>
       {hint && <p className="max-w-sm text-sm text-stone-400">{hint}</p>}
     </div>
   );
