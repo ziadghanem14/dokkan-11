@@ -260,3 +260,146 @@ html.dark .welcome-card .text-\[\#276b55\] { color: #7fd1b9; }
 html.dark nav[aria-label="التنقل في الهاتف"] button:not([aria-current]) { background: #1c1f24; color: #aeb6bf; }
 html.dark nav[aria-label="التنقل في الهاتف"] button[aria-current] { background: #2e7d64; }
 html.dark .tab-active { background: #2e7d64 !important; }
+
+/* ---- Desktop redesign (lg and up), after the owner's teal POS reference: light gray canvas, white cards with a whisper of
+   shadow, ONE calm teal accent, icon-only rail. Mobile (<lg) keeps the
+   cream/orange pill design above untouched. ---- */
+@media (min-width: 1024px) {
+  body { background: #f4f4f5; color: #27272a; }
+  .bg-paper { background-color: #f4f4f5; }
+  .card {
+    background: #fff;
+    border-color: #ececee;
+    border-radius: 1.25rem;
+    box-shadow: 0 1px 2px rgba(24, 24, 27, 0.03), 0 12px 32px -20px rgba(24, 24, 27, 0.14);
+  }
+  .btn { border-radius: 0.8rem; }
+  .btn-primary, .btn-amber { background: #0f766e; }
+  .btn-primary:hover, .btn-amber:hover { background: #115e59; }
+  .btn-ghost { color: #0f766e; }
+  .btn-ghost:hover { background: #f0fdfa; }
+  .btn-outline { border-color: #e4e4e7; color: #0f766e; }
+  .btn-outline:hover { background: #f0fdfa; border-color: #5eead4; }
+  .input { border-color: #e4e4e7; border-radius: 0.8rem; }
+  .input:focus { border-color: #0d9488; box-shadow: 0 0 0 3px #ccfbf1; }
+  ::selection { background: #99f6e4; }
+
+  /* The old brand green becomes the one calm teal on desktop. */
+  .bg-brand-50 { background-color: #f0fdfa; }
+  .bg-brand-100 { background-color: #ccfbf1; }
+  .bg-brand-700, .bg-brand-800 { background-color: #0f766e; }
+  .bg-brand-600\/80 { background-color: rgba(20, 184, 166, 0.32); }
+  .bg-amber2 { background-color: #115e59; }
+  .text-brand-300 { color: #5eead4; }
+  .text-brand-700 { color: #0f766e; }
+  .\!text-brand-700 { color: #0f766e !important; }
+  .text-brand-800, .text-brand-900 { color: #115e59; }
+  .text-amber2 { color: #0f766e; }
+  .border-brand-100, .border-brand-200 { border-color: #99f6e4; }
+  .border-brand-600, .border-brand-700 { border-color: #0d9488; }
+  .ring-brand-600, .ring-brand-700 { --tw-ring-color: #14b8a6; }
+  .accent-brand-700 { accent-color: #0f766e; }
+  .hover\:bg-brand-50:hover, .hover\:bg-brand-50\/50:hover, .hover\:bg-brand-50\/60:hover { background-color: #f0fdfa; }
+  .hover\:bg-brand-100:hover { background-color: #ccfbf1; }
+  .hover\:text-brand-700:hover { color: #0f766e; }
+  .hover\:border-brand-200:hover { border-color: #5eead4; }
+  .hover\:border-brand-500:hover { border-color: #14b8a6; }
+  .focus\:border-brand-600:focus { border-color: #0d9488; }
+  .focus\:ring-brand-100:focus { --tw-ring-color: #ccfbf1; }
+
+  /* Icon rail: white, gray icons, teal active with an inner bar. */
+  aside.bg-brand-800 {
+    background: #fff;
+    color: #52525b;
+    border-inline-end: 1px solid #ececee;
+  }
+  .nav-item { color: #8a8a93; justify-content: center; padding: 0.8rem 0.5rem; border-radius: 0.9rem; }
+  .nav-item:hover { background: #f0fdfa; color: #0f766e; }
+  .nav-item-active { background: #f0fdfa; color: #0f766e; box-shadow: none; }
+  .nav-item-active:hover { background: #ccfbf1; color: #0f766e; }
+  .nav-item-active::before {
+    inset-inline-start: auto;
+    inset-inline-end: -0.8rem;
+    inset-block: 22%;
+    width: 3px;
+    background: #14b8a6;
+  }
+
+  header.bg-paper\/90 { background: rgba(255, 255, 255, 0.88); border-bottom-color: #ececee; }
+  .tab-bar { background: #e9e9ec; border-radius: 9999px; padding: 0.3rem; }
+  .tab-btn { border-radius: 9999px; padding: 0.45rem 1.1rem; }
+  .tab-active { background: #0f766e !important; color: #fff; box-shadow: none; }
+  .th { background: #fafafa; }
+
+  /* Desktop dark stays neutral; the accent turns calm teal. */
+  html.dark body { background: #101214; color: #e8eaed; }
+  html.dark .card { background: #171a1e; border-color: #23262b; box-shadow: none; }
+  html.dark aside.bg-brand-800 { background: #16181b; color: #9aa3ad; border-inline-end-color: #23262b; }
+  html.dark .nav-item { color: #8b949e; }
+  html.dark .nav-item:hover { background: #122a28; color: #5eead4; }
+  html.dark .nav-item-active { background: #12332f; color: #5eead4; }
+  html.dark .nav-item-active:hover { background: #17403a; color: #5eead4; }
+  html.dark .nav-item-active::before { background: #2dd4bf; }
+  html.dark header.bg-paper\/90 { background: rgba(16, 18, 20, 0.92); border-bottom-color: #23262b; }
+  html.dark .btn-primary, html.dark .btn-amber { background: #0f766e; }
+  html.dark .btn-primary:hover, html.dark .btn-amber:hover { background: #115e59; }
+  html.dark .btn-ghost { color: #5eead4; }
+  html.dark .btn-ghost:hover { background: #122a28; }
+  html.dark .btn-outline { background: #171a1e; color: #5eead4; border-color: #33383f; }
+  html.dark .btn-outline:hover { background: #122a28; border-color: #134e4a; }
+  html.dark .input { background: #14171a; border-color: #2b2f36; }
+  html.dark .input:focus { border-color: #2dd4bf; box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.22); }
+  html.dark .bg-brand-50 { background-color: #12332f; }
+  html.dark .bg-brand-100 { background-color: #17403a; }
+  html.dark .bg-brand-700, html.dark .bg-brand-800 { background-color: #0f766e; }
+  html.dark .bg-brand-600\/80 { background-color: rgba(45, 212, 191, 0.35); }
+  html.dark .bg-amber2 { background-color: #115e59; }
+  html.dark .text-brand-300 { color: #2dd4bf; }
+  html.dark .text-brand-700 { color: #5eead4; }
+  html.dark .\!text-brand-700 { color: #5eead4 !important; }
+  html.dark .lg\:text-\[\#0f766e\] { color: #5eead4 !important; }
+  html.dark .text-brand-800, html.dark .text-brand-900 { color: #99f6e4; }
+  html.dark .text-amber2 { color: #5eead4; }
+  html.dark .border-brand-100, html.dark .border-brand-200 { border-color: #134e4a; }
+  html.dark .border-brand-600, html.dark .border-brand-700 { border-color: #2dd4bf; }
+  html.dark .ring-brand-600, html.dark .ring-brand-700 { --tw-ring-color: #2dd4bf; }
+  html.dark .hover\:bg-brand-50:hover, html.dark .hover\:bg-brand-50\/50:hover, html.dark .hover\:bg-brand-50\/60:hover { background-color: #122a28; }
+  html.dark .hover\:bg-brand-100:hover { background-color: #17403a; }
+  html.dark .hover\:text-brand-700:hover { color: #5eead4; }
+  html.dark .hover\:border-brand-200:hover { border-color: #134e4a; }
+  html.dark .hover\:border-brand-500:hover { border-color: #2dd4bf; }
+  html.dark .tab-bar { background: #1c1f24; }
+  html.dark .tab-active { background: #0f766e !important; color: #fff; }
+  html.dark .th { background: #1c1f24; }
+
+  /* Held invoices: small pastel cards, one tint per invoice. */
+  .held-invoice {
+    background: var(--held-bg);
+    border-color: var(--held-border);
+    color: #3f3f46;
+  }
+  .held-invoice:hover { border-color: var(--held-dot); }
+  .held-invoice-active {
+    border-color: var(--held-dot);
+    box-shadow: 0 0 0 1px var(--held-dot), 0 10px 24px -18px rgba(24, 24, 27, 0.35);
+  }
+  .held-invoice-dot { background: var(--held-dot); }
+  html.dark .held-invoice {
+    background: var(--held-bg-dark);
+    border-color: var(--held-border-dark);
+    color: #e8eaed;
+  }
+  html.dark .held-invoice:hover { border-color: var(--held-dot); }
+  html.dark .held-invoice-active {
+    border-color: var(--held-dot);
+    box-shadow: 0 0 0 1px var(--held-dot);
+  }
+  html.dark .payment-method-btn { background: #171a1e; border-color: #2b2f36; color: #aeb6bf; }
+  html.dark .payment-method-btn:hover { border-color: #134e4a; color: #5eead4; }
+  html.dark .payment-method-active { background: #12332f; border-color: #2dd4bf; color: #5eead4; }
+  html.dark .tile-chip { background: #1c1f24; }
+  html.dark .tile-counter { background: #1c1f24; border-color: #134e4a; }
+  html.dark .tile-counter span { color: #5eead4; }
+  html.dark header select.input { background: transparent; border-color: transparent; }
+  html.dark .alert-strip { background: transparent; border-color: transparent; }
+}

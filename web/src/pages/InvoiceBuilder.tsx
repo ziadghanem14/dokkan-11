@@ -1,4 +1,4 @@
-import { CheckCircle2, History, Minus, Plus, Search, ShoppingCart, Star, Trash2 } from 'lucide-react';
+import { Banknote, CheckCircle2, History, Landmark, Minus, Plus, Search, ShoppingCart, Star, Trash2, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
@@ -347,6 +347,19 @@ export default function InvoiceBuilder({
     });
   }
 
+  /** Tile counter minus: step the base-unit line down, removing it at zero. */
+  function decrementFromCart(detail: ItemDetail) {
+    setCart((lines) => {
+      const target =
+        lines.find((l) => l.detail.item.id === detail.item.id && l.unitName === detail.item.base_unit_name) ??
+        lines.find((l) => l.detail.item.id === detail.item.id);
+      if (!target) return lines;
+      const next = safeDecimal(target.quantity).minus(1);
+      if (next.lte(0)) return lines.filter((l) => l.key !== target.key);
+      return lines.map((l) => (l.key === target.key ? { ...l, quantity: next.toString() } : l));
+    });
+  }
+
   function onSearchEnter(event: React.KeyboardEvent) {
     if (event.key !== 'Enter' || state.status !== 'ready') return;
     event.preventDefault();
@@ -536,6 +549,69 @@ export default function InvoiceBuilder({
     }
   }
 
+// Desktop: every filtered item fits the grid with no scrolling.
+  // Measure the grid box and pick columns/rows whose tiles best fill
+  // it; tile content scales down as density rises. Mobile untouched.
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [gridSize, setGridSize] = useState({ w: 0, h: 0 });
+  const [isDesktop, setIsDesktop] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const update = () => setIsDesktop(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0].contentRect;
+      setGridSize((prev) =>
+        Math.abs(prev.w - r.width) < 1 && Math.abs(prev.h - r.height) < 1
+          ? prev
+          : { w: r.width, h: r.height },
+      );
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [filtered.length === 0]);
+  const fit = useMemo(() => {
+    const n = filtered.length;
+    if (!isDesktop || n === 0 || gridSize.w === 0 || gridSize.h === 0) return null;
+    const gap = n > 40 ? 6 : n > 20 ? 8 : 12;
+    let best = { cols: 3, rows: Math.ceil(n / 3), tileW: 0, tileH: 0, score: -Infinity };
+    for (let cols = 1; cols <= n; cols++) {
+      const rows = Math.ceil(n / cols);
+      const tileW = (gridSize.w - gap * (cols - 1)) / cols;
+      const tileH = (gridSize.h - gap * (rows - 1)) / rows;
+      if (tileW < 56 || tileH < 40) continue;
+      // Prefer tiles near a 1.15 width/height ratio, then larger area;
+      // penalise wasted empty cells in the last row.
+      const ratioPenalty = Math.abs(Math.log(tileW / tileH / 1.15));
+      const waste = cols * rows - n;
+      const score = Math.min(tileW / 1.15, tileH) - ratioPenalty * 26 - waste * 2;
+      if (score > best.score) best = { cols, rows, tileW, tileH, score };
+    }
+    if (best.tileW === 0) {
+      const cols = Math.ceil(Math.sqrt(n * (gridSize.w / gridSize.h)));
+      best = { cols, rows: Math.ceil(n / cols), tileW: gridSize.w / cols, tileH: gridSize.h / Math.ceil(n / cols), score: 0 };
+    }
+    const { tileH, tileW } = best;
+    const letterH = tileH >= 150 ? Math.min(104, Math.round(tileH - 118)) : tileH >= 112 ? Math.min(40, Math.round(tileH - 84)) : 0;
+    return {
+      ...best,
+      gap,
+      letterH,
+      letterFont: Math.round(letterH * 0.56),
+      nameFont: tileH >= 168 ? 20 : tileH >= 128 ? 17 : tileH >= 96 ? 15 : tileH >= 72 ? 13 : 12,
+      priceFont: tileH >= 168 ? 24 : tileH >= 128 ? 20 : tileH >= 96 ? 17 : tileH >= 72 ? 15 : 13,
+      showMeta: tileH >= 150 && tileW >= 150,
+      showBest: tileH >= 150,
+      pad: tileH >= 128 ? 14 : tileH >= 88 ? 10 : 7,
+    };
+  }, [filtered.length, gridSize, isDesktop]);
+
   if (state.status === 'loading') return <Loading />;
   if (state.status === 'error') return <ErrorBox message={state.message} onRetry={reload} />;
 
@@ -580,8 +656,8 @@ export default function InvoiceBuilder({
   }
 
   return (
-    <div className="xl:flex xl:h-[calc(100dvh-212px)] xl:min-h-[540px] xl:flex-col">
-      <div className="shrink-0 [&>div]:mb-3">
+    <div className="lg:flex lg:h-[calc(100dvh-212px)] lg:min-h-[500px] lg:flex-col">
+      <div className={`shrink-0 [&>div]:mb-3 lg:[&>div]:mb-2.5 lg:[&_h1]:text-[20px] lg:[&_p]:hidden lg:[&_button]:!py-1.5 lg:[&_button]:text-[13px] ${kind === 'sale' ? 'lg:hidden' : ''}`}>
       <PageHeader
         title={titles.page}
         subtitle={titles.subtitle}
@@ -604,15 +680,16 @@ export default function InvoiceBuilder({
         />
       )}
 
-      <div className="grid items-start gap-4 xl:min-h-0 xl:flex-1 xl:items-stretch xl:grid-cols-[1fr_430px] xl:[grid-template-rows:minmax(0,1fr)]">
+      <div className="grid items-start gap-4 lg:min-h-0 lg:flex-1 lg:items-stretch lg:gap-4 lg:grid-cols-[1fr_368px] lg:[grid-template-rows:minmax(0,1fr)] xl:grid-cols-[1fr_392px]">
         {/* Products */}
-        <section className="card flex min-h-0 flex-col overflow-hidden p-4">
-          <div className="relative mb-3 shrink-0">
+        <section className="card flex min-h-0 flex-col overflow-hidden p-4 lg:p-4">
+          <div className="lg:flex lg:shrink-0 lg:items-center lg:gap-3">
+          <div className="relative mb-3 shrink-0 lg:mb-0 lg:w-[340px] lg:shrink-0">
             <Search className="pointer-events-none absolute start-3 top-1/2 h-5 w-5 -translate-y-1/2 text-stone-400" />
             <input
               ref={searchRef}
               autoFocus
-              className="input !py-3 !ps-10 text-base"
+              className="input !py-3 !ps-10 text-base lg:rounded-full lg:!py-2 lg:!ps-11 lg:text-sm"
               placeholder="ابحث بالاسم أو الرمز أو اقرأ الرمز الشريطي بالماسح ثم اضغط Enter…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -620,12 +697,12 @@ export default function InvoiceBuilder({
             />
           </div>
           {(categories.length > 0 || kind === 'sale') && (
-            <div className="mb-3 flex shrink-0 flex-wrap items-center gap-1.5">
+            <div className="mb-3 flex shrink-0 flex-wrap items-center gap-1.5 lg:mb-0 lg:min-w-0 lg:flex-1 lg:flex-nowrap lg:overflow-x-auto lg:pb-0.5">
               {categories.length > 0 && (
                 <>
                   <button
                     onClick={() => setCategory('')}
-                    className={`rounded-full px-3 py-1.5 text-sm font-semibold ${!category ? 'bg-brand-700 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'}`}
+                    className={`rounded-full px-3 py-1.5 text-sm font-semibold lg:border lg:px-3 lg:py-1.5 lg:text-[13px] lg:whitespace-nowrap ${!category ? 'bg-brand-700 text-white lg:border-transparent' : 'bg-stone-100 text-stone-600 hover:bg-stone-200 lg:border-stone-200 lg:bg-white lg:hover:border-teal-300 lg:hover:bg-teal-50'}`}
                   >
                     الكل
                   </button>
@@ -633,8 +710,13 @@ export default function InvoiceBuilder({
                     <button
                       key={name}
                       onClick={() => setCategory(name)}
-                      className={`rounded-full px-3 py-1.5 text-sm font-semibold ${category === name ? 'bg-brand-700 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'}`}
+                      className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-semibold lg:border lg:px-3 lg:py-1.5 lg:text-[13px] lg:whitespace-nowrap ${category === name ? 'bg-brand-700 text-white lg:border-transparent' : 'bg-stone-100 text-stone-600 hover:bg-stone-200 lg:border-stone-200 lg:bg-white lg:hover:border-teal-300 lg:hover:bg-teal-50'}`}
                     >
+                      <span
+                        aria-hidden
+                        className="hidden h-2 w-2 shrink-0 rounded-full lg:block"
+                        style={{ backgroundColor: categoryColor(name) }}
+                      />
                       {name}
                     </button>
                   ))}
@@ -661,13 +743,28 @@ export default function InvoiceBuilder({
               )}
             </div>
           )}
+          </div>
+          <div className="hidden lg:block lg:h-3 lg:shrink-0" />
           {filtered.length === 0 ? (
             <Empty
               title={state.data.details.length === 0 ? 'لا توجد أصناف بعد' : 'لا يوجد صنف مطابق'}
               hint={state.data.details.length === 0 ? 'أضف أصنافًا من شاشة الأصناف أولًا' : undefined}
             />
           ) : (
-            <div className="grid min-h-0 flex-1 content-start grid-cols-2 gap-2 overflow-y-auto pe-1 sm:grid-cols-3 2xl:grid-cols-4">
+            <div
+              ref={gridRef}
+              data-fit-grid={fit ? `${fit.cols}x${fit.rows}` : undefined}
+              className="grid min-h-0 flex-1 content-start grid-cols-2 gap-2 overflow-y-auto pe-1 sm:grid-cols-3 lg:content-stretch lg:overflow-hidden lg:pe-0"
+              style={
+                fit
+                  ? {
+                      gridTemplateColumns: `repeat(${fit.cols}, minmax(0, 1fr))`,
+                      gridTemplateRows: `repeat(${fit.rows}, minmax(0, 1fr))`,
+                      gap: fit.gap,
+                    }
+                  : undefined
+              }
+            >
               {filtered.map((detail, index) => {
                 const position = positionOf(detail.item.id);
                 const basePrice = defaultPrice(detail, detail.item.base_unit_name, priceList);
@@ -676,80 +773,143 @@ export default function InvoiceBuilder({
                   .filter((l) => l.detail.item.id === detail.item.id)
                   .reduce((sum, l) => sum.plus(safeDecimal(l.quantity)), new Decimal(0));
                 return (
-                  <button
+                  <div
                     key={detail.item.id}
-                    onClick={() => addToCart(detail)}
-                    className={`pos-tile relative flex min-h-[78px] flex-col items-center justify-center gap-0.5 overflow-hidden rounded-2xl border px-2 py-2 text-center transition-all active:scale-[0.98] ${
+                    className={`pos-tile group relative flex min-h-[78px] flex-col items-center justify-center gap-0.5 overflow-hidden rounded-2xl border px-2 py-2 text-center transition-all lg:min-h-0 lg:h-full lg:items-stretch lg:justify-start lg:rounded-[1.25rem] lg:bg-white lg:text-start lg:shadow-[0_1px_2px_rgba(24,24,27,0.03),0_10px_24px_-18px_rgba(24,24,27,0.18)] ${
                       inCartQty.gt(0)
                         ? 'border-brand-700 bg-brand-50 ring-1 ring-brand-700'
                         : search && index === 0
                           ? 'border-brand-600 bg-brand-50 ring-2 ring-brand-600'
                           : 'border-stone-200 bg-stone-50 hover:border-brand-200 hover:bg-brand-50/60'
                     }`}
+                    style={fit ? { padding: fit.pad } : undefined}
                   >
+                    <button
+                      type="button"
+                      onClick={() => addToCart(detail)}
+                      aria-label={`إضافة ${detail.item.name} إلى الفاتورة`}
+                      className="absolute inset-0 z-0 rounded-[inherit] transition-transform active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-inset"
+                    />
                     {detail.item.category && (
                       <span
                         aria-hidden
-                        className="absolute inset-x-0 top-0 h-1.5"
+                        className="absolute inset-x-0 top-0 h-1.5 lg:hidden"
                         style={{ backgroundColor: categoryColor(detail.item.category) }}
                       />
                     )}
                     <span
-                      className="absolute start-2 top-2.5 rounded-md bg-white/80 px-1.5 py-0.5 text-[12px] font-extrabold tabular-nums text-stone-500"
+                      aria-hidden
+                      className="pointer-events-none relative mb-2 hidden shrink-0 items-center justify-center rounded-2xl lg:flex"
+                      data-letter-area
+                      style={{
+                        height: fit ? fit.letterH : 104,
+                        display: fit && fit.letterH === 0 ? 'none' : undefined,
+                        backgroundColor: detail.item.category
+                          ? `${categoryColor(detail.item.category)}1f`
+                          : '#f0fdfa',
+                      }}
+                    >
+                      <span
+                        className="font-extrabold leading-none"
+                        style={{
+                          fontSize: fit ? fit.letterFont : 58,
+                          color: detail.item.category
+                            ? categoryColor(detail.item.category)
+                            : '#0f766e',
+                        }}
+                      >
+                        {detail.item.name.trim().charAt(0)}
+                      </span>
+                      <span className={`tile-chip absolute start-2 top-2 flex h-7 w-7 items-center justify-center rounded-lg bg-white text-[#0f766e] shadow-sm ${fit && fit.letterH < 52 ? 'lg:hidden' : ''}`}>
+                        <Plus className="h-4 w-4" />
+                      </span>
+                    </span>
+                    <span
+                      className="absolute start-2 top-2.5 rounded-md bg-white/80 px-1.5 py-0.5 text-[12px] font-extrabold tabular-nums text-stone-500 lg:hidden"
                       dir="ltr"
                     >
                       {detail.item.sku}
                     </span>
-                    <span
-                      role="button"
-                      tabIndex={-1}
-                      aria-label={favorites.includes(detail.item.id) ? 'إلغاء التثبيت' : 'تثبيت في المفضلة'}
+                    <button
+                      type="button"
+                      aria-label={favorites.includes(detail.item.id) ? `إلغاء تثبيت ${detail.item.name} في المفضلة` : `تثبيت ${detail.item.name} في المفضلة`}
                       title={favorites.includes(detail.item.id) ? 'إلغاء التثبيت' : 'تثبيت في المفضلة'}
-                      className={`absolute bottom-2 end-2 rounded-full p-1 transition ${
+                      className={`tile-chip absolute bottom-2 end-2 z-10 rounded-full p-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 lg:bottom-auto lg:end-3 lg:top-3 lg:bg-white lg:p-1.5 lg:shadow-sm lg:transition-opacity ${
                         favorites.includes(detail.item.id)
                           ? 'text-amber-500'
-                          : 'text-stone-300 hover:text-amber-500'
+                          : 'text-stone-300 hover:text-amber-500 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100'
                       }`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        toggleFavorite(detail.item.id);
-                      }}
+                      onClick={() => toggleFavorite(detail.item.id)}
                     >
                       <Star className="h-4 w-4" fill={favorites.includes(detail.item.id) ? 'currentColor' : 'none'} />
-                    </span>
+                    </button>
                     {search && index === 0 && (
-                      <span className="absolute bottom-2 start-2 rounded bg-brand-700 px-1.5 py-0.5 text-[11px] font-bold text-white">
+                      <span className="pointer-events-none absolute bottom-2 start-2 rounded bg-brand-700 px-1.5 py-0.5 text-[11px] font-bold text-white lg:bottom-auto lg:top-5">
                         Enter للإضافة
                       </span>
                     )}
                     {inCartQty.gt(0) && (
-                      <span key={inCartQty.toString()} className="animate-pop-in absolute end-2 top-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-brand-700 px-1.5 text-[13px] font-extrabold tabular-nums text-white">
+                      <span key={inCartQty.toString()} className="animate-pop-in pointer-events-none absolute end-2 top-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-brand-700 px-1.5 text-[13px] font-extrabold tabular-nums text-white lg:hidden">
                         {qty(inCartQty.toString())}
                       </span>
                     )}
-                    <span className="mt-2 text-[15px] font-bold leading-snug">
+                    <span
+                      className="pointer-events-none mt-2 text-[15px] font-bold leading-snug lg:mt-0.5 lg:shrink-0 lg:line-clamp-2 lg:py-0.5 lg:font-extrabold lg:leading-[1.35]"
+                      style={fit ? { fontSize: fit.nameFont } : undefined}
+                    >
                       {detail.item.name}
                       {!detail.item.is_active && (
                         <span className="ms-1.5 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطّل</span>
                       )}
                     </span>
-                    <span className="text-[13px] tabular-nums text-stone-500">
-                      <b className="text-brand-700">{basePrice ? money(basePrice) : 'دون سعر'}</b>
+                    <span className={`pointer-events-none hidden shrink-0 items-center justify-between text-[11px] font-semibold tabular-nums text-stone-400 ${fit && !fit.showMeta ? '' : 'lg:flex'}`}>
+                      <span dir="ltr">{detail.item.sku}</span>
                       {detail.item.track_stock && (
-                        <>
+                        <span className={stockQty.lt(0) ? 'font-bold text-brick' : stockQty.eq(0) ? 'text-stone-300' : ''}>
+                          {qty(stockQty.toString())} {detail.item.base_unit_name}
+                        </span>
+                      )}
+                    </span>
+                    <span className="pointer-events-none shrink-0 text-[13px] tabular-nums text-stone-500 lg:mt-auto lg:pt-1 lg:leading-[1.25]">
+                      <b className="text-brand-700 lg:font-extrabold" style={fit ? { fontSize: fit.priceFont } : undefined}>{basePrice ? money(basePrice) : 'دون سعر'}</b>
+                      {detail.item.track_stock && (
+                        <span className="lg:hidden">
                           {' · '}
                           <span className={stockQty.lt(0) ? 'font-bold text-brick' : stockQty.eq(0) ? 'text-stone-300' : ''}>
                             {qty(stockQty.toString())} {detail.item.base_unit_name}
                           </span>
-                        </>
+                        </span>
                       )}
                     </span>
                     {(state.data.bestRank.get(detail.item.id) ?? 99) < 8 && (
-                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-800">
+                      <span className={`pointer-events-none rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-800 lg:absolute lg:start-4 lg:top-4 lg:hidden`}>
                         الأكثر مبيعًا
                       </span>
                     )}
-                  </button>
+                    {inCartQty.gt(0) && (
+                      <span className="tile-counter absolute start-2 top-2 z-10 hidden items-center gap-0.5 rounded-full border border-teal-100 bg-white/95 p-0.5 shadow-sm lg:flex">
+                        <button
+                          type="button"
+                          aria-label={`إنقاص كمية ${detail.item.name}`}
+                          onClick={() => decrementFromCart(detail)}
+                          className="flex h-7 w-7 items-center justify-center rounded-full text-teal-700 transition-colors hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                        >
+                          <Minus className="h-4 w-4" />
+                        </button>
+                        <span className="min-w-7 text-center text-[15px] font-extrabold tabular-nums text-teal-800" aria-label={`الكمية في الفاتورة ${qty(inCartQty.toString())}`}>
+                          {qty(inCartQty.toString())}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`زيادة كمية ${detail.item.name}`}
+                          onClick={() => addToCart(detail)}
+                          className="flex h-7 w-7 items-center justify-center rounded-full bg-teal-700 text-white transition-colors hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                        >
+                          <Plus className="h-4 w-4" />
+                        </button>
+                      </span>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -757,14 +917,24 @@ export default function InvoiceBuilder({
         </section>
 
         {/* Cart */}
-        <section className="card sticky top-4 flex min-h-0 flex-col overflow-hidden p-4 xl:static">
-          <h2 className="mb-2 flex shrink-0 items-center gap-2 font-bold">
+        <section className="card sticky top-4 flex min-h-0 flex-col overflow-hidden p-4 lg:static lg:p-4">
+          <h2 className="mb-2 flex shrink-0 items-center gap-2 font-bold lg:text-lg">
             <ShoppingCart className="h-5 w-5 text-brand-700" />
             {titles.cart}
             {cart.length > 0 && (
               <span className="rounded-full bg-brand-50 px-2 py-0.5 text-xs font-bold text-brand-700">
                 {cart.length} سطر
               </span>
+            )}
+            {canSeeHistory && (
+              <button
+                onClick={() => setShowRecent(true)}
+                className="ms-auto hidden items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold text-stone-400 transition-colors hover:bg-stone-100 hover:text-teal-700 lg:flex"
+                title="الفواتير السابقة"
+              >
+                <History className="h-3.5 w-3.5" />
+                السابقة
+              </button>
             )}
           </h2>
 
@@ -775,17 +945,33 @@ export default function InvoiceBuilder({
           ) : (
             <ul className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pe-1">
               {cart.map((line) => (
-                <li key={line.key} className="rounded-2xl border border-stone-200 p-2.5">
+                <li key={line.key} className="rounded-2xl border border-stone-200 p-2.5 lg:rounded-[1.25rem] lg:border-stone-200/70 lg:p-2">
                   <div className="flex items-start justify-between gap-2">
-                    <p className="flex items-center gap-2 font-bold leading-snug">
+                    <div className="flex min-w-0 items-center gap-2.5">
                       <span
-                        className="rounded-md bg-stone-100 px-1.5 py-0.5 text-[13px] font-extrabold tabular-nums text-stone-600"
-                        dir="ltr"
+                        aria-hidden
+                        className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg text-base font-extrabold lg:flex"
+                        style={{
+                          backgroundColor: line.detail.item.category
+                            ? `${categoryColor(line.detail.item.category)}1f`
+                            : '#f0fdfa',
+                          color: line.detail.item.category
+                            ? categoryColor(line.detail.item.category)
+                            : '#0f766e',
+                        }}
                       >
-                        {line.detail.item.sku}
+                        {line.detail.item.name.trim().charAt(0)}
                       </span>
-                      {line.detail.item.name}
-                    </p>
+                      <p className="flex items-center gap-2 font-bold leading-snug lg:flex-col lg:items-start lg:gap-0">
+                        <span
+                          className="rounded-md bg-stone-100 px-1.5 py-0.5 text-[13px] font-extrabold tabular-nums text-stone-600 lg:order-2 lg:bg-transparent lg:p-0 lg:text-[11px] lg:font-semibold lg:text-stone-400"
+                          dir="ltr"
+                        >
+                          {line.detail.item.sku}
+                        </span>
+                        <span className="lg:order-1">{line.detail.item.name}</span>
+                      </p>
+                    </div>
                     <button
                       aria-label="حذف السطر"
                       className="rounded-lg p-1 text-stone-400 hover:bg-red-50 hover:text-brick"
@@ -794,11 +980,11 @@ export default function InvoiceBuilder({
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
-                  <div className="mt-2 grid grid-cols-[128px_1fr_112px] items-end gap-2">
+                  <div className="mt-2 grid grid-cols-[128px_1fr_112px] items-end gap-2 lg:mt-1.5">
                     <label className="block">
-                      <div className="flex items-center rounded-lg border border-stone-300">
+                      <div className="flex items-center rounded-lg border border-stone-300 lg:rounded-full lg:border-stone-200 lg:p-0.5">
                         <button
-                          className="px-2 py-1.5 text-stone-500 hover:text-brand-700"
+                          className="px-2 py-1.5 text-stone-500 hover:text-brand-700 lg:rounded-full lg:bg-[#0f766e] lg:p-1.5 lg:text-white lg:hover:bg-[#115e59] lg:hover:text-white"
                           aria-label="إنقاص الكمية"
                           onClick={() =>
                             updateLine(line.key, {
@@ -821,7 +1007,7 @@ export default function InvoiceBuilder({
                           aria-label="الكمية"
                         />
                         <button
-                          className="px-2 py-1.5 text-stone-500 hover:text-brand-700"
+                          className="px-2 py-1.5 text-stone-500 hover:text-brand-700 lg:rounded-full lg:bg-[#0f766e] lg:p-1.5 lg:text-white lg:hover:bg-[#115e59] lg:hover:text-white"
                           aria-label="زيادة الكمية"
                           onClick={() =>
                             updateLine(line.key, {
@@ -964,7 +1150,7 @@ export default function InvoiceBuilder({
                         aria-label="قيمة الخصم"
                       />
                     )}
-                    <span className="ms-auto font-bold">
+                    <span className="ms-auto font-bold lg:text-base lg:font-extrabold lg:text-[#0f766e]">
                       {money(safeDecimal(line.quantity).times(new Decimal(evalExpression(line.unitPrice, 2) ?? '0')))}
                     </span>
                   </div>
@@ -973,9 +1159,9 @@ export default function InvoiceBuilder({
             </ul>
           )}
 
-          <div className="mt-3 shrink-0 space-y-2.5 border-t border-stone-100 pt-3">
+          <div className="mt-2 shrink-0 space-y-2 border-t border-stone-100 pt-2 lg:space-y-2 lg:pt-2 [&_.input]:lg:!py-1.5">
             <div className="grid grid-cols-2 gap-2">
-              <div className="grid grid-cols-2 rounded-xl bg-stone-200/60 p-1 text-sm font-semibold">
+              <div className="grid grid-cols-2 rounded-xl bg-stone-200/60 p-1 text-sm font-semibold lg:rounded-full lg:bg-stone-100">
                 {(
                   [
                     ['cash', isReturn ? 'رد نقدي' : 'نقدي'],
@@ -985,7 +1171,7 @@ export default function InvoiceBuilder({
                   <button
                     key={value}
                     onClick={() => setSettlement(value)}
-                    className={`rounded-lg py-1.5 ${settlement === value ? 'bg-white shadow-card' : 'text-stone-500'}`}
+                    className={`rounded-lg py-1.5 lg:rounded-full lg:py-1 ${settlement === value ? 'bg-white shadow-card' : 'text-stone-500'}`}
                   >
                     {label}
                   </button>
@@ -1001,19 +1187,25 @@ export default function InvoiceBuilder({
             </div>
 
             {settlement === 'cash' && (
-              <div className="grid grid-cols-3 rounded-xl bg-stone-200/60 p-1 text-sm font-semibold">
+              <div className="grid grid-cols-3 rounded-xl bg-stone-200/60 p-1 text-sm font-semibold lg:gap-2 lg:bg-transparent lg:p-0">
                 {(
                   [
-                    ['cash', 'نقدي'],
-                    ['wallet', 'محفظة'],
-                    ['bank', 'بنك'],
+                    ['cash', 'نقدي', Banknote],
+                    ['wallet', 'محفظة', Wallet],
+                    ['bank', 'بنك', Landmark],
                   ] as const
-                ).map(([value, label]) => (
+                ).map(([value, label, Icon]) => (
                   <button
                     key={value}
                     onClick={() => setPaymentMethod(value)}
-                    className={`rounded-lg py-1.5 ${paymentMethod === value ? 'bg-white shadow-card' : 'text-stone-500'}`}
+                    aria-pressed={paymentMethod === value}
+                    className={`payment-method-btn rounded-lg py-1.5 transition-colors lg:flex lg:items-center lg:justify-center lg:gap-1.5 lg:rounded-full lg:border lg:bg-white lg:py-1.5 lg:text-[13px] ${
+                      paymentMethod === value
+                        ? 'bg-white shadow-card lg:border-teal-600 lg:bg-teal-50 lg:text-teal-800 lg:shadow-none payment-method-active'
+                        : 'text-stone-500 lg:border-stone-200 lg:text-stone-500 lg:hover:border-teal-300 lg:hover:text-teal-700'
+                    }`}
                   >
+                    <Icon className="hidden h-4 w-4 lg:block" aria-hidden />
                     {label}
                   </button>
                 ))}
@@ -1076,7 +1268,35 @@ export default function InvoiceBuilder({
             </div>
             )}
 
-            <dl className="flex items-center justify-between rounded-2xl bg-paper px-3.5 py-2.5">
+            <div className="hidden rounded-2xl bg-stone-100 px-3 py-2 lg:block">
+              <dl className="space-y-1.5 text-sm">
+                <div className="flex items-center justify-between text-stone-500">
+                  <dt>المجموع</dt>
+                  <dd className="font-bold tabular-nums text-stone-700">{money(totals.gross)}</dd>
+                </div>
+                {totals.discount.plus(totals.invoiceDiscount).gt(0) && (
+                  <div className="flex items-center justify-between text-stone-500">
+                    <dt>الخصم</dt>
+                    <dd className="font-bold tabular-nums text-brand-700">
+                      −{money(totals.discount.plus(totals.invoiceDiscount))}
+                    </dd>
+                  </div>
+                )}
+                {totals.tableTax.gt(0) && (
+                  <div className="flex items-center justify-between text-stone-500">
+                    <dt>الإضافة</dt>
+                    <dd className="font-bold tabular-nums text-stone-700">{money(totals.tableTax)}</dd>
+                  </div>
+                )}
+              </dl>
+              <div className="mt-2.5 flex items-end justify-between border-t border-dashed border-stone-300 pt-2.5">
+                <span className="text-base font-bold">الإجمالي</span>
+                <span className="text-[26px] font-extrabold leading-none tabular-nums text-ink">
+                  {money(totals.total)}
+                </span>
+              </div>
+            </div>
+            <dl className="flex items-center justify-between rounded-2xl bg-paper px-3.5 py-2.5 lg:hidden">
               <dt className="text-base font-bold">
                 الإجمالي
                 {totals.invoiceDiscount.gt(0) && (
@@ -1089,7 +1309,7 @@ export default function InvoiceBuilder({
             </dl>
 
             {kind === 'sale' && settlement === 'cash' && (
-              <div className="rounded-2xl border border-stone-200 p-2.5">
+              <div className="rounded-2xl border border-stone-200 p-2.5 lg:border-stone-200/70 lg:p-2">
                 <div className="flex items-center gap-2">
                   <span className="shrink-0 text-[13px] font-bold text-stone-500">كم دفع العميل؟</span>
                   <input
@@ -1109,12 +1329,12 @@ export default function InvoiceBuilder({
                     placeholder="0.00"
                   />
                 </div>
-                <div className="mt-2 flex flex-wrap gap-1.5">
+                <div className="mt-2 flex flex-wrap gap-1.5 lg:hidden">
                   {[50, 100, 200, 500].map((amount) => (
                     <button
                       key={amount}
                       type="button"
-                      className="rounded-full bg-stone-100 px-3 py-1 text-sm font-bold tabular-nums text-stone-600 hover:bg-stone-200"
+                      className="rounded-full bg-stone-100 px-3 py-1 text-sm font-bold tabular-nums text-stone-600 hover:bg-stone-200 lg:px-2.5 lg:py-0.5 lg:text-[13px]"
                       onClick={() => setTendered(String(amount))}
                     >
                       {amount}
@@ -1122,7 +1342,7 @@ export default function InvoiceBuilder({
                   ))}
                   <button
                     type="button"
-                    className="rounded-full bg-brand-50 px-3 py-1 text-sm font-bold text-brand-700 hover:bg-brand-100"
+                    className="rounded-full bg-brand-50 px-3 py-1 text-sm font-bold text-brand-700 hover:bg-brand-100 lg:px-2.5 lg:py-0.5 lg:text-[13px]"
                     onClick={() => setTendered(totals.total.toString())}
                   >
                     تمامًا
@@ -1146,7 +1366,7 @@ export default function InvoiceBuilder({
             )}
 
             <button
-              className="btn-amber w-full !py-3 text-base"
+              className="btn-amber w-full !py-3 text-base lg:rounded-2xl lg:text-lg"
               disabled={busy || cart.length === 0}
               onClick={submit}
             >

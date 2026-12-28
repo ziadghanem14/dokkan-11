@@ -169,7 +169,7 @@ export default function Dashboard() {
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((card) => (
-          <div key={card.label} className="card p-5">
+          <div key={card.label} className="card p-5 lg:p-6">
             <div className="flex items-start justify-between">
               <p className="text-sm font-semibold text-stone-500">{card.label}</p>
               <span className="flex items-center gap-1.5">
@@ -190,8 +190,8 @@ export default function Dashboard() {
                 </span>
               </span>
             </div>
-            <p className="mt-2 text-[26px] font-bold leading-none">{card.value}</p>
-            <p className="mt-2 text-[13px] text-stone-400">{card.hint}</p>
+            <p className="mt-2 text-[26px] font-bold leading-none lg:mt-3 lg:text-[32px] lg:font-extrabold lg:tabular-nums">{card.value}</p>
+            <p className="mt-2 text-[13px] text-stone-400 lg:text-xs">{card.hint}</p>
           </div>
         ))}
       </div>

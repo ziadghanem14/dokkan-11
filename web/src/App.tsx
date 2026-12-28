@@ -459,14 +459,14 @@ export default function App() {
     <SessionContext.Provider value={session}>
       <div className="flex min-h-full">
         {/* Sidebar (right in RTL) */}
-        <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col bg-brand-800 p-4 text-white max-lg:w-[76px] max-lg:px-2.5 max-md:hidden">
-          <div className="mb-7 flex items-center gap-3 px-1.5 pt-1">
+        <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col bg-brand-800 p-4 text-white max-lg:w-[76px] max-lg:px-2.5 max-md:hidden lg:w-[80px] lg:px-3 lg:py-5">
+          <div className="mb-7 flex items-center gap-3 px-1.5 pt-1 lg:justify-center lg:px-0" title={`${session.me.company_name || 'المحل'} — نسخة ${BUILD}`}>
             <img
               src={localStorage.getItem('dokkan.logo') || logo}
               alt={session.me.company_name || 'المحل'}
               className="h-11 w-11 shrink-0 rounded-2xl bg-white object-contain p-0.5"
             />
-            <span className="leading-tight max-lg:hidden">
+            <span className="leading-tight max-lg:hidden lg:hidden">
               <span className="block text-lg font-extrabold tracking-wide">
                 {session.me.company_name || 'المحل'}
               </span>
@@ -485,25 +485,26 @@ export default function App() {
               <button
                 key={item.page}
                 onClick={() => setPage(item.page)}
-                className={`nav-item ${(NAV_PARENT[page] ?? page) === item.page ? 'nav-item-active' : ''} max-lg:justify-center max-lg:px-2`}
+                className={`nav-item ${(NAV_PARENT[page] ?? page) === item.page ? 'nav-item-active' : ''} max-lg:justify-center max-lg:px-2 lg:justify-center lg:px-2`}
                 aria-current={(NAV_PARENT[page] ?? page) === item.page ? 'page' : undefined}
+                aria-label={item.label}
                 title={item.label}
               >
                 <item.icon className="h-5 w-5 shrink-0" />
-                <span className="max-lg:hidden">{item.label}</span>
+                <span className="max-lg:hidden lg:hidden">{item.label}</span>
               </button>
             ))}
           </nav>
 
-          <div className="border-t border-white/10 pt-3">
-            <p className="px-1.5 text-sm font-semibold max-lg:hidden">
+          <div className="border-t border-white/10 pt-3 lg:border-stone-200">
+            <p className="px-1.5 text-sm font-semibold max-lg:hidden lg:hidden">
               {roleLabel[session.me.role] ?? session.me.role}
             </p>
-            <button onClick={logout} className="nav-item mt-1 max-lg:justify-center max-lg:px-2" title="تسجيل خروج">
+            <button onClick={logout} className="nav-item mt-1 max-lg:justify-center max-lg:px-2 lg:justify-center lg:px-2" title="تسجيل خروج" aria-label="تسجيل خروج">
               <LogOut className="h-5 w-5 shrink-0" />
-              <span className="max-lg:hidden">تسجيل خروج</span>
+              <span className="max-lg:hidden lg:hidden">تسجيل خروج</span>
             </button>
-            <p className="px-1.5 pt-2 text-[11px] font-semibold text-brand-100/50 max-lg:hidden">
+            <p className="px-1.5 pt-2 text-[11px] font-semibold text-brand-100/50 max-lg:hidden lg:mx-auto lg:pt-3 lg:text-center lg:text-stone-400 lg:[writing-mode:vertical-rl]" title={`نسخة ${BUILD}`}>
               نسخة <span dir="ltr">{BUILD}</span>
             </p>
           </div>
@@ -511,13 +512,22 @@ export default function App() {
 
         {/* Main column */}
         <div className="min-w-0 flex-1 max-md:pb-24">
-          <header className="sticky top-0 z-30 flex flex-wrap items-center gap-3 border-b border-stone-200/80 bg-paper/90 px-5 py-3 backdrop-blur max-md:border-[#f3e3cf] max-md:bg-[#f7f0e6]/90">
-            <span className="flex items-center gap-2 text-sm font-semibold text-stone-500 max-md:hidden">
+          <header className="sticky top-0 z-30 flex flex-wrap items-center gap-3 border-b border-stone-200/80 bg-paper/90 px-5 py-3 backdrop-blur max-md:border-[#f3e3cf] max-md:bg-[#f7f0e6]/90 lg:gap-4 lg:px-8 lg:py-2">
+            <span className="hidden min-w-0 flex-col leading-tight lg:flex">
+              <span className="truncate text-[15px] font-extrabold text-ink">
+                مرحبًا{session.me.name ? `، ${session.me.name.trim().split(' ')[0]}` : ''}
+              </span>
+              <span className="truncate text-xs font-semibold text-stone-400 lg:hidden">
+                {session.me.company_name || 'المحل'} · {roleLabel[session.me.role] ?? session.me.role}
+              </span>
+            </span>
+            <span className="flex items-center gap-2 text-sm font-semibold text-stone-500 max-md:hidden lg:hidden">
               <ReceiptText className="h-4 w-4 text-brand-700" />
               الفرع والمخزن الحاليان
             </span>
             <select
-              className="input !w-auto !py-1.5 font-semibold"
+              className="input !w-auto !py-1.5 font-semibold lg:border-transparent lg:bg-transparent lg:!py-1 lg:text-[13px] lg:font-semibold lg:text-stone-500 lg:shadow-none lg:hover:bg-stone-100"
+              title="الفرع الحالي"
               value={branchId}
               onChange={(e) => setBranchId(e.target.value)}
               aria-label="الفرع الحالي"
@@ -529,7 +539,8 @@ export default function App() {
               ))}
             </select>
             <select
-              className="input !w-auto !py-1.5 font-semibold max-md:hidden"
+              className="input !w-auto !py-1.5 font-semibold max-md:hidden lg:border-transparent lg:bg-transparent lg:!py-1 lg:text-[13px] lg:font-semibold lg:text-stone-500 lg:shadow-none lg:hover:bg-stone-100"
+              title="المخزن الحالي"
               value={warehouseId}
               onChange={(e) => setWarehouseId(e.target.value)}
               aria-label="المخزن الحالي"
@@ -544,7 +555,7 @@ export default function App() {
             </select>
             <span className="ms-auto flex items-center gap-2">
               <button
-                className="btn-outline !py-1.5 text-[13px]"
+                className="btn-outline !py-1.5 text-[13px] lg:min-w-[210px] lg:justify-start lg:rounded-full lg:border-transparent lg:bg-stone-100/80 lg:!py-1.5 lg:ps-4 lg:text-stone-500"
                 onClick={() => setPaletteOpen(true)}
                 title="بحث شامل في الصفحات والأصناف والعملاء والموردين"
               >
@@ -576,7 +587,7 @@ export default function App() {
 
           <AlertStrip session={session} onNavigate={setPage} />
 
-          <main className="mx-auto max-w-[1600px] p-4">
+          <main className="mx-auto max-w-[1600px] p-4 lg:px-8 lg:py-5">
             <div key={page} className="page-in">
             {page === 'dashboard' && <Dashboard />}
             {page === 'pos' && <PosPage />}
@@ -772,13 +783,13 @@ function AlertStrip({
   const key = alerts.map((alert) => alert.id).join('|');
   if (alerts.length === 0 || key === dismissedKey) return null;
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-5 py-2">
+    <div className="alert-strip flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-5 py-2 lg:fixed lg:bottom-3 lg:start-24 lg:z-30 lg:rounded-full lg:border lg:border-amber-200 lg:bg-amber-50 lg:px-3 lg:py-1 lg:shadow-sm">
       <TriangleAlert className="h-4 w-4 shrink-0 text-amber-700" />
       {alerts.map((alert) => (
         <button
           key={alert.id}
           onClick={() => onNavigate(alert.page)}
-          className="rounded-full bg-amber-100 px-3 py-1 text-[13px] font-bold text-amber-800 transition-colors hover:bg-amber-200"
+          className="rounded-full bg-amber-100 px-3 py-1 text-[13px] font-bold text-amber-800 transition-colors hover:bg-amber-200 lg:bg-transparent lg:px-1.5 lg:py-0.5 lg:text-xs lg:font-semibold lg:text-amber-700 lg:hover:bg-amber-100"
         >
           {alert.text}
         </button>
