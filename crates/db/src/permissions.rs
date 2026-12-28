@@ -103,7 +103,12 @@ pub fn effective_permissions(role: &str, overrides: &Value) -> BTreeSet<String> 
         .collect();
     if let Value::Object(map) = overrides {
         for (key, value) in map {
-            if !ALL_PERMISSIONS.contains(&key.as_str()) || key == "users" {
+            // Cashiers never override prices or sell below cost,
+            // even if an override was saved by mistake.
+            if !ALL_PERMISSIONS.contains(&key.as_str())
+                || key == "users"
+                || (role == "cashier" && (key == "price_override" || key == "below_cost"))
+            {
                 continue;
             }
             match value.as_bool() {

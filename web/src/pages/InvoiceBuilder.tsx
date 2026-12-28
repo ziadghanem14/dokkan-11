@@ -88,7 +88,8 @@ export default function InvoiceBuilder({
   // and wholesale lists unlock only with price_override (owner/admin).
   // The server enforces the same rule; this just hides dead controls.
   const canOverridePrice =
-    !session.me.permissions || session.me.permissions.includes('price_override');
+    session.me.role !== 'cashier' &&
+    (!session.me.permissions || session.me.permissions.includes('price_override'));
   const priceLocked = isSale && !canOverridePrice;
   const isReturn = kind === 'sale_return' || kind === 'purchase_return';
   const titles = TITLES[kind];
