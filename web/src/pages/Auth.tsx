@@ -33,11 +33,13 @@ function normalizeDigits(value: string): string {
 export default function Auth({ onAuthenticated }: { onAuthenticated: () => void }) {
   const [accounts, setAccounts] = useState<SavedAccount[]>(() => savedAccounts());
   const [selectedEmail, setSelectedEmail] = useState<string>(() => accounts[0]?.email ?? '');
-  const [mode, setMode] = useState<'accounts' | 'login' | 'register'>(
+  const [mode, setMode] = useState<'accounts' | 'login' | 'register' | 'restore'>(
     accounts.length > 0 ? 'accounts' : 'login',
   );
   const [usePin, setUsePin] = useState<boolean>(() => Boolean(accounts[0]?.has_pin));
   const [companyName, setCompanyName] = useState('');
+  const [restoreUrl, setRestoreUrl] = useState('https://mvp-dokkan.spaincentral.cloudapp.azure.com');
+  const [restoreKey, setRestoreKey] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [pin, setPin] = useState('');
@@ -73,6 +75,11 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
           : await post<Tokens>('/auth/login', { email: selected.email, password });
       } else if (mode === 'login') {
         tokens = await post<Tokens>('/auth/login', { email, password });
+      } else if (mode === 'restore') {
+        await post('/backup/restore-from-cloud', { url: restoreUrl, key: restoreKey });
+        setMode('login');
+        setError('استُعيدت البيانات من النسخة الاحتياطية، سجّل الدخول بحسابك');
+        return;
       } else {
         tokens = await post<Tokens>('/auth/register-company', {
           company_name: companyName,
@@ -97,7 +104,9 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
       ? usePin
         ? pin.length >= 4
         : password.length > 0
-      : email.length > 0 && password.length > 0 && (mode === 'login' || companyName.length > 0);
+      : mode === 'restore'
+        ? restoreUrl.length > 0 && restoreKey.length >= 16
+        : email.length > 0 && password.length > 0 && (mode === 'login' || companyName.length > 0);
 
   return (
     <div className="flex min-h-full flex-col bg-paper">
@@ -243,7 +252,7 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
               ) : (
                 <>
                   <h2 className="text-lg font-extrabold">
-                    {mode === 'login' ? 'الدخول بحساب آخر' : 'إنشاء محل جديد'}
+                    {mode === 'login' ? 'الدخول بحساب آخر' : mode === 'restore' ? 'استعادة البيانات من النسخة الاحتياطية' : 'إنشاء محل جديد'}
                   </h2>
                   <div className="mt-4 space-y-4">
                     {mode === 'register' && (
@@ -261,6 +270,42 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
                         />
                       </div>
                     )}
+                    {mode === 'restore' ? (
+                      <>
+                        <p className="text-sm leading-relaxed text-stone-500">
+                          لجهاز جديد أو بعد فرمتة القرص: نزّل أحدث نسخة احتياطية من الخادم
+                          واستعد كل بيانات المحل كما كانت.
+                        </p>
+                        <div>
+                          <label className="mb-1.5 block font-bold" htmlFor="auth-restore-url">
+                            رابط الخادم
+                          </label>
+                          <input
+                            id="auth-restore-url"
+                            className="input !py-3"
+                            dir="ltr"
+                            value={restoreUrl}
+                            onChange={(e) => setRestoreUrl(e.target.value)}
+                            required
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1.5 block font-bold" htmlFor="auth-restore-key">
+                            مفتاح المزامنة
+                          </label>
+                          <input
+                            id="auth-restore-key"
+                            className="input !py-3"
+                            dir="ltr"
+                            value={restoreKey}
+                            onChange={(e) => setRestoreKey(e.target.value)}
+                            placeholder="المفتاح الذي ضبطته في إعدادات المزامنة"
+                            required
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <>
                     <div>
                       <label className="mb-1.5 block font-bold" htmlFor="auth-email">
                         البريد الإلكتروني
@@ -294,6 +339,8 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
                         autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                       />
                     </div>
+                      </>
+                    )}
                   </div>
                   {accounts.length > 0 && (
                     <button
@@ -317,7 +364,7 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
               className="flex min-h-[220px] flex-col items-center justify-center gap-3 rounded-3xl bg-amber2 text-ink shadow-card transition hover:brightness-105 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <LockOpen size={72} strokeWidth={1.6} />
-              <span className="text-3xl font-extrabold">{busy ? 'جارٍ الدخول…' : 'دخول النظام'}</span>
+              <span className="text-3xl font-extrabold">{busy ? 'جارٍ التنفيذ…' : mode === 'restore' ? 'استعادة البيانات' : 'دخول النظام'}</span>
             </button>
           </div>
         </form>
@@ -338,6 +385,18 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
             <Mail size={17} />
             حساب آخر
           </button>
+          {accounts.length === 0 && mode !== 'restore' && (
+            <button
+              type="button"
+              className="flex items-center gap-2 rounded-xl bg-white/15 px-5 py-2.5 font-extrabold text-white transition hover:bg-white/25"
+              onClick={() => {
+                setMode('restore');
+                setError(null);
+              }}
+            >
+              استعادة من النسخة الاحتياطية
+            </button>
+          )}
           {accounts.length === 0 && mode !== 'register' && (
             <button
               type="button"

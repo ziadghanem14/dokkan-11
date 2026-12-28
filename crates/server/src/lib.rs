@@ -2403,6 +2403,116 @@ async fn ack_pending_purchase(
 }
 
 
+/// Latest off-device backup, for disaster recovery on a fresh PC.
+/// Same sync key as the mirror/backup upload.
+async fn latest_cloud_backup(headers: HeaderMap) -> Result<Response, ApiError> {
+    check_sync_key(&headers)?;
+    let dir = cloud_sync_dir().join("cloud-backups");
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".dump"))
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort_by_key(|e| e.file_name());
+    let Some(latest) = files.last() else {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "لا توجد نسخة احتياطية على الخادم بعد",
+        ));
+    };
+    let name = latest.file_name().to_string_lossy().into_owned();
+    let file = tokio::fs::File::open(latest.path())
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file));
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "application/octet-stream".to_string()),
+            ("x-filename".parse().unwrap(), name),
+        ],
+        body,
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+struct RestoreFromCloud {
+    url: String,
+    key: String,
+}
+
+/// Disaster recovery: download the newest cloud backup and restore
+/// it here. Allowed without login only on a fresh install with no
+/// company yet (formatted disk); afterwards owner-only.
+async fn restore_from_cloud(
+    State(state): State<AppState>,
+    mut parts: Parts,
+    Json(body): Json<RestoreFromCloud>,
+) -> ApiResult<serde_json::Value> {
+    if state.db.first_company_id().await?.is_some() {
+        let user = AuthUser::from_request_parts(&mut parts, &state).await?;
+        user.require_permission("users")?;
+    }
+    let base = body.url.trim().trim_end_matches('/');
+    if !base.starts_with("https://") {
+        return Err(ApiError::bad_request("رابط الخادم يجب أن يبدأ بـ https"));
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .build()
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let response = client
+        .get(format!("{base}/sync/backup/latest"))
+        .header("x-sync-key", &body.key)
+        .send()
+        .await
+        .map_err(|e| ApiError::bad_request(format!("لا أستطيع الوصول إلى الخادم: {e}")))?;
+    if !response.status().is_success() {
+        return Err(ApiError::bad_request(
+            "رفض الخادم الطلب، تأكد من الرابط ومفتاح المزامنة",
+        ));
+    }
+    let name = response
+        .headers()
+        .get("x-filename")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|n| std::path::Path::new(n).file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".dump"))
+        .unwrap_or_else(|| "cloud-restore.dump".into());
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if bytes.is_empty() {
+        return Err(ApiError::bad_request("النسخة الاحتياطية فارغة"));
+    }
+    let dir = backup_dir();
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let path = dir.join(&name);
+    std::fs::write(&path, &bytes)
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    run_pg_tool(
+        "pg_restore",
+        vec![
+            "--clean".into(),
+            "--if-exists".into(),
+            "--no-owner".into(),
+            "--dbname".into(),
+            state.database_url.clone(),
+            path.to_string_lossy().into_owned(),
+        ],
+    )
+    .await?;
+    state.db.migrate().await?;
+    Ok(Json(serde_json::json!({ "restored": name })))
+}
+
+
 async fn receive_mirror(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -2870,7 +2980,7 @@ async fn mark_dirty_on_write(
     let excluded = path.starts_with("/auth/")
         || path.starts_with("/sync/")
         || path.starts_with("/backup")
-        || path == "/pending-purchases";
+        || path == "/pending-purchases" || path == "/sync/backup/latest";
     if is_write && !excluded && response.status().is_success() {
         mark_data_dirty();
     }
@@ -2958,6 +3068,8 @@ pub fn router(state: AppState) -> Router {
         .route("/stock/shortages", get(stock_shortages))
         .route("/backup", get(list_backups).post(create_backup))
         .route("/backup/restore", post(restore_backup))
+        .route("/backup/restore-from-cloud", post(restore_from_cloud))
+        .route("/sync/backup/latest", get(latest_cloud_backup))
         .route("/aging", get(aging))
         .route("/trial-balance", get(trial_balance))
         .route("/cash-balance", get(cash_balance))
