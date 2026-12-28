@@ -1,4 +1,4 @@
-import { CheckCircle2, History, Minus, Plus, Search, ShoppingCart, Trash2 } from 'lucide-react';
+import { CheckCircle2, History, Minus, Plus, Search, ShoppingCart, Star, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
@@ -83,6 +83,20 @@ export default function InvoiceBuilder({
   const isReturn = kind === 'sale_return' || kind === 'purchase_return';
   const titles = TITLES[kind];
   const [search, setSearch] = useState('');
+  const [favorites, setFavorites] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('dokkan.favorites') ?? '[]') as string[];
+    } catch {
+      return [];
+    }
+  });
+  function toggleFavorite(id: string) {
+    setFavorites((prev) => {
+      const next = prev.includes(id) ? prev.filter((f) => f !== id) : [...prev, id];
+      localStorage.setItem('dokkan.favorites', JSON.stringify(next));
+      return next;
+    });
+  }
   const [cart, setCart] = useState<CartLine[]>([]);
   const [settlement, setSettlement] = useState<'cash' | 'credit'>('cash');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'wallet' | 'bank'>('cash');
@@ -245,8 +259,13 @@ export default function InvoiceBuilder({
             normalizeSearch(detail.item.sku).includes(term) ||
             detail.units.some((u) => u.barcode === term)),
       )
-      .sort((a, b) => rank(a.item.id) - rank(b.item.id) || a.item.name.localeCompare(b.item.name, 'ar'));
-  }, [state, search, category]);
+      .sort(
+        (a, b) =>
+          Number(favorites.includes(b.item.id)) - Number(favorites.includes(a.item.id)) ||
+          rank(a.item.id) - rank(b.item.id) ||
+          a.item.name.localeCompare(b.item.name, 'ar'),
+      );
+  }, [state, search, category, favorites]);
 
   const totals = useMemo(
     () =>
@@ -323,7 +342,7 @@ export default function InvoiceBuilder({
       setSearch('');
       return;
     }
-    if (filtered.length === 1) {
+    if (filtered.length >= 1) {
       addToCart(filtered[0]);
       setSearch('');
     }
@@ -623,7 +642,7 @@ export default function InvoiceBuilder({
             />
           ) : (
             <div className="grid min-h-0 flex-1 content-start grid-cols-2 gap-2 overflow-y-auto pe-1 sm:grid-cols-3 2xl:grid-cols-4">
-              {filtered.map((detail) => {
+              {filtered.map((detail, index) => {
                 const position = positionOf(detail.item.id);
                 const basePrice = defaultPrice(detail, detail.item.base_unit_name, priceList);
                 const stockQty = new Decimal(position?.quantity ?? '0');
@@ -637,7 +656,9 @@ export default function InvoiceBuilder({
                     className={`pos-tile relative flex min-h-[78px] flex-col items-center justify-center gap-0.5 overflow-hidden rounded-2xl border px-2 py-2 text-center transition-all active:scale-[0.98] ${
                       inCartQty.gt(0)
                         ? 'border-brand-700 bg-brand-50 ring-1 ring-brand-700'
-                        : 'border-stone-200 bg-stone-50 hover:border-brand-200 hover:bg-brand-50/60'
+                        : search && index === 0
+                          ? 'border-brand-600 bg-brand-50 ring-2 ring-brand-600'
+                          : 'border-stone-200 bg-stone-50 hover:border-brand-200 hover:bg-brand-50/60'
                     }`}
                   >
                     {detail.item.category && (
@@ -653,6 +674,28 @@ export default function InvoiceBuilder({
                     >
                       {detail.item.sku}
                     </span>
+                    <span
+                      role="button"
+                      tabIndex={-1}
+                      aria-label={favorites.includes(detail.item.id) ? 'إلغاء التثبيت' : 'تثبيت في المفضلة'}
+                      title={favorites.includes(detail.item.id) ? 'إلغاء التثبيت' : 'تثبيت في المفضلة'}
+                      className={`absolute bottom-2 end-2 rounded-full p-1 transition ${
+                        favorites.includes(detail.item.id)
+                          ? 'text-amber-500'
+                          : 'text-stone-300 hover:text-amber-500'
+                      }`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        toggleFavorite(detail.item.id);
+                      }}
+                    >
+                      <Star className="h-4 w-4" fill={favorites.includes(detail.item.id) ? 'currentColor' : 'none'} />
+                    </span>
+                    {search && index === 0 && (
+                      <span className="absolute bottom-2 start-2 rounded bg-brand-700 px-1.5 py-0.5 text-[11px] font-bold text-white">
+                        Enter للإضافة
+                      </span>
+                    )}
                     {inCartQty.gt(0) && (
                       <span key={inCartQty.toString()} className="animate-pop-in absolute end-2 top-2 flex h-6 min-w-6 items-center justify-center rounded-full bg-brand-700 px-1.5 text-[13px] font-extrabold tabular-nums text-white">
                         {qty(inCartQty.toString())}
