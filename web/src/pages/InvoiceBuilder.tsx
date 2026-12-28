@@ -222,10 +222,9 @@ export default function InvoiceBuilder({
           detail,
           unitName: entry.unitName,
           quantity: entry.quantity,
-          unitPrice:
-            priceLocked || (isSale && safeDecimal(entry.unitPrice).lte(0))
-              ? defaultPrice(detail, entry.unitName)
-              : entry.unitPrice,
+          unitPrice: priceLocked
+            ? defaultPrice(detail, entry.unitName)
+            : entry.unitPrice,
           discountType: 'none',
           discountValue: '',
         });
@@ -329,14 +328,7 @@ export default function InvoiceBuilder({
       if (existing) {
         return lines.map((l) =>
           l.key === existing.key
-            ? {
-                ...l,
-                quantity: safeDecimal(l.quantity).plus(1).toString(),
-                unitPrice:
-                  isSale && safeDecimal(l.unitPrice).lte(0)
-                    ? defaultPrice(detail, unit, priceList)
-                    : l.unitPrice,
-              }
+            ? { ...l, quantity: safeDecimal(l.quantity).plus(1).toString() }
             : l,
         );
       }
@@ -405,7 +397,7 @@ export default function InvoiceBuilder({
       setError('راجع الكميات: يجب أن تكون كمية كل سطر أكبر من صفر');
       return;
     }
-    if (cart.some((l) => safeDecimal(l.unitPrice).lte(0))) {
+    if (cart.some((l) => safeDecimal(l.unitPrice).lt(0) || (safeDecimal(l.unitPrice).eq(0) && !(isSale && canOverridePrice)))) {
       setError(
         kind === 'purchase' || kind === 'purchase_return'
           ? 'أدخل سعر شراء القطعة (التكلفة) قبل التسجيل. إذا كانت البضاعة لديك أصلًا وأردت إدخالها بصفر، فأدخلها رصيدًا من شاشة الصنف نفسه'
