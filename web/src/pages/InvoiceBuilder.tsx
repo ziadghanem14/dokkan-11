@@ -588,9 +588,9 @@ export default function InvoiceBuilder({
       if (tileW < 56 || tileH < 40) continue;
       // Prefer tiles near a 1.15 width/height ratio, then larger area;
       // penalise wasted empty cells in the last row.
-      const ratioPenalty = Math.abs(Math.log(tileW / tileH / 1.15));
+      const ratioPenalty = Math.abs(Math.log(tileW / tileH / 1.45));
       const waste = cols * rows - n;
-      const score = Math.min(tileW / 1.15, tileH) - ratioPenalty * 26 - waste * 2;
+      const score = Math.min(tileW / 1.45, tileH) - ratioPenalty * 26 - waste * 2;
       if (score > best.score) best = { cols, rows, tileW, tileH, score };
     }
     if (best.tileW === 0) {
@@ -598,16 +598,13 @@ export default function InvoiceBuilder({
       best = { cols, rows: Math.ceil(n / cols), tileW: gridSize.w / cols, tileH: gridSize.h / Math.ceil(n / cols), score: 0 };
     }
     const { tileH, tileW } = best;
-    const letterH = tileH >= 150 ? Math.min(104, Math.round(tileH - 118)) : tileH >= 112 ? Math.min(40, Math.round(tileH - 84)) : 0;
     return {
       ...best,
       gap,
-      letterH,
-      letterFont: Math.round(letterH * 0.56),
-      nameFont: tileH >= 168 ? 20 : tileH >= 128 ? 17 : tileH >= 96 ? 15 : tileH >= 72 ? 13 : 12,
-      priceFont: tileH >= 168 ? 24 : tileH >= 128 ? 20 : tileH >= 96 ? 17 : tileH >= 72 ? 15 : 13,
-      showMeta: tileH >= 150 && tileW >= 150,
-      showBest: tileH >= 150,
+      nameFont: tileH >= 150 ? 24 : tileH >= 118 ? 20 : tileH >= 92 ? 17 : tileH >= 70 ? 15 : 13,
+      priceFont: tileH >= 150 ? 30 : tileH >= 118 ? 24 : tileH >= 92 ? 20 : tileH >= 70 ? 17 : 15,
+      showMeta: tileH >= 118 && tileW >= 120,
+      showBest: tileH >= 118,
       pad: tileH >= 128 ? 14 : tileH >= 88 ? 10 : 7,
     };
   }, [filtered.length, gridSize, isDesktop]);
@@ -797,30 +794,24 @@ export default function InvoiceBuilder({
                         style={{ backgroundColor: categoryColor(detail.item.category) }}
                       />
                     )}
-                    <span
-                      aria-hidden
-                      className="pointer-events-none relative mb-2 hidden shrink-0 items-center justify-center rounded-2xl lg:flex"
-                      data-letter-area
-                      style={{
-                        height: fit ? fit.letterH : 104,
-                        display: fit && fit.letterH === 0 ? 'none' : undefined,
-                        backgroundColor: detail.item.category
-                          ? `${categoryColor(detail.item.category)}1f`
-                          : '#f0fdfa',
-                      }}
-                    >
-                      <span
-                        className="font-extrabold leading-none"
-                        style={{
-                          fontSize: fit ? fit.letterFont : 58,
-                          color: detail.item.category
-                            ? categoryColor(detail.item.category)
-                            : '#0f766e',
-                        }}
+                    <span className="pointer-events-none relative mb-1 hidden shrink-0 items-center gap-1.5 text-[12px] font-bold text-stone-400 lg:flex">
+                      {detail.item.category ? (
+                        <>
+                          <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: categoryColor(detail.item.category) }} />
+                          <span className="truncate">{detail.item.category}</span>
+                        </>
+                      ) : (
+                        <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-stone-300" />
+                      )}
+                      <button
+                        type="button"
+                        aria-label={favorites.includes(detail.item.id) ? `إلغاء تثبيت ${detail.item.name} في المفضلة` : `تثبيت ${detail.item.name} في المفضلة`}
+                        className={`relative z-10 ms-auto shrink-0 rounded-full p-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 ${favorites.includes(detail.item.id) ? 'text-amber-500' : 'text-stone-300 opacity-0 hover:text-amber-500 group-hover:opacity-100 focus-visible:opacity-100'}`}
+                        onClick={(event) => { event.stopPropagation(); toggleFavorite(detail.item.id); }}
                       >
-                        {detail.item.name.trim().charAt(0)}
-                      </span>
-                      <span className={`tile-chip absolute start-2 top-2 flex h-7 w-7 items-center justify-center rounded-lg bg-white text-[#0f766e] shadow-sm ${fit && fit.letterH < 52 ? 'lg:hidden' : ''}`}>
+                        <Star className="h-4 w-4" fill={favorites.includes(detail.item.id) ? 'currentColor' : 'none'} />
+                      </button>
+                      <span className="tile-chip flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-stone-100 text-[#0f766e]">
                         <Plus className="h-4 w-4" />
                       </span>
                     </span>
@@ -834,7 +825,7 @@ export default function InvoiceBuilder({
                       type="button"
                       aria-label={favorites.includes(detail.item.id) ? `إلغاء تثبيت ${detail.item.name} في المفضلة` : `تثبيت ${detail.item.name} في المفضلة`}
                       title={favorites.includes(detail.item.id) ? 'إلغاء التثبيت' : 'تثبيت في المفضلة'}
-                      className={`tile-chip absolute bottom-2 end-2 z-10 rounded-full p-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 lg:bottom-auto lg:end-3 lg:top-3 lg:bg-white lg:p-1.5 lg:shadow-sm lg:transition-opacity ${
+                      className={`tile-chip absolute bottom-2 end-2 z-10 rounded-full p-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 lg:hidden ${
                         favorites.includes(detail.item.id)
                           ? 'text-amber-500'
                           : 'text-stone-300 hover:text-amber-500 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100'
@@ -870,8 +861,13 @@ export default function InvoiceBuilder({
                         </span>
                       )}
                     </span>
-                    <span className="pointer-events-none shrink-0 text-[13px] tabular-nums text-stone-500 lg:mt-auto lg:pt-1 lg:leading-[1.25]">
+                    <span className="pointer-events-none flex shrink-0 items-baseline justify-between gap-2 text-[13px] tabular-nums text-stone-500 lg:mt-auto lg:pt-1 lg:leading-[1.25]">
                       <b className="text-brand-700 lg:font-extrabold" style={fit ? { fontSize: fit.priceFont } : undefined}>{basePrice ? money(basePrice) : 'دون سعر'}</b>
+                      {detail.item.track_stock && fit && !fit.showMeta && (
+                        <span className={`hidden text-[11px] font-semibold text-stone-400 lg:inline ${stockQty.lt(0) ? 'font-bold text-brick' : ''}`}>
+                          {qty(stockQty.toString())} {detail.item.base_unit_name}
+                        </span>
+                      )}
                       {detail.item.track_stock && (
                         <span className="lg:hidden">
                           {' · '}
@@ -887,7 +883,7 @@ export default function InvoiceBuilder({
                       </span>
                     )}
                     {inCartQty.gt(0) && (
-                      <span className="tile-counter absolute start-2 top-2 z-10 hidden items-center gap-0.5 rounded-full border border-teal-100 bg-white/95 p-0.5 shadow-sm lg:flex">
+                      <span className="tile-counter absolute end-2 top-2 z-10 hidden items-center gap-0.5 rounded-full border border-teal-100 bg-white/95 p-0.5 shadow-sm lg:flex">
                         <button
                           type="button"
                           aria-label={`إنقاص كمية ${detail.item.name}`}
@@ -950,12 +946,9 @@ export default function InvoiceBuilder({
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span
                         aria-hidden
-                        className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg text-base font-extrabold lg:flex"
+                        className="tile-letter-area tile-letter-glyph hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg text-base font-extrabold lg:flex"
                         style={{
-                          backgroundColor: line.detail.item.category
-                            ? `${categoryColor(line.detail.item.category)}1f`
-                            : '#f0fdfa',
-                          color: line.detail.item.category
+                          ['--cat' as string]: line.detail.item.category
                             ? categoryColor(line.detail.item.category)
                             : '#0f766e',
                         }}
@@ -995,7 +988,7 @@ export default function InvoiceBuilder({
                           <Minus className="h-4 w-4" />
                         </button>
                         <input
-                          className="w-full min-w-0 text-center text-[15px] font-extrabold tabular-nums outline-none" dir="ltr"
+                          className="w-full min-w-0 bg-transparent text-center text-[15px] font-extrabold tabular-nums outline-none" dir="ltr"
                           type="text"
                           inputMode="decimal"
                           value={line.quantity}

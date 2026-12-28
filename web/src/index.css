@@ -265,11 +265,11 @@ html.dark .tab-active { background: #2e7d64 !important; }
    shadow, ONE calm teal accent, icon-only rail. Mobile (<lg) keeps the
    cream/orange pill design above untouched. ---- */
 @media (min-width: 1024px) {
-  body { background: #f4f4f5; color: #27272a; }
-  .bg-paper { background-color: #f4f4f5; }
+  body { background: #f1f0ec; color: #2b2b28; }
+  .bg-paper { background-color: #f1f0ec; }
   .card {
-    background: #fff;
-    border-color: #ececee;
+    background: #fdfdfb;
+    border-color: #e9e7e0;
     border-radius: 1.25rem;
     box-shadow: 0 1px 2px rgba(24, 24, 27, 0.03), 0 12px 32px -20px rgba(24, 24, 27, 0.14);
   }
@@ -397,7 +397,18 @@ html.dark .tab-active { background: #2e7d64 !important; }
   html.dark .payment-method-btn { background: #171a1e; border-color: #2b2f36; color: #aeb6bf; }
   html.dark .payment-method-btn:hover { border-color: #134e4a; color: #5eead4; }
   html.dark .payment-method-active { background: #12332f; border-color: #2dd4bf; color: #5eead4; }
-  html.dark .tile-chip { background: #1c1f24; }
+  html.dark .tile-chip { background: #1c1f24; color: #4cc9b8; }
+  /* Tile letter area: one calm tint per category in both modes.
+     Light mixes the category color into white; dark mixes it into
+     the tile surface so no tile glares white at night, and the
+     glyph lightens toward soft white instead of glowing. */
+  .tile-letter-area { background: color-mix(in srgb, var(--cat, #0f766e) 19%, #fdfdfb); }
+  .tile-letter-glyph { color: color-mix(in srgb, var(--cat, #0f766e) 88%, #27272a); }
+  .pos-tile { border-color: #e9e7e0; box-shadow: 0 1px 2px rgba(60,55,40,0.03), 0 10px 24px -20px rgba(60,55,40,0.16); }
+  .pos-tile .text-stone-400 { color: #a3a099; }
+  html.dark .tile-letter-area { background: color-mix(in srgb, var(--cat, #0f766e) 20%, #171a1e); }
+  html.dark .tile-letter-glyph { color: color-mix(in srgb, var(--cat, #0f766e) 42%, #dfe3e8); }
+  html.dark .text-brand-700 { color: #4cc9b8; }
   html.dark .tile-counter { background: #1c1f24; border-color: #134e4a; }
   html.dark .tile-counter span { color: #5eead4; }
   html.dark header select.input { background: transparent; border-color: transparent; }
