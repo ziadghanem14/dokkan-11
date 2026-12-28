@@ -222,9 +222,10 @@ export default function InvoiceBuilder({
           detail,
           unitName: entry.unitName,
           quantity: entry.quantity,
-          unitPrice: priceLocked
-            ? defaultPrice(detail, entry.unitName)
-            : entry.unitPrice,
+          unitPrice:
+            priceLocked || (isSale && safeDecimal(entry.unitPrice).lte(0))
+              ? defaultPrice(detail, entry.unitName)
+              : entry.unitPrice,
           discountType: 'none',
           discountValue: '',
         });
@@ -328,7 +329,14 @@ export default function InvoiceBuilder({
       if (existing) {
         return lines.map((l) =>
           l.key === existing.key
-            ? { ...l, quantity: new Decimal(l.quantity || '0').plus(1).toString() }
+            ? {
+                ...l,
+                quantity: safeDecimal(l.quantity).plus(1).toString(),
+                unitPrice:
+                  isSale && safeDecimal(l.unitPrice).lte(0)
+                    ? defaultPrice(detail, unit, priceList)
+                    : l.unitPrice,
+              }
             : l,
         );
       }
