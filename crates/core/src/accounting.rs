@@ -190,6 +190,12 @@ impl JournalEntry {
         Ok(Self { lines: kept })
     }
 
+    /// A document that moves no money and no valued stock (owner
+    /// giving away zero-cost goods) still posts, with no journal.
+    pub fn empty() -> Self {
+        Self { lines: Vec::new() }
+    }
+
     pub fn lines(&self) -> &[JournalLine] {
         &self.lines
     }
@@ -239,6 +245,9 @@ pub fn sales_invoice_entry_money(
         Settlement::Cash => money.account(),
         Settlement::Credit => Account::Receivables,
     };
+    if totals.total == Decimal::ZERO && cogs_total == Decimal::ZERO {
+        return Ok(JournalEntry::empty());
+    }
     JournalEntry::new(vec![
         JournalLine::debit(debit_account, totals.total),
         JournalLine::credit(Account::SalesRevenue, totals.net),
