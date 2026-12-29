@@ -366,6 +366,9 @@ export default function InvoiceBuilder({
     if (event.key !== 'Enter' || state.status !== 'ready') return;
     event.preventDefault();
     const term = search.trim();
+    // Empty search + Enter (e.g. the Enter that signed in, still
+    // repeating as POS mounts and autofocuses) must add nothing.
+    if (!term) return;
     // Barcode scanners type the code then Enter: exact barcode wins.
     for (const detail of state.data.details) {
       const unit = detail.units.find((u) => u.barcode === term);
