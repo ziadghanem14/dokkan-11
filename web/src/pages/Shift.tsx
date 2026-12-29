@@ -259,6 +259,7 @@ interface DrawerMovement {
   amount: string;
   reason: string;
   note: string;
+  is_profit: boolean;
   business_date: string;
   created_at: string;
 }
@@ -268,6 +269,7 @@ function DrawerMovements() {
   const [direction, setDirection] = useState<'out' | 'in'>('out');
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('تسليم للمالك');
+  const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const { state, reload } = useLoad(
     () => get<DrawerMovement[]>(`/drawer-movements?branch_id=${session.branchId}`),
@@ -285,11 +287,12 @@ function DrawerMovements() {
         direction,
         amount,
         reason,
-        note: '',
+        note: comment.trim(),
         business_date: todayIso(),
       });
       session.toast(direction === 'out' ? 'سُجّل السحب من الخزينة' : 'سُجّل الإيداع في الخزينة');
       setAmount('');
+      setComment('');
       void reload();
     } catch (error) {
       session.toast(error instanceof Error ? error.message : 'مشكلة في التسجيل', 'error');
@@ -335,10 +338,29 @@ function DrawerMovements() {
             <option>أخرى</option>
           </select>
         </Field>
+        <Field label="تعليق (اختياري)">
+          <input
+            className="input !w-56"
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            placeholder="مثال: PROFIT لسحب الأرباح"
+          />
+        </Field>
         <button type="submit" className="btn-primary" disabled={busy}>
           {busy ? 'جارٍ التسجيل…' : 'تسجيل'}
         </button>
       </form>
+      {state.status === 'ready' &&
+        state.data.some((movement) => movement.is_profit) && (
+          <p className="mt-4 rounded-xl bg-brand-50 px-3 py-2 text-sm font-bold text-brand-800">
+            إجمالي سحب الأرباح الظاهر: {' '}
+            {money(
+              state.data
+                .filter((movement) => movement.is_profit)
+                .reduce((sum, movement) => sum.plus(movement.amount), new Decimal(0)),
+            )}
+          </p>
+        )}
       {state.status === 'ready' && state.data.length > 0 && (
         <ul className="mt-4 divide-y divide-stone-100">
           {state.data.slice(0, 10).map((movement) => (
@@ -352,6 +374,14 @@ function DrawerMovements() {
               </span>
               <span className="flex-1">
                 {movement.reason || 'دون سبب'}
+                {movement.is_profit && (
+                  <span className="ms-2 rounded-full bg-brand-700 px-2 py-0.5 text-[12px] font-bold text-white">
+                    سحب أرباح
+                  </span>
+                )}
+                {movement.note && (
+                  <span className="block text-[13px] text-stone-500">{movement.note}</span>
+                )}
                 <span className="block text-[13px] text-stone-400">
                   {movement.business_date} · {new Date(movement.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
                 </span>

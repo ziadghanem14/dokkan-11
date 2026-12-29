@@ -215,7 +215,7 @@ function AccountsTab() {
 }
 
 
-type ReportTab = 'accounts' | 'profit' | 'analysis' | 'item-profit';
+type ReportTab = 'accounts' | 'profit' | 'analysis' | 'item-profit' | 'comparison' | 'stock-value';
 
 export default function Reports() {
   const [tab, setTab] = useState<ReportTab>('profit');
@@ -223,6 +223,8 @@ export default function Reports() {
     ['profit', 'أرباح وخسائر'],
     ['analysis', 'تحليل مبيعات ومشتريات'],
     ['item-profit', 'ربح كل صنف'],
+    ['comparison', 'مقارنة فترتين'],
+    ['stock-value', 'قيمة المخزن بتاريخ'],
     ['accounts', 'كشف حساب وميزان'],
   ];
   return (
@@ -243,6 +245,8 @@ export default function Reports() {
       {tab === 'profit' && <ProfitLossTab />}
       {tab === 'analysis' && <AnalysisTab />}
       {tab === 'item-profit' && <ItemProfitTab />}
+      {tab === 'comparison' && <ComparisonTab />}
+      {tab === 'stock-value' && <StockValueTab />}
     </div>
   );
 }
@@ -734,6 +738,298 @@ function ItemProfitTab() {
             </div>
           </>
         ))}
+    </section>
+  );
+}
+
+interface ComparisonRow {
+  label: string;
+  quantity_a: string;
+  quantity_b: string;
+  sales_a: string;
+  sales_b: string;
+  sales_diff: string;
+  sales_pct: string | null;
+  profit_a: string;
+  profit_b: string;
+  profit_diff: string;
+  profit_pct: string | null;
+}
+
+interface SalesComparison {
+  group_by: string;
+  rows: ComparisonRow[];
+  total: ComparisonRow;
+}
+
+function pctCell(value: string | null) {
+  if (value === null) return <span className="text-stone-400">جديد</span>;
+  const n = new Decimal(value);
+  return (
+    <span className={`font-bold tabular-nums ${n.lt(0) ? 'text-brick' : 'text-brand-700'}`}>
+      {n.gt(0) ? '+' : ''}
+      {n.toString()}%
+    </span>
+  );
+}
+
+const GROUP_LABEL: Record<string, string> = {
+  item: 'الصنف',
+  party: 'العميل',
+  rep: 'المندوب',
+  warehouse: 'المخزن',
+  month: 'الشهر',
+  day: 'اليوم',
+};
+
+function ComparisonTab() {
+  const [groupBy, setGroupBy] = useState('item');
+  const [fromA, setFromA] = useState(monthStartIso());
+  const [toA, setToA] = useState(todayIso());
+  const [fromB, setFromB] = useState(() => {
+    const first = new Date(monthStartIso() + 'T00:00:00');
+    first.setMonth(first.getMonth() - 1);
+    return `${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, '0')}-01`;
+  });
+  const [toB, setToB] = useState(addDaysIso(monthStartIso(), -1));
+  const { state, reload } = useLoad(
+    () =>
+      get<SalesComparison>(
+        `/reports/sales-comparison?group_by=${groupBy}&from_a=${fromA}&to_a=${toA}&from_b=${fromB}&to_b=${toB}`,
+      ),
+    [groupBy, fromA, toA, fromB, toB],
+  );
+  const dateField = (label: string, value: string, set: (v: string) => void) => (
+    <Field label={label}>
+      <input type="date" className="input !w-40" value={value} onChange={(e) => set(e.target.value)} />
+    </Field>
+  );
+  return (
+    <section className="card p-5">
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <Field label="التجميع حسب">
+          <select className="input !w-40" value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>
+            <option value="item">الصنف</option>
+            <option value="party">العميل</option>
+            <option value="rep">المندوب</option>
+            <option value="warehouse">المخزن</option>
+            <option value="month">الشهر</option>
+            <option value="day">اليوم</option>
+          </select>
+        </Field>
+        <div className="flex flex-wrap items-end gap-2 rounded-2xl bg-brand-50/70 p-2">
+          <span className="px-1 pb-2 text-sm font-bold text-brand-800">الفترة الحالية</span>
+          {dateField('من', fromA, setFromA)}
+          {dateField('إلى', toA, setToA)}
+        </div>
+        <div className="flex flex-wrap items-end gap-2 rounded-2xl bg-stone-100 p-2">
+          <span className="px-1 pb-2 text-sm font-bold text-stone-600">فترة المقارنة</span>
+          {dateField('من', fromB, setFromB)}
+          {dateField('إلى', toB, setToB)}
+        </div>
+      </div>
+      {state.status === 'loading' && <Loading />}
+      {state.status === 'error' && <ErrorBox message={state.message} onRetry={reload} />}
+      {state.status === 'ready' &&
+        (state.data.rows.length === 0 ? (
+          <Empty title="لا مبيعات في الفترتين" hint="غيّر الفترات أو سجّل عملية بيع أولًا" />
+        ) : (
+          <>
+            <button
+              className="btn-outline mb-4"
+              onClick={() =>
+                void exportExcel(
+                  'dokkan-sales-comparison.xlsx',
+                  'مقارنة فترتين',
+                  [...state.data.rows, state.data.total].map((row) => ({
+                    [GROUP_LABEL[groupBy]]: row.label,
+                    'مبيعات الفترة الحالية': Number(row.sales_a),
+                    'مبيعات فترة المقارنة': Number(row.sales_b),
+                    'فرق المبيعات': Number(row.sales_diff),
+                    'نسبة المبيعات %': row.sales_pct === null ? '' : Number(row.sales_pct),
+                    'ربح الفترة الحالية': Number(row.profit_a),
+                    'ربح فترة المقارنة': Number(row.profit_b),
+                    'فرق الربح': Number(row.profit_diff),
+                    'نسبة الربح %': row.profit_pct === null ? '' : Number(row.profit_pct),
+                  })),
+                )
+              }
+            >
+              تصدير Excel
+            </button>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[820px]">
+                <thead className="border-b border-stone-100 bg-stone-50/70">
+                  <tr>
+                    <th className="th">{GROUP_LABEL[groupBy]}</th>
+                    <th className="th">مبيعات الحالية</th>
+                    <th className="th">مبيعات المقارنة</th>
+                    <th className="th">الفرق</th>
+                    <th className="th">النسبة</th>
+                    <th className="th">ربح الحالية</th>
+                    <th className="th">ربح المقارنة</th>
+                    <th className="th">الفرق</th>
+                    <th className="th">النسبة</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {state.data.rows.map((row) => (
+                    <tr key={row.label} className="hover:bg-brand-50/50">
+                      <td className="td font-semibold">{row.label}</td>
+                      <td className="td font-bold">{money(row.sales_a)}</td>
+                      <td className="td text-stone-500">{money(row.sales_b)}</td>
+                      <td className={`td tabular-nums ${new Decimal(row.sales_diff).lt(0) ? 'text-brick' : ''}`}>
+                        {money(row.sales_diff)}
+                      </td>
+                      <td className="td">{pctCell(row.sales_pct)}</td>
+                      <td className="td font-bold text-brand-800">{money(row.profit_a)}</td>
+                      <td className="td text-stone-500">{money(row.profit_b)}</td>
+                      <td className={`td tabular-nums ${new Decimal(row.profit_diff).lt(0) ? 'text-brick' : ''}`}>
+                        {money(row.profit_diff)}
+                      </td>
+                      <td className="td">{pctCell(row.profit_pct)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="border-t-2 border-stone-200 bg-paper">
+                  <tr>
+                    <td className="td font-extrabold">الإجمالي</td>
+                    <td className="td font-extrabold">{money(state.data.total.sales_a)}</td>
+                    <td className="td font-bold text-stone-500">{money(state.data.total.sales_b)}</td>
+                    <td className="td font-bold">{money(state.data.total.sales_diff)}</td>
+                    <td className="td">{pctCell(state.data.total.sales_pct)}</td>
+                    <td className="td font-extrabold text-brand-800">{money(state.data.total.profit_a)}</td>
+                    <td className="td font-bold text-stone-500">{money(state.data.total.profit_b)}</td>
+                    <td className="td font-bold">{money(state.data.total.profit_diff)}</td>
+                    <td className="td">{pctCell(state.data.total.profit_pct)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </>
+        ))}
+    </section>
+  );
+}
+
+interface StockValueRow {
+  warehouse: string;
+  name: string;
+  sku: string;
+  unit: string;
+  quantity: string;
+  average_cost: string;
+  value: string;
+}
+
+interface StockValueReport {
+  date: string;
+  total_value: string;
+  current_value: string;
+  items: StockValueRow[];
+}
+
+function StockValueTab() {
+  const session = useSession();
+  const [date, setDate] = useState(todayIso());
+  const [warehouseId, setWarehouseId] = useState('');
+  const { state, reload } = useLoad(
+    () =>
+      get<StockValueReport>(
+        `/reports/stock-value?date=${date}${warehouseId ? `&warehouse_id=${warehouseId}` : ''}`,
+      ),
+    [date, warehouseId],
+  );
+  return (
+    <section className="card p-5">
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <Field label="قيمة البضاعة في نهاية يوم">
+          <input type="date" className="input !w-44" value={date} max={todayIso()} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+        <Field label="المخزن">
+          <select className="input !w-48" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+            <option value="">كل المخازن</option>
+            {session.warehouses.map((warehouse) => (
+              <option key={warehouse.id} value={warehouse.id}>
+                {warehouse.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      {state.status === 'loading' && <Loading />}
+      {state.status === 'error' && <ErrorBox message={state.message} onRetry={reload} />}
+      {state.status === 'ready' && (
+        <>
+          <div className="mb-4 flex flex-wrap items-center gap-4 rounded-2xl bg-brand-50 px-4 py-3.5">
+            <span className="font-bold text-brand-900">إجمالي قيمة البضاعة في {state.data.date}</span>
+            <span className="text-2xl font-extrabold text-brand-800">{money(state.data.total_value)}</span>
+            {date === todayIso() && (
+              <span className="text-[13px] text-stone-500">
+                قيمة المخزون الحالية {money(state.data.current_value)}
+                {new Decimal(state.data.total_value).equals(state.data.current_value)
+                  ? ' — مطابقة'
+                  : ' — الفرق فروق تقريب التكلفة'}
+              </span>
+            )}
+          </div>
+          {state.data.items.length === 0 ? (
+            <Empty title="لا بضاعة في المخزن في هذا التاريخ" />
+          ) : (
+            <>
+              <button
+                className="btn-outline mb-4"
+                onClick={() =>
+                  void exportExcel(
+                    'dokkan-stock-value.xlsx',
+                    'قيمة المخزن',
+                    state.data.items.map((row) => ({
+                      المخزن: row.warehouse,
+                      الصنف: row.name,
+                      الرمز: row.sku,
+                      الكمية: Number(row.quantity),
+                      الوحدة: row.unit,
+                      'متوسط التكلفة': Number(row.average_cost),
+                      القيمة: Number(row.value),
+                    })),
+                  )
+                }
+              >
+                تصدير Excel
+              </button>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px]">
+                  <thead className="border-b border-stone-100 bg-stone-50/70">
+                    <tr>
+                      <th className="th">الصنف</th>
+                      <th className="th">المخزن</th>
+                      <th className="th">الكمية</th>
+                      <th className="th">متوسط التكلفة</th>
+                      <th className="th">القيمة</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-100">
+                    {state.data.items.map((row) => (
+                      <tr key={`${row.warehouse}-${row.sku}`} className="hover:bg-brand-50/50">
+                        <td className="td font-semibold">
+                          {row.name}
+                          <span className="ms-2 text-xs text-stone-400">{row.sku}</span>
+                        </td>
+                        <td className="td text-stone-500">{row.warehouse}</td>
+                        <td className="td tabular-nums">
+                          {qty(row.quantity)} {row.unit}
+                        </td>
+                        <td className="td tabular-nums">{money(row.average_cost)}</td>
+                        <td className="td font-bold">{money(row.value)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </>
+      )}
     </section>
   );
 }

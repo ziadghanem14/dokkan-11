@@ -185,6 +185,7 @@ fn invoice(
         }],
         created_by: None,
         sales_rep: None,
+        note: None,
         allow_below_cost: false,
         allow_price_override: true,
         allow_negative_stock: false,
@@ -1932,4 +1933,111 @@ async fn price_override_guard_locks_cashier_to_system_price() {
     let mut normal = invoice(&f, InvoiceKind::Sale, None, "cash", "قطعة", "1", "300");
     normal.allow_price_override = false;
     test.db.post_invoice(&normal).await.unwrap();
+}
+
+#[tokio::test]
+async fn comparison_stock_value_note_search_and_profit_drawer() {
+    let Some(test) = setup().await else {
+        eprintln!("TEST_DATABASE_URL not set, skipping");
+        return;
+    };
+    let db = &test.db;
+    let fx = fixture(db).await;
+
+    let mut buy1 = invoice(&fx, InvoiceKind::Purchase, Some(fx.supplier_id), "cash", "قطعة", "10", "40");
+    buy1.business_date = date("2026-12-01");
+    db.post_invoice(&buy1).await.unwrap();
+
+    let mut sale1 = invoice(&fx, InvoiceKind::Sale, None, "cash", "قطعة", "4", "65");
+    sale1.business_date = date("2026-12-02");
+    sale1.note = Some("طلب خاص للعميل".into());
+    db.post_invoice(&sale1).await.unwrap();
+
+    let mut buy2 = invoice(&fx, InvoiceKind::Purchase, Some(fx.supplier_id), "cash", "قطعة", "10", "50");
+    buy2.business_date = date("2026-12-10");
+    db.post_invoice(&buy2).await.unwrap();
+
+    let mut sale2 = invoice(&fx, InvoiceKind::Sale, None, "cash", "قطعة", "2", "65");
+    sale2.business_date = date("2026-12-11");
+    db.post_invoice(&sale2).await.unwrap();
+
+    // Comparison: period A Dec 10-31 vs period B Dec 1-9, by item.
+    // A: sales 130, cost 2 * 46.25 = 92.50, profit 37.50.
+    // B: sales 260, cost 4 * 40 = 160, profit 100.
+    let cmp = db
+        .sales_comparison(
+            fx.company_id,
+            "item",
+            date("2026-12-10"),
+            date("2026-12-31"),
+            date("2026-12-01"),
+            date("2026-12-09"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cmp.rows.len(), 1);
+    assert_eq!(cmp.total.sales_a, d("130.00"));
+    assert_eq!(cmp.total.sales_b, d("260.00"));
+    assert_eq!(cmp.total.sales_pct, Some(d("-50.0")));
+    assert_eq!(cmp.total.profit_a, d("37.50"));
+    assert_eq!(cmp.total.profit_b, d("100.00"));
+
+    // Stock value at a past date uses historical movement costs.
+    let at_dec2 = db
+        .stock_value_at(fx.company_id, None, date("2026-12-02"))
+        .await
+        .unwrap();
+    assert_eq!(at_dec2.items.len(), 1);
+    assert_eq!(at_dec2.items[0].quantity, d("6"));
+    assert_eq!(at_dec2.total_value, d("240.00"));
+
+    // At/after the last movement it equals today's stock value.
+    let at_end = db
+        .stock_value_at(fx.company_id, None, date("2026-12-31"))
+        .await
+        .unwrap();
+    assert_eq!(at_end.total_value, d("647.50"));
+    assert_eq!(at_end.total_value, at_end.current_value);
+
+    // Invoice search finds the note (and the party name).
+    let found = db
+        .list_invoices_filtered(
+            fx.company_id,
+            &dokkan_db::posting::InvoiceFilter {
+                search: Some("طلب خاص".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].invoice.note, "طلب خاص للعميل");
+
+    // Drawer withdrawal with a PROFIT comment is flagged, and the
+    // cash balance still drops by exactly the amount.
+    let before = db.cash_balance(fx.company_id).await.unwrap();
+    let movement = db
+        .create_drawer_movement(
+            fx.company_id,
+            None,
+            &dokkan_db::phase7::NewDrawerMovement {
+                branch_id: fx.branch_id,
+                direction: "out".into(),
+                amount: d("100"),
+                reason: "تسليم للمالك".into(),
+                note: "PROFIT".into(),
+                business_date: date("2026-12-12"),
+                client_uuid: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(movement.is_profit);
+    let listed = db.list_drawer_movements(fx.company_id, fx.branch_id).await.unwrap();
+    assert!(listed[0].is_profit);
+    assert_eq!(listed[0].note, "PROFIT");
+    let after = db.cash_balance(fx.company_id).await.unwrap();
+    assert_eq!(before - after, d("100.00"));
+
+    test.cleanup().await;
 }

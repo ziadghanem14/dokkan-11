@@ -200,6 +200,7 @@ pub struct Invoice {
     pub created_at: DateTime<Utc>,
     pub client_uuid: Option<Uuid>,
     pub sales_rep: Option<String>,
+    pub note: String,
     pub void_reason: Option<String>,
     pub voided_at: Option<DateTime<Utc>>,
 }

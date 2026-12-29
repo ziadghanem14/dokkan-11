@@ -18,6 +18,7 @@ interface InvoiceRow {
   status: string;
   party_name: string | null;
   sales_rep: string | null;
+  note: string;
   void_reason: string | null;
   created_at: string;
 }
@@ -121,7 +122,7 @@ export default function SalesHistory() {
           <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
           <input
             className="input !ps-9"
-            placeholder="ابحث برقم الفاتورة…"
+            placeholder="ابحث برقم الفاتورة أو الملحوظة أو الطرف…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -161,7 +162,14 @@ export default function SalesHistory() {
                     <td className="td text-stone-500">
                       {row.business_date} · {new Date(row.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
                     </td>
-                    <td className="td">{row.party_name ?? 'نقدي دون عميل أو مورد'}</td>
+                    <td className="td">
+                      {row.party_name ?? 'نقدي دون عميل أو مورد'}
+                      {row.note && (
+                        <span className="block max-w-56 truncate text-[13px] text-stone-400" title={row.note}>
+                          {row.note}
+                        </span>
+                      )}
+                    </td>
                     <td className="td text-stone-500">
                       {row.settlement === 'cash' ? 'نقدي' : `آجل${new Decimal(row.remaining_amount).gt(0) ? ` (المتبقي ${money(row.remaining_amount)})` : ' (سُدّد)'}`}
                     </td>
@@ -204,6 +212,12 @@ export default function SalesHistory() {
             {detail.invoice.settlement === 'cash' ? 'نقدي' : 'آجل'}
             {detail.invoice.status === 'void' && ` · ملغاة: ${detail.invoice.void_reason ?? ''}`}
           </p>
+          {detail.invoice.note && (
+            <p className="mb-3 rounded-xl bg-stone-100 px-3 py-2 text-sm">
+              <span className="font-bold">ملحوظة: </span>
+              {detail.invoice.note}
+            </p>
+          )}
           <table className="w-full">
             <tbody className="divide-y divide-stone-100">
               {detail.lines.map((line) => (

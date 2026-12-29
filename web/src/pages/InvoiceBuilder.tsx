@@ -113,6 +113,7 @@ export default function InvoiceBuilder({
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'wallet' | 'bank'>('cash');
   const [partyId, setPartyId] = useState('');
   const [salesRep, setSalesRep] = useState('');
+  const [note, setNote] = useState('');
   const [category, setCategory] = useState('');
   const [priceList, setPriceList] = useState<'retail' | 'wholesale' | 'half_wholesale'>('retail');
   const [tendered, setTendered] = useState('');
@@ -160,6 +161,7 @@ export default function InvoiceBuilder({
     if (!session.advanced) {
       setPriceList('retail');
       setSalesRep('');
+      setNote('');
     }
   }, [session.advanced]);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -430,6 +432,7 @@ export default function InvoiceBuilder({
       warehouse_id: session.warehouseId,
       party_id: partyId || null,
       sales_rep: kind === 'sale' && salesRep ? salesRep : null,
+      note: note.trim() || null,
       invoice_type: kind,
       device_id: deviceId(),
       business_date: businessDate,
@@ -1224,6 +1227,16 @@ export default function InvoiceBuilder({
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div>
+              <input
+                className="input"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="ملحوظة على الفاتورة (اختيارية)"
+                aria-label="ملحوظة على الفاتورة"
+              />
             </div>
 
             {kind === 'sale' && session.advanced && state.data.reps.length > 0 && (

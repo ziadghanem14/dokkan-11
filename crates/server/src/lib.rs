@@ -1761,6 +1761,56 @@ async fn vat_report(
 }
 
 #[derive(Deserialize)]
+struct ComparisonQuery {
+    group_by: String,
+    from_a: NaiveDate,
+    to_a: NaiveDate,
+    from_b: NaiveDate,
+    to_b: NaiveDate,
+}
+
+async fn sales_comparison(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<ComparisonQuery>,
+) -> ApiResult<dokkan_db::reports::SalesComparison> {
+    user.require_permission("reports")?;
+    Ok(Json(
+        state
+            .db
+            .sales_comparison(
+                user.company_id,
+                &query.group_by,
+                query.from_a,
+                query.to_a,
+                query.from_b,
+                query.to_b,
+            )
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct StockValueQuery {
+    date: NaiveDate,
+    warehouse_id: Option<Uuid>,
+}
+
+async fn stock_value(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<StockValueQuery>,
+) -> ApiResult<dokkan_db::reports::StockValueReport> {
+    user.require_permission("reports")?;
+    Ok(Json(
+        state
+            .db
+            .stock_value_at(user.company_id, query.warehouse_id, query.date)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
 struct ImportItems {
     rows: Vec<dokkan_db::import::ImportItemRow>,
 }
@@ -3082,6 +3132,8 @@ pub fn router(state: AppState) -> Router {
         .route("/reports/item-movement", get(item_movement))
         .route("/reports/best-sellers", get(best_sellers))
         .route("/reports/sales-by-hour", get(sales_by_hour))
+        .route("/reports/sales-comparison", get(sales_comparison))
+        .route("/reports/stock-value", get(stock_value))
         .route("/import/items", post(import_items))
         .route("/import/parties", post(import_parties))
         .route("/import/opening-stock", post(import_opening_stock))

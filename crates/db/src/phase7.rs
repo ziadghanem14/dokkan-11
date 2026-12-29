@@ -1397,6 +1397,21 @@ pub struct DrawerMovement {
     pub note: String,
     pub business_date: NaiveDate,
     pub created_at: DateTime<Utc>,
+    /// Computed on read: a withdrawal whose comment/reason says
+    /// PROFIT or أرباح is shown as a profit withdrawal. Display only;
+    /// the drawer balance calculation never depends on it.
+    #[sqlx(skip)]
+    pub is_profit: bool,
+}
+
+/// A drawer withdrawal counts as a profit withdrawal when its free
+/// comment (or reason) mentions PROFIT / أرباح / ربح.
+pub fn is_profit_withdrawal(direction: &str, reason: &str, note: &str) -> bool {
+    if direction != "out" {
+        return false;
+    }
+    let text = format!("{reason} {note}").to_lowercase();
+    text.contains("profit") || text.contains("أرباح") || text.contains("ارباح") || text.contains("ربح")
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1482,7 +1497,7 @@ impl Db {
         let mut tx = self.pool.begin().await?;
         check_period_lock(&mut tx, company_id, new.business_date).await?;
         let movement_id = Uuid::now_v7();
-        let movement = sqlx::query_as::<_, DrawerMovement>(
+        let mut movement = sqlx::query_as::<_, DrawerMovement>(
             "INSERT INTO drawer_movements (id, company_id, branch_id, direction, amount,
                 reason, note, business_date, created_by, client_uuid)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
@@ -1493,7 +1508,7 @@ impl Db {
         .bind(&new.direction)
         .bind(new.amount)
         .bind(new.reason.trim())
-        .bind(&new.note)
+        .bind(new.note.trim())
         .bind(new.business_date)
         .bind(created_by)
         .bind(new.client_uuid)
@@ -1518,10 +1533,18 @@ impl Db {
             JournalInsert {
                 company_id,
                 business_date: new.business_date,
-                memo: if new.direction == "out" {
-                    "سحب من الخزينة"
-                } else {
-                    "إيداع في الخزينة"
+                memo: &{
+                    let base = if new.direction == "out" {
+                        "سحب من الخزينة"
+                    } else {
+                        "إيداع في الخزينة"
+                    };
+                    let comment = new.note.trim();
+                    if comment.is_empty() {
+                        base.to_string()
+                    } else {
+                        format!("{base} — {comment}")
+                    }
                 },
                 document_type: "drawer_movement",
                 document_id: movement_id,
@@ -1542,10 +1565,14 @@ impl Db {
                 "direction": new.direction,
                 "amount": new.amount.to_string(),
                 "reason": new.reason,
+                "note": new.note.trim(),
+                "is_profit": is_profit_withdrawal(&new.direction, &new.reason, &new.note),
             }),
         )
         .await?;
         tx.commit().await?;
+        movement.is_profit =
+            is_profit_withdrawal(&movement.direction, &movement.reason, &movement.note);
         Ok(movement)
     }
 
@@ -1554,7 +1581,7 @@ impl Db {
         company_id: Uuid,
         branch_id: Uuid,
     ) -> DbResult<Vec<DrawerMovement>> {
-        Ok(sqlx::query_as::<_, DrawerMovement>(
+        let mut rows = sqlx::query_as::<_, DrawerMovement>(
             "SELECT * FROM drawer_movements
               WHERE company_id = $1 AND branch_id = $2
               ORDER BY business_date DESC, created_at DESC LIMIT 100",
@@ -1562,7 +1589,11 @@ impl Db {
         .bind(company_id)
         .bind(branch_id)
         .fetch_all(&self.pool)
-        .await?)
+        .await?;
+        for row in &mut rows {
+            row.is_profit = is_profit_withdrawal(&row.direction, &row.reason, &row.note);
+        }
+        Ok(rows)
     }
 
     /// Physical count: book the difference as an invoice at the selling
@@ -1707,6 +1738,7 @@ impl Db {
                 }],
                 created_by,
                 sales_rep: None,
+                note: None,
                 allow_below_cost: true,
                 allow_price_override: true,
                 allow_negative_stock: false,
@@ -1887,5 +1919,19 @@ impl Db {
             invoice_number: None,
             unit_price: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod drawer_tests {
+    use super::is_profit_withdrawal;
+
+    #[test]
+    fn profit_comment_marks_withdrawal() {
+        assert!(is_profit_withdrawal("out", "تسليم للمالك", "PROFIT"));
+        assert!(is_profit_withdrawal("out", "", "سحب أرباح الشهر"));
+        assert!(is_profit_withdrawal("out", "أخرى", "profit june"));
+        assert!(!is_profit_withdrawal("out", "عهدة", ""));
+        assert!(!is_profit_withdrawal("in", "", "PROFIT"));
     }
 }

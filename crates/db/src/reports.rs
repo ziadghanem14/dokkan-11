@@ -720,3 +720,296 @@ impl Db {
         })
     }
 }
+
+// ---------------------------------------------------------------------------
+// Sales comparison (two periods) + stock value at a past date
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ComparisonRow {
+    pub label: String,
+    pub quantity_a: Decimal,
+    pub quantity_b: Decimal,
+    pub sales_a: Decimal,
+    pub sales_b: Decimal,
+    pub sales_diff: Decimal,
+    /// Percent change of sales vs period B; null when B is zero.
+    pub sales_pct: Option<Decimal>,
+    pub profit_a: Decimal,
+    pub profit_b: Decimal,
+    pub profit_diff: Decimal,
+    pub profit_pct: Option<Decimal>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SalesComparison {
+    pub group_by: String,
+    pub rows: Vec<ComparisonRow>,
+    pub total: ComparisonRow,
+}
+
+fn pct_change(a: Decimal, b: Decimal) -> Option<Decimal> {
+    if b.is_zero() {
+        None
+    } else {
+        Some(((a - b) / b.abs() * Decimal::from(100)).round_dp(1))
+    }
+}
+
+fn comparison_row(
+    label: String,
+    a: (Decimal, Decimal, Decimal),
+    b: (Decimal, Decimal, Decimal),
+) -> ComparisonRow {
+    let (sales_a, sales_b) = (a.1.round_dp(2), b.1.round_dp(2));
+    let (profit_a, profit_b) = (a.2.round_dp(2), b.2.round_dp(2));
+    ComparisonRow {
+        label,
+        quantity_a: a.0,
+        quantity_b: b.0,
+        sales_a,
+        sales_b,
+        sales_diff: sales_a - sales_b,
+        sales_pct: pct_change(sales_a, sales_b),
+        profit_a,
+        profit_b,
+        profit_diff: profit_a - profit_b,
+        profit_pct: pct_change(profit_a, profit_b),
+    }
+}
+
+/// Merge per-period aggregates (label, quantity, sales, profit) into
+/// comparison rows. Pure so the money math is unit-testable.
+pub fn merge_comparison(
+    period_a: Vec<(String, Decimal, Decimal, Decimal)>,
+    period_b: Vec<(String, Decimal, Decimal, Decimal)>,
+) -> (Vec<ComparisonRow>, ComparisonRow) {
+    use std::collections::BTreeMap;
+    let mut map: BTreeMap<String, [(Decimal, Decimal, Decimal); 2]> = BTreeMap::new();
+    for (label, q, s, p) in period_a {
+        map.entry(label).or_default()[0] = (q, s, p);
+    }
+    for (label, q, s, p) in period_b {
+        map.entry(label).or_default()[1] = (q, s, p);
+    }
+    let mut rows: Vec<ComparisonRow> = map
+        .into_iter()
+        .map(|(label, [a, b])| comparison_row(label, a, b))
+        .collect();
+    rows.sort_by(|x, y| y.sales_a.cmp(&x.sales_a).then(y.sales_b.cmp(&x.sales_b)));
+    let sum = |pick: fn(&ComparisonRow) -> Decimal| rows.iter().map(pick).sum::<Decimal>();
+    let total = comparison_row(
+        "الإجمالي".into(),
+        (sum(|r| r.quantity_a), sum(|r| r.sales_a), sum(|r| r.profit_a)),
+        (sum(|r| r.quantity_b), sum(|r| r.sales_b), sum(|r| r.profit_b)),
+    );
+    (rows, total)
+}
+
+const MONTH_NAMES: [&str; 12] = [
+    "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر",
+    "أكتوبر", "نوفمبر", "ديسمبر",
+];
+
+impl Db {
+    /// Sales and gross profit grouped by item / customer / rep /
+    /// warehouse / month-of-year / day-of-month, for two periods side
+    /// by side. Returns are netted; profit uses the actual applied
+    /// unit cost recorded on each sale line.
+    pub async fn sales_comparison(
+        &self,
+        company_id: Uuid,
+        group_by: &str,
+        from_a: NaiveDate,
+        to_a: NaiveDate,
+        from_b: NaiveDate,
+        to_b: NaiveDate,
+    ) -> DbResult<SalesComparison> {
+        let group_expr = match group_by {
+            "item" => "COALESCE(it.name, l.description)",
+            "party" => "COALESCE(p.name, 'نقدي دون عميل')",
+            "rep" => "COALESCE(NULLIF(i.sales_rep, ''), 'دون مندوب')",
+            "warehouse" => "w.name",
+            // Month/day buckets align the two periods (December vs
+            // November by day number, 2026 vs 2025 by month).
+            "month" => "EXTRACT(MONTH FROM i.business_date)::int::text",
+            "day" => "EXTRACT(DAY FROM i.business_date)::int::text",
+            _ => {
+                return Err(DbError::Validation(
+                    "يجب أن يكون التجميع حسب الصنف أو العميل أو المندوب أو المخزن أو الشهر أو اليوم"
+                        .into(),
+                ))
+            }
+        };
+        let sql = format!(
+            "SELECT {group_expr} AS label,
+                    COALESCE(SUM(CASE WHEN i.invoice_type='sale_return' THEN -l.quantity_base ELSE l.quantity_base END),0),
+                    COALESCE(SUM(CASE WHEN i.invoice_type='sale_return' THEN -l.net ELSE l.net END),0),
+                    COALESCE(SUM(CASE WHEN i.invoice_type='sale_return' THEN -l.net ELSE l.net END)
+                      - SUM(CASE WHEN i.invoice_type='sale_return' THEN -1 ELSE 1 END
+                            * COALESCE(l.unit_cost_applied,0) * l.quantity_base),0)
+               FROM invoices i
+               JOIN invoice_lines l ON l.company_id = i.company_id AND l.invoice_id = i.id
+               LEFT JOIN items it ON it.company_id = l.company_id AND it.id = l.item_id
+               LEFT JOIN parties p ON p.company_id = i.company_id AND p.id = i.party_id
+               JOIN warehouses w ON w.company_id = i.company_id AND w.id = i.warehouse_id
+              WHERE i.company_id = $1 AND i.invoice_type IN ('sale','sale_return')
+                AND i.status = 'posted' AND i.business_date BETWEEN $2 AND $3
+              GROUP BY label"
+        );
+        let fetch = |from: NaiveDate, to: NaiveDate| {
+            let sql = sql.clone();
+            async move {
+                sqlx::query_as::<_, (String, Decimal, Decimal, Decimal)>(&sql)
+                    .bind(company_id)
+                    .bind(from)
+                    .bind(to)
+                    .fetch_all(&self.pool)
+                    .await
+            }
+        };
+        let relabel = |rows: Vec<(String, Decimal, Decimal, Decimal)>| {
+            rows.into_iter()
+                .map(|(label, q, s, p)| {
+                    let label = match group_by {
+                        "month" => label
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|m| MONTH_NAMES.get(m.wrapping_sub(1)))
+                            .map(|name| name.to_string())
+                            .unwrap_or(label),
+                        "day" => format!("يوم {label}"),
+                        _ => label,
+                    };
+                    (label, q, s, p)
+                })
+                .collect::<Vec<_>>()
+        };
+        let a = relabel(fetch(from_a, to_a).await?);
+        let b = relabel(fetch(from_b, to_b).await?);
+        let (rows, total) = merge_comparison(a, b);
+        Ok(SalesComparison {
+            group_by: group_by.to_string(),
+            rows,
+            total,
+        })
+    }
+
+    /// Stock quantity and value per item as of the end of `date`,
+    /// from historical movements at their recorded costs (signed
+    /// total_cost), never today's average. For today this equals the
+    /// current stock value up to rounding residuals.
+    pub async fn stock_value_at(
+        &self,
+        company_id: Uuid,
+        warehouse_id: Option<Uuid>,
+        date: NaiveDate,
+    ) -> DbResult<StockValueReport> {
+        let rows: Vec<(String, String, String, String, Decimal, Decimal)> = sqlx::query_as(
+            "SELECT w.name, it.name, it.sku, it.base_unit_name,
+                    SUM(CASE WHEN m.kind='inbound' THEN m.quantity ELSE -m.quantity END),
+                    SUM(CASE WHEN m.kind='inbound' THEN m.total_cost ELSE -m.total_cost END)
+               FROM stock_movements m
+               JOIN items it ON it.company_id = m.company_id AND it.id = m.item_id
+               JOIN warehouses w ON w.company_id = m.company_id AND w.id = m.warehouse_id
+              WHERE m.company_id = $1 AND m.business_date <= $2
+                AND ($3::uuid IS NULL OR m.warehouse_id = $3)
+              GROUP BY w.name, it.name, it.sku, it.base_unit_name
+             HAVING SUM(CASE WHEN m.kind='inbound' THEN m.quantity ELSE -m.quantity END) <> 0
+                 OR SUM(CASE WHEN m.kind='inbound' THEN m.total_cost ELSE -m.total_cost END) <> 0
+              ORDER BY w.name, it.name",
+        )
+        .bind(company_id)
+        .bind(date)
+        .bind(warehouse_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let current_value: Decimal = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(quantity * average_cost), 0) FROM stock_positions
+              WHERE company_id = $1 AND ($2::uuid IS NULL OR warehouse_id = $2)",
+        )
+        .bind(company_id)
+        .bind(warehouse_id)
+        .fetch_one(&self.pool)
+        .await?;
+        let items: Vec<StockValueRow> = rows
+            .into_iter()
+            .map(|(warehouse, name, sku, unit, quantity, value)| StockValueRow {
+                warehouse,
+                name,
+                sku,
+                unit,
+                quantity,
+                average_cost: if quantity.is_zero() {
+                    Decimal::ZERO
+                } else {
+                    (value / quantity).round_dp(4)
+                },
+                value,
+            })
+            .collect();
+        let total_value = items.iter().map(|r| r.value).sum();
+        Ok(StockValueReport {
+            date,
+            total_value,
+            current_value: current_value.round_dp(2),
+            items,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StockValueRow {
+    pub warehouse: String,
+    pub name: String,
+    pub sku: String,
+    pub unit: String,
+    pub quantity: Decimal,
+    pub average_cost: Decimal,
+    pub value: Decimal,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StockValueReport {
+    pub date: NaiveDate,
+    pub total_value: Decimal,
+    /// Today's stock value for the same warehouse filter, so the
+    /// caller can cross-check when date is today.
+    pub current_value: Decimal,
+    pub items: Vec<StockValueRow>,
+}
+
+#[cfg(test)]
+mod comparison_tests {
+    use super::*;
+    use std::str::FromStr;
+
+    fn d(s: &str) -> Decimal {
+        Decimal::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn merge_computes_diff_and_percent() {
+        let a = vec![
+            ("ريد بول".into(), d("10"), d("650"), d("200")),
+            ("جديد".into(), d("2"), d("100"), d("40")),
+        ];
+        let b = vec![
+            ("ريد بول".into(), d("8"), d("520"), d("160")),
+            ("قديم".into(), d("1"), d("50"), d("10")),
+        ];
+        let (rows, total) = merge_comparison(a, b);
+        assert_eq!(rows.len(), 3);
+        let red = rows.iter().find(|r| r.label == "ريد بول").unwrap();
+        assert_eq!(red.sales_diff, d("130"));
+        assert_eq!(red.sales_pct, Some(d("25.0")));
+        assert_eq!(red.profit_pct, Some(d("25.0")));
+        let new = rows.iter().find(|r| r.label == "جديد").unwrap();
+        assert_eq!(new.sales_pct, None);
+        let old = rows.iter().find(|r| r.label == "قديم").unwrap();
+        assert_eq!(old.sales_pct, Some(d("-100.0")));
+        assert_eq!(total.sales_a, d("750"));
+        assert_eq!(total.sales_b, d("570"));
+        assert_eq!(total.profit_a, d("240"));
+    }
+}

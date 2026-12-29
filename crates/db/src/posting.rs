@@ -118,6 +118,9 @@ pub struct PostInvoice {
     /// Optional sales rep display name (مندوب) for rep analysis.
     #[serde(default)]
     pub sales_rep: Option<String>,
+    /// Free-text note saved on the invoice and searchable in history.
+    #[serde(default)]
+    pub note: Option<String>,
     /// Set by the server from the user's below_cost permission; any
     /// client-sent value is overwritten there.
     #[serde(default)]
@@ -952,8 +955,8 @@ impl Db {
             "INSERT INTO invoices (id, company_id, branch_id, warehouse_id, party_id, invoice_type,
                 device_id, sequence, document_number, business_date, due_date, settlement,
                 gross, discount, invoice_discount, net, tax, table_tax, total, cogs_total,
-                remaining_amount, created_by, client_uuid, sales_rep, original_invoice_id, payment_method)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)",
+                remaining_amount, created_by, client_uuid, sales_rep, original_invoice_id, payment_method, note)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)",
         )
         .bind(invoice_id)
         .bind(input.company_id)
@@ -981,6 +984,7 @@ impl Db {
         .bind(input.sales_rep.as_deref().map(str::trim).filter(|v| !v.is_empty()))
         .bind(input.original_invoice_id)
         .bind(&input.payment_method)
+        .bind(input.note.as_deref().map(str::trim).unwrap_or(""))
         .execute(&mut *tx)
         .await
         .map_err(DbError::map_conflict)?;
@@ -1192,16 +1196,28 @@ impl Db {
         company_id: Uuid,
         filter: &InvoiceFilter,
     ) -> DbResult<Vec<InvoiceListRow>> {
+        // Search matches document number, the free-text note, or the
+        // party name; LIKE wildcards in the term are escaped.
+        let search_pattern = filter.search.as_ref().map(|term| {
+            format!(
+                "%{}%",
+                term.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+            )
+        });
         let rows = sqlx::query_as::<_, Invoice>(
-            "SELECT * FROM invoices
-              WHERE company_id = $1
-                AND ($2::uuid IS NULL OR party_id = $2)
-                AND (NOT $3 OR remaining_amount > 0)
-                AND ($4::text IS NULL OR invoice_type = $4)
-                AND ($5::date IS NULL OR business_date >= $5)
-                AND ($6::date IS NULL OR business_date <= $6)
-                AND ($7::text IS NULL OR document_number ILIKE '%' || $7 || '%')
-              ORDER BY business_date DESC, created_at DESC
+            "SELECT i.* FROM invoices i
+              LEFT JOIN parties p ON p.company_id = i.company_id AND p.id = i.party_id
+              WHERE i.company_id = $1
+                AND ($2::uuid IS NULL OR i.party_id = $2)
+                AND (NOT $3 OR i.remaining_amount > 0)
+                AND ($4::text IS NULL OR i.invoice_type = $4)
+                AND ($5::date IS NULL OR i.business_date >= $5)
+                AND ($6::date IS NULL OR i.business_date <= $6)
+                AND ($7::text IS NULL
+                     OR i.document_number ILIKE $7 ESCAPE '\\'
+                     OR i.note ILIKE $7 ESCAPE '\\'
+                     OR p.name ILIKE $7 ESCAPE '\\')
+              ORDER BY i.business_date DESC, i.created_at DESC
               LIMIT 300",
         )
         .bind(company_id)
@@ -1210,7 +1226,7 @@ impl Db {
         .bind(&filter.invoice_type)
         .bind(filter.from)
         .bind(filter.to)
-        .bind(&filter.search)
+        .bind(&search_pattern)
         .fetch_all(&self.pool)
         .await?;
         let mut result = Vec::with_capacity(rows.len());
