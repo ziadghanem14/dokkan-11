@@ -596,25 +596,45 @@ export default function InvoiceBuilder({
       // penalise wasted empty cells in the last row.
       const ratioPenalty = Math.abs(Math.log(tileW / tileH / 1.45));
       const waste = cols * rows - n;
-      const score = Math.min(tileW / 1.45, tileH) - ratioPenalty * 26 - waste * 2;
+      const shortPenalty = tileH < 92 ? (92 - tileH) * 2 : 0;
+      const score = Math.min(tileW / 1.45, tileH) - ratioPenalty * 26 - waste * 2 - shortPenalty;
       if (score > best.score) best = { cols, rows, tileW, tileH, score };
     }
     if (best.tileW === 0) {
       const cols = Math.ceil(Math.sqrt(n * (gridSize.w / gridSize.h)));
       best = { cols, rows: Math.ceil(n / cols), tileW: gridSize.w / cols, tileH: gridSize.h / Math.ceil(n / cols), score: 0 };
     }
-    const { tileH, tileW } = best;
+    // Cap tile size near the ~12-20 item look: a category with two
+    // items must not stretch into two giant empty tiles. Capped
+    // tiles pack at the top/start of the grid instead of filling it.
+    let { cols, rows } = best;
+    let tileW = Math.min(best.tileW, 240);
+    let tileH = Math.min(best.tileH, 190);
+    const capped = tileW < best.tileW - 1 || tileH < best.tileH - 1;
+    if (capped) {
+      // Re-pack at capped width so few items sit side by side in a
+      // row at the top instead of stacking in one column.
+      cols = Math.min(n, Math.max(1, Math.floor((gridSize.w + gap) / (240 + gap))));
+      rows = Math.ceil(n / cols);
+      tileW = Math.min(240, (gridSize.w - gap * (cols - 1)) / cols);
+      tileH = Math.min(190, (gridSize.h - gap * (rows - 1)) / rows);
+    }
     const pad = tileH >= 128 ? 12 : tileH >= 88 ? 8 : 6;
-    const priceFont = tileH >= 150 ? 30 : tileH >= 118 ? 23 : tileH >= 92 ? 20 : tileH >= 70 ? 16 : 14;
-    const showTop = tileH >= 92;
+    const priceFont = tileH >= 150 ? 30 : tileH >= 118 ? 23 : tileH >= 92 ? 18 : tileH >= 70 ? 16 : 14;
+    const showTop = tileH >= 118;
     const showMeta = tileH >= 118 && tileW >= 120;
     // Reserve the fixed rows first (category row, meta, price) so a
     // two-line name can never push the price out of the tile: the
     // name font shrinks to whatever height is actually left.
     const nameRoom = tileH - pad * 2 - (showTop ? 34 : 0) - (showMeta ? 18 : 0) - (priceFont * 1.25 + 6);
-    const nameFont = Math.max(15, Math.min(24, Math.floor(nameRoom / (2 * 1.35))));
+    const nameFont = Math.max(13, Math.min(24, Math.floor(nameRoom / (2 * 1.35))));
     return {
       ...best,
+      cols,
+      rows,
+      tileW,
+      tileH,
+      capped,
       gap,
       nameFont,
       priceFont,
@@ -767,12 +787,16 @@ export default function InvoiceBuilder({
             <div
               ref={gridRef}
               data-fit-grid={fit ? `${fit.cols}x${fit.rows}` : undefined}
-              className="grid min-h-0 flex-1 content-start grid-cols-2 gap-2 overflow-y-auto pe-1 sm:grid-cols-3 lg:content-stretch lg:overflow-hidden lg:pe-0"
+              className="grid min-h-0 flex-1 content-start grid-cols-2 gap-2 overflow-y-auto pe-1 sm:grid-cols-3 lg:content-start lg:overflow-hidden lg:pe-0"
               style={
                 fit
                   ? {
-                      gridTemplateColumns: `repeat(${fit.cols}, minmax(0, 1fr))`,
-                      gridTemplateRows: `repeat(${fit.rows}, minmax(0, 1fr))`,
+                      gridTemplateColumns: fit.capped
+                        ? `repeat(${fit.cols}, ${fit.tileW}px)`
+                        : `repeat(${fit.cols}, minmax(0, 1fr))`,
+                      gridTemplateRows: fit.capped
+                        ? `repeat(${fit.rows}, ${fit.tileH}px)`
+                        : `repeat(${fit.rows}, minmax(0, 1fr))`,
                       gap: fit.gap,
                     }
                   : undefined
@@ -879,7 +903,7 @@ export default function InvoiceBuilder({
                     </span>
                     <span className="pointer-events-none flex shrink-0 items-baseline justify-between gap-2 text-[13px] tabular-nums text-stone-500 lg:mt-auto lg:pt-1 lg:leading-[1.25]">
                       <b className="text-brand-700 lg:font-extrabold" style={fit ? { fontSize: fit.priceFont } : undefined}>{basePrice ? money(basePrice) : 'دون سعر'}</b>
-                      {detail.item.track_stock && fit && !fit.showMeta && (
+                      {detail.item.track_stock && fit && !fit.showMeta && fit.tileW >= 110 && (
                         <span className={`hidden text-[11px] font-semibold text-stone-400 lg:inline ${stockQty.lt(0) ? 'font-bold text-brick' : ''}`}>
                           {qty(stockQty.toString())} {detail.item.base_unit_name}
                         </span>
