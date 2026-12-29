@@ -598,14 +598,24 @@ export default function InvoiceBuilder({
       best = { cols, rows: Math.ceil(n / cols), tileW: gridSize.w / cols, tileH: gridSize.h / Math.ceil(n / cols), score: 0 };
     }
     const { tileH, tileW } = best;
+    const pad = tileH >= 128 ? 12 : tileH >= 88 ? 8 : 6;
+    const priceFont = tileH >= 150 ? 30 : tileH >= 118 ? 23 : tileH >= 92 ? 20 : tileH >= 70 ? 16 : 14;
+    const showTop = tileH >= 92;
+    const showMeta = tileH >= 118 && tileW >= 120;
+    // Reserve the fixed rows first (category row, meta, price) so a
+    // two-line name can never push the price out of the tile: the
+    // name font shrinks to whatever height is actually left.
+    const nameRoom = tileH - pad * 2 - (showTop ? 34 : 0) - (showMeta ? 18 : 0) - (priceFont * 1.25 + 6);
+    const nameFont = Math.max(15, Math.min(24, Math.floor(nameRoom / (2 * 1.35))));
     return {
       ...best,
       gap,
-      nameFont: tileH >= 150 ? 24 : tileH >= 118 ? 20 : tileH >= 92 ? 17 : tileH >= 70 ? 15 : 13,
-      priceFont: tileH >= 150 ? 30 : tileH >= 118 ? 24 : tileH >= 92 ? 20 : tileH >= 70 ? 17 : 15,
-      showMeta: tileH >= 118 && tileW >= 120,
+      nameFont,
+      priceFont,
+      showMeta,
+      showTop,
       showBest: tileH >= 118,
-      pad: tileH >= 128 ? 14 : tileH >= 88 ? 10 : 7,
+      pad,
     };
   }, [filtered.length, gridSize, isDesktop]);
 
@@ -794,7 +804,7 @@ export default function InvoiceBuilder({
                         style={{ backgroundColor: categoryColor(detail.item.category) }}
                       />
                     )}
-                    <span className="pointer-events-none relative mb-1 hidden shrink-0 items-center gap-1.5 text-[12px] font-bold text-stone-400 lg:flex">
+                    <span className={`pointer-events-none relative mb-1 hidden shrink-0 items-center gap-1.5 text-[12px] font-bold text-stone-400 ${fit && !fit.showTop ? '' : 'lg:flex'}`}>
                       {detail.item.category ? (
                         <>
                           <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: categoryColor(detail.item.category) }} />
@@ -845,7 +855,7 @@ export default function InvoiceBuilder({
                       </span>
                     )}
                     <span
-                      className="pointer-events-none mt-2 text-[15px] font-bold leading-snug lg:mt-0.5 lg:shrink-0 lg:line-clamp-2 lg:py-0.5 lg:font-extrabold lg:leading-[1.35]"
+                      className="pointer-events-none mt-2 line-clamp-2 break-words text-[15px] font-bold leading-snug [overflow-wrap:anywhere] lg:mt-0.5 lg:min-h-0 lg:flex-1 lg:overflow-hidden lg:py-0.5 lg:font-extrabold lg:leading-[1.35]"
                       style={fit ? { fontSize: fit.nameFont } : undefined}
                     >
                       {detail.item.name}
