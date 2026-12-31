@@ -479,10 +479,8 @@ html.dark .tab-active { background: #2e7d64 !important; }
      surface, soft-square buttons, clear icons, number centered on a
      neutral inset. No filled green capsules, no glow. */
   .tile-counter, .qty-control { box-shadow: 0 1px 2px rgba(24, 24, 27, 0.05); }
-  .counter-btn svg, .qty-btn svg, .tile-add svg { height: 1rem; width: 1rem; stroke-width: 2.5; }
+  .counter-btn svg, .qty-btn svg { height: 1rem; width: 1rem; stroke-width: 2.5; }
   .qty-control input { font-size: 15px; }
-  .tile-add { transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease; }
-  .pos-tile:hover .tile-add { background: #f0fdfa; border-color: #99f6e4; color: #0f766e; }
   html.dark .tile-counter, html.dark .qty-control {
     background: #26282e;
     border-color: #383b43;
@@ -493,14 +491,12 @@ html.dark .tab-active { background: #2e7d64 !important; }
   html.dark .counter-btn-plus { color: #9fc9bd; }
   html.dark .counter-btn-plus:hover { background: #2b3835; color: #c2ddd4; }
   html.dark .counter-value { background: #1e2024; color: #eceef0; }
-  html.dark .tile-add { background: #26282e; border-color: #383b43; color: #b4b9c1; }
-  html.dark .pos-tile:hover .tile-add { background: #2b3835; border-color: #3d5a54; color: #c2ddd4; }
   /* Tighter cart footer so two full lines fit a 900px till. */
   .cart-panel .input { padding-block: 0.28rem; }
   .cart-footer button { padding-block: 0.3rem; }
   .cart-panel h2 { margin-bottom: 0.375rem; }
   .cart-panel .btn-primary { padding-block: 0.55rem; }
-  .in-cart-name { display: block !important; -webkit-line-clamp: unset; font-size: 17px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .in-cart-name { display: block !important; -webkit-line-clamp: unset; font-size: 19px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 
 /* Cart list rows: clean list, thin quiet scrollbar only when needed. */

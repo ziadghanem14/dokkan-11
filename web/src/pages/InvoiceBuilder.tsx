@@ -663,13 +663,13 @@ export default function InvoiceBuilder({
     }
     const pad = tileH >= 128 ? 12 : tileH >= 88 ? 8 : 6;
     const priceFont = tileH >= 150 ? 30 : tileH >= 118 ? 23 : tileH >= 92 ? 18 : tileH >= 70 ? 16 : 14;
-    const showTop = tileH >= 118;
-    const showMeta = tileH >= 118 && tileW >= 120;
-    // Reserve the fixed rows first (category row, meta, price) so a
-    // two-line name can never push the price out of the tile: the
-    // name font shrinks to whatever height is actually left.
-    const nameRoom = tileH - pad * 2 - (showTop ? 34 : 0) - (showMeta ? 18 : 0) - (priceFont * 1.25 + 6);
-    const nameFont = Math.max(13, Math.min(24, Math.floor(nameRoom / (2 * 1.35))));
+    const showMeta = tileH >= 70 && tileW >= 90;
+    const stockFont = tileH >= 118 ? 17 : tileH >= 88 ? 15 : 13;
+    // Reserve the fixed rows first (stock, price) so a two-line name
+    // can never push the price out of the tile: the name font
+    // shrinks to whatever height is actually left.
+    const nameRoom = tileH - pad * 2 - (showMeta ? stockFont * 1.4 + 4 : 0) - (priceFont * 1.25 + 6);
+    const nameFont = Math.max(13, Math.min(27, Math.floor(nameRoom / (2 * 1.35))));
     return {
       ...best,
       cols,
@@ -681,7 +681,7 @@ export default function InvoiceBuilder({
       nameFont,
       priceFont,
       showMeta,
-      showTop,
+      stockFont,
       showBest: tileH >= 118,
       pad,
     };
@@ -876,27 +876,6 @@ export default function InvoiceBuilder({
                         style={{ backgroundColor: categoryColor(detail.item.category) }}
                       />
                     )}
-                    <span className={`pointer-events-none relative mb-1 hidden shrink-0 items-center gap-1.5 text-[12px] font-bold text-stone-400 ${fit && !fit.showTop ? '' : 'lg:flex'}`}>
-                      {detail.item.category ? (
-                        <>
-                          <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: categoryColor(detail.item.category) }} />
-                          <span className="truncate">{detail.item.category}</span>
-                        </>
-                      ) : (
-                        <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-stone-300" />
-                      )}
-                      <button
-                        type="button"
-                        aria-label={favorites.includes(detail.item.id) ? `إلغاء تثبيت ${detail.item.name} في المفضلة` : `تثبيت ${detail.item.name} في المفضلة`}
-                        className={`relative z-10 ms-auto shrink-0 rounded-full p-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 ${favorites.includes(detail.item.id) ? 'text-amber-500' : 'text-stone-300 opacity-0 hover:text-amber-500 group-hover:opacity-100 focus-visible:opacity-100'}`}
-                        onClick={(event) => { event.stopPropagation(); toggleFavorite(detail.item.id); }}
-                      >
-                        <Star className="h-4 w-4" fill={favorites.includes(detail.item.id) ? 'currentColor' : 'none'} />
-                      </button>
-                      <span className="tile-add flex h-8 w-8 shrink-0 items-center justify-center rounded-[0.65rem] border border-stone-200 bg-stone-50 text-stone-500">
-                        <Plus className="h-4 w-4" />
-                      </span>
-                    </span>
                     <span
                       className="absolute start-2 top-2.5 rounded-md bg-white/80 px-1.5 py-0.5 text-[12px] font-extrabold tabular-nums text-stone-500 lg:hidden"
                       dir="ltr"
@@ -935,18 +914,20 @@ export default function InvoiceBuilder({
                         <span className="ms-1.5 rounded bg-stone-200 px-1.5 py-0.5 text-xs font-bold text-stone-500">معطّل</span>
                       )}
                     </span>
-                    <span className={`pointer-events-none hidden shrink-0 items-center justify-between text-[11px] font-semibold tabular-nums text-stone-400 ${fit && !fit.showMeta ? '' : 'lg:flex'}`}>
-                      <span dir="ltr">{detail.item.sku}</span>
-                      {detail.item.track_stock && (
-                        <span className={stockQty.lt(0) ? 'font-bold text-brick' : stockQty.eq(0) ? 'text-stone-300' : ''}>
+                    {detail.item.track_stock && (
+                      <span
+                        className={`pointer-events-none hidden shrink-0 items-center font-bold tabular-nums text-stone-500 ${fit && !fit.showMeta ? '' : 'lg:flex'}`}
+                        style={fit ? { fontSize: fit.stockFont } : undefined}
+                      >
+                        <span className={stockQty.lt(0) ? 'text-brick' : stockQty.eq(0) ? 'text-stone-300' : ''}>
                           {qty(stockQty.toString())} {detail.item.base_unit_name}
                         </span>
-                      )}
-                    </span>
+                      </span>
+                    )}
                     <span className="pointer-events-none flex shrink-0 items-baseline justify-between gap-2 text-[13px] tabular-nums text-stone-500 lg:mt-auto lg:pt-1 lg:leading-[1.25]">
                       <b className="pos-tile-price text-brand-700 lg:font-extrabold" style={fit ? { fontSize: fit.priceFont } : undefined}>{basePrice ? money(basePrice) : 'دون سعر'}</b>
                       {detail.item.track_stock && fit && !fit.showMeta && fit.tileW >= 110 && (
-                        <span className={`hidden text-[11px] font-semibold text-stone-400 lg:inline ${stockQty.lt(0) ? 'font-bold text-brick' : ''}`}>
+                        <span className={`hidden text-[13px] font-bold text-stone-500 lg:inline ${stockQty.lt(0) ? 'text-brick' : ''}`}>
                           {qty(stockQty.toString())} {detail.item.base_unit_name}
                         </span>
                       )}
