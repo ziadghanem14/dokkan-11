@@ -981,67 +981,68 @@ export default function InvoiceBuilder({
               <Empty title="السلة فارغة" hint="اختر صنفًا من القائمة أو اقرأ رمزًا شريطيًا بالماسح" />
             </div>
           ) : (
-            <ul className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pe-1">
+            <ul className="cart-lines min-h-0 flex-1 overflow-y-auto">
               {cart.map((line) => {
                 const showDetails = expandedLine === line.key || kind === 'purchase';
                 return (
-                <li key={line.key} className="cart-line rounded-xl border border-stone-200 px-2 py-1.5 lg:border-stone-200/70">
-                  <div className="flex items-center gap-1">
-                    <p className="flex min-w-0 flex-1 items-baseline gap-1.5 font-bold leading-snug">
-                      <span className="truncate text-sm">{line.detail.item.name}</span>
-                      <span className="shrink-0 text-[11px] font-semibold tabular-nums text-stone-400" dir="ltr">{line.detail.item.sku}</span>
-                    </p>
-                    <button
-                      type="button"
-                      aria-label={showDetails && kind !== 'purchase' ? 'إخفاء سعر ووحدة السطر' : 'تعديل سعر ووحدة السطر'}
-                      aria-expanded={showDetails}
-                      title="السعر والوحدة"
-                      className="shrink-0 rounded-md p-1 text-stone-400 transition-colors hover:bg-stone-100 hover:text-teal-700"
-                      onClick={() => setExpandedLine(expandedLine === line.key ? null : line.key)}
-                    >
-                      <ChevronDown className={`h-4 w-4 transition-transform ${showDetails ? 'rotate-180' : ''}`} />
-                    </button>
-                    <button
-                      aria-label="حذف السطر"
-                      className="shrink-0 rounded-md p-1 text-stone-400 hover:bg-red-50 hover:text-brick"
-                      onClick={() => setCart((lines) => lines.filter((l) => l.key !== line.key))}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                  <div className="mt-1 flex items-center gap-1.5">
-                    <div className="qty-control flex w-[108px] shrink-0 items-center gap-0.5 rounded-lg border border-stone-200 p-0.5">
+                <li key={line.key} className="cart-line border-b border-stone-100 last:border-b-0">
+                  <div className="flex min-h-[48px] items-center gap-1.5 px-0.5 py-1">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13.5px] font-bold leading-tight" title={line.detail.item.name}>{line.detail.item.name}</p>
+                      <p className="truncate text-[11px] leading-tight tabular-nums text-stone-400">
+                        <span dir="ltr">{line.detail.item.sku}</span>
+                        {' · × '}{line.unitPrice || '0'}
+                        {line.unitName !== line.detail.item.base_unit_name && <> · {line.unitName}</>}
+                      </p>
+                    </div>
+                    <div className="qty-control flex h-8 w-[86px] shrink-0 items-center gap-0.5 rounded-lg border border-stone-200 p-0.5">
                       <button
-                        className="qty-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-700"
+                        className="qty-btn flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-700"
                         aria-label="إنقاص الكمية"
                         onClick={() => updateLine(line.key, { quantity: Decimal.max(safeDecimal(line.quantity).minus(1), 0).toString() })}
                       >
-                        <Minus className="h-4 w-4" />
+                        <Minus className="h-3.5 w-3.5" />
                       </button>
                       <input
-                        className="w-full min-w-0 bg-transparent text-center text-[15px] font-extrabold tabular-nums outline-none" dir="ltr"
+                        className="w-full min-w-0 bg-transparent text-center text-sm font-extrabold tabular-nums outline-none" dir="ltr"
                         type="text" inputMode="decimal" value={line.quantity}
                         onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
                         onBlur={(e) => { const v = evalExpression(e.target.value); if (v !== null) updateLine(line.key, { quantity: v }); }}
                         aria-label="الكمية"
                       />
                       <button
-                        className="qty-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-700"
+                        className="qty-btn flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-700"
                         aria-label="زيادة الكمية"
                         onClick={() => updateLine(line.key, { quantity: safeDecimal(line.quantity).plus(1).toString() })}
                       >
-                        <Plus className="h-4 w-4" />
+                        <Plus className="h-3.5 w-3.5" />
                       </button>
                     </div>
-                    <span className="min-w-0 truncate text-xs tabular-nums text-stone-400">
-                      × {line.unitPrice || '0'}
-                    </span>
-                    <span className="cart-line-total ms-auto shrink-0 text-[15px] font-extrabold tabular-nums lg:text-[#0f766e]">
+                    <span className="cart-line-total min-w-[58px] shrink-0 text-end text-[13.5px] font-extrabold tabular-nums lg:text-[#0f766e]">
                       {money(safeDecimal(line.quantity).times(new Decimal(evalExpression(line.unitPrice, 2) ?? '0')))}
+                    </span>
+                    <span className="flex shrink-0 flex-col">
+                      <button
+                        type="button"
+                        aria-label={showDetails && kind !== 'purchase' ? 'إخفاء سعر ووحدة السطر' : 'تعديل سعر ووحدة السطر'}
+                        aria-expanded={showDetails}
+                        title="السعر والوحدة"
+                        className="rounded p-0.5 text-stone-400 transition-colors hover:bg-stone-100 hover:text-teal-700"
+                        onClick={() => setExpandedLine(expandedLine === line.key ? null : line.key)}
+                      >
+                        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showDetails ? 'rotate-180' : ''}`} />
+                      </button>
+                      <button
+                        aria-label="حذف السطر"
+                        className="rounded p-0.5 text-stone-400 transition-colors hover:bg-red-50 hover:text-brick"
+                        onClick={() => setCart((lines) => lines.filter((l) => l.key !== line.key))}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </span>
                   </div>
                   {showDetails && (
-                    <div className="mt-1.5 grid grid-cols-2 gap-1.5 border-t border-dashed border-stone-200 pt-1.5">
+                    <div className="mb-1.5 grid grid-cols-2 gap-1.5 px-0.5">
                       <select
                         className="input !py-1 text-[13px]" value={line.unitName}
                         onChange={(e) => { const unitName = e.target.value; updateLine(line.key, { unitName, unitPrice: isSale ? defaultPrice(line.detail, unitName) : line.unitPrice }); }}
@@ -1086,7 +1087,7 @@ export default function InvoiceBuilder({
           )}
 
           <div className="cart-footer mt-1.5 shrink-0 space-y-1.5 border-t border-stone-100 pt-1.5">
-            <div className="grid grid-cols-[1fr_122px] gap-1.5">
+            <div className="grid grid-cols-[minmax(0,1fr)_142px] gap-1.5">
               <div className="grid grid-cols-2 rounded-full bg-stone-100 p-0.5 text-[13px] font-semibold">
                 {(
                   [
@@ -1105,7 +1106,8 @@ export default function InvoiceBuilder({
               </div>
               <input
                 type="date"
-                className="input !px-2 text-[13px]"
+                dir="ltr"
+                className="input cart-date !px-1.5 text-[12.5px]"
                 value={businessDate}
                 onChange={(e) => setBusinessDate(e.target.value)}
                 aria-label="تاريخ الفاتورة"
@@ -1244,7 +1246,7 @@ export default function InvoiceBuilder({
               </div>
             )}
 
-            <div className="rounded-xl bg-stone-100 px-2.5 py-1.5">
+            <div className="rounded-lg bg-stone-100 px-2.5 py-2">
               {(totals.discount.plus(totals.invoiceDiscount).gt(0) || totals.tableTax.gt(0)) && (
                 <dl className="space-y-0.5 text-[12px]">
                   <div className="flex items-center justify-between text-stone-500">
@@ -1268,7 +1270,7 @@ export default function InvoiceBuilder({
               </div>
             </div>
             {kind === 'sale' && settlement === 'cash' && (
-              <div className="rounded-xl border border-stone-200 px-2 py-1.5">
+              <div>
                 <div className="flex items-center gap-2">
                   <span className="shrink-0 text-[13px] font-bold text-stone-500">كم دفع العميل؟</span>
                   <input

@@ -319,7 +319,7 @@ html.dark .tab-active { background: #2e7d64 !important; }
   .nav-item-active:hover { background: #ccfbf1; color: #0f766e; }
   .nav-item-active::before {
     inset-inline-start: auto;
-    inset-inline-end: -0.8rem;
+    inset-inline-end: 0.2rem;
     inset-block: 22%;
     width: 3px;
     background: #14b8a6;
@@ -464,8 +464,8 @@ html.dark .tab-active { background: #2e7d64 !important; }
   html.dark .pos-tile-price { color: #c2ddd4; }
   html.dark .tile-chip { background: #2c2f35; color: #9fc9bd; }
 
-  /* Cart lines breathe on a slightly deeper neutral than the card. */
-  html.dark .cart-line { background: #212329; border-color: #33363f; }
+  /* Cart rows: hairline divider only, no card fill. */
+  html.dark .cart-line { border-color: #2e3036; }
   html.dark .cart-line-total { color: #c2ddd4 !important; }
   html.dark .payment-method-btn { background: #1d1f23; border-color: #35383f; color: #b4b9c1; }
   html.dark .payment-method-btn:hover { border-color: #3d5a54; color: #a9cec4; }
@@ -502,3 +502,33 @@ html.dark .tab-active { background: #2e7d64 !important; }
   .cart-panel .btn-primary { padding-block: 0.55rem; }
   .in-cart-name { display: block !important; -webkit-line-clamp: unset; font-size: 17px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
+
+/* Cart list rows: clean list, thin quiet scrollbar only when needed. */
+.cart-lines { scrollbar-width: thin; scrollbar-color: #d6d3d1 transparent; }
+.cart-lines::-webkit-scrollbar { width: 4px; }
+.cart-lines::-webkit-scrollbar-track { background: transparent; }
+.cart-lines::-webkit-scrollbar-thumb { background: #d6d3d1; border-radius: 9999px; }
+.cart-line { transition: background-color 0.12s ease; }
+.cart-line:hover { background: rgba(0, 0, 0, 0.02); }
+html.dark .cart-lines { scrollbar-color: #3a3d44 transparent; }
+html.dark .cart-lines::-webkit-scrollbar-thumb { background: #3a3d44; }
+html.dark .cart-line:hover { background: rgba(255, 255, 255, 0.03); }
+html.dark .cart-line .border-stone-100 { border-color: #2e3036; }
+/* Native date field: full date always visible, never clipped. */
+.cart-date { min-width: 0; font-variant-numeric: tabular-nums; }
+.cart-date::-webkit-datetime-edit { padding: 0; }
+.cart-date::-webkit-calendar-picker-indicator { margin-inline-start: 2px; opacity: 0.55; }
+@media (min-width: 1024px) {
+  .cart-panel .input { height: 2.25rem; }
+  .cart-footer .payment-method-btn { height: 2rem; }
+}
+
+/* Sidebar: never a horizontal scrollbar; quiet vertical only. */
+.sidebar-nav { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.sidebar-nav:hover { scrollbar-color: #d6d3d1 transparent; }
+.sidebar-nav::-webkit-scrollbar { width: 4px; height: 0; }
+.sidebar-nav::-webkit-scrollbar-thumb { background: transparent; border-radius: 9999px; }
+.sidebar-nav:hover::-webkit-scrollbar-thumb { background: #d6d3d1; }
+html.dark .sidebar-nav:hover { scrollbar-color: #3a3d44 transparent; }
+html.dark .sidebar-nav:hover::-webkit-scrollbar-thumb { background: #3a3d44; }
+.build-stamp { overflow: visible; }

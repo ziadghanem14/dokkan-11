@@ -459,7 +459,7 @@ export default function App() {
     <SessionContext.Provider value={session}>
       <div className="flex min-h-full">
         {/* Sidebar (right in RTL) */}
-        <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col bg-brand-800 p-4 text-white max-lg:w-[76px] max-lg:px-2.5 max-md:hidden lg:w-[80px] lg:px-3 lg:py-5">
+        <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col overflow-x-hidden bg-brand-800 p-4 text-white max-lg:w-[76px] max-lg:px-2.5 max-md:hidden lg:w-[80px] lg:px-3 lg:py-5">
           <div className="mb-7 flex items-center gap-3 px-1.5 pt-1 lg:justify-center lg:px-0" title={`${session.me.company_name || 'المحل'} — نسخة ${BUILD}`}>
             <img
               src={localStorage.getItem('dokkan.logo') || logo}
@@ -476,7 +476,7 @@ export default function App() {
             </span>
           </div>
 
-          <nav className="flex-1 space-y-1 overflow-y-auto" aria-label="التنقل الرئيسي">
+          <nav className="sidebar-nav min-h-0 flex-1 space-y-1 overflow-x-hidden overflow-y-auto" aria-label="التنقل الرئيسي">
             {NAV.filter((item) => {
               const permissions = session.me.permissions;
               if (!permissions || !item.permissions) return true;
@@ -496,7 +496,7 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="border-t border-white/10 pt-3 lg:border-stone-200">
+          <div className="flex shrink-0 flex-col items-stretch border-t border-white/10 pt-3 lg:border-stone-200">
             <p className="px-1.5 text-sm font-semibold max-lg:hidden lg:hidden">
               {roleLabel[session.me.role] ?? session.me.role}
             </p>
@@ -504,7 +504,7 @@ export default function App() {
               <LogOut className="h-5 w-5 shrink-0" />
               <span className="max-lg:hidden lg:hidden">تسجيل خروج</span>
             </button>
-            <p className="px-1.5 pt-2 text-[11px] font-semibold text-brand-100/50 max-lg:hidden lg:mx-auto lg:pt-3 lg:text-center lg:text-stone-400 lg:[writing-mode:vertical-rl]" title={`نسخة ${BUILD}`}>
+            <p className="build-stamp px-1.5 pt-2 text-[11px] font-semibold text-brand-100/50 max-lg:hidden lg:mx-auto lg:whitespace-nowrap lg:pt-3 lg:text-center lg:text-[10.5px] lg:tracking-wide lg:text-stone-400 lg:[writing-mode:vertical-rl]" title={`نسخة ${BUILD}`}>
               نسخة <span dir="ltr">{BUILD}</span>
             </p>
           </div>
