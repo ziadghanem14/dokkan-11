@@ -1,4 +1,4 @@
-import { Banknote, CheckCircle2, History, Landmark, Minus, Plus, Search, ShoppingCart, Star, Trash2, Wallet } from 'lucide-react';
+import { Banknote, CheckCircle2, ChevronDown, History, Landmark, Minus, Plus, Search, ShoppingCart, Star, StickyNote, Trash2, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApiError,
@@ -118,6 +118,8 @@ export default function InvoiceBuilder({
   const [priceList, setPriceList] = useState<'retail' | 'wholesale' | 'half_wholesale'>('retail');
   const [tendered, setTendered] = useState('');
   const [showRecent, setShowRecent] = useState(false);
+  const [expandedLine, setExpandedLine] = useState<number | null>(null);
+  const [showNote, setShowNote] = useState(false);
   const [businessDate, setBusinessDate] = useState(todayIso());
   const [dueDate, setDueDate] = useState(addDaysIso(todayIso(), 30));
   const [invoiceDiscountType, setInvoiceDiscountType] = useState<'none' | 'percent' | 'amount'>('none');
@@ -713,7 +715,7 @@ export default function InvoiceBuilder({
         />
       )}
 
-      <div className="grid items-start gap-4 lg:min-h-0 lg:flex-1 lg:items-stretch lg:gap-4 lg:grid-cols-[1fr_368px] lg:[grid-template-rows:minmax(0,1fr)] xl:grid-cols-[1fr_392px]">
+      <div className="grid items-start gap-4 lg:min-h-0 lg:flex-1 lg:items-stretch lg:gap-4 lg:grid-cols-[1fr_292px] lg:[grid-template-rows:minmax(0,1fr)] xl:grid-cols-[1fr_308px]">
         {/* Products */}
         <section className="card flex min-h-0 flex-col overflow-hidden p-4 lg:p-4">
           <div className="lg:flex lg:shrink-0 lg:items-center lg:gap-3">
@@ -814,7 +816,7 @@ export default function InvoiceBuilder({
                     key={detail.item.id}
                     className={`pos-tile group relative flex min-h-[78px] flex-col items-center justify-center gap-0.5 overflow-hidden rounded-2xl border px-2 py-2 text-center transition-all lg:min-h-0 lg:h-full lg:items-stretch lg:justify-start lg:rounded-[1.25rem] lg:bg-white lg:text-start lg:shadow-[0_1px_2px_rgba(24,24,27,0.03),0_10px_24px_-18px_rgba(24,24,27,0.18)] ${
                       inCartQty.gt(0)
-                        ? 'border-brand-700 bg-brand-50 ring-1 ring-brand-700'
+                        ? 'pos-tile-in-cart border-brand-700 bg-brand-50 ring-1 ring-brand-700'
                         : search && index === 0
                           ? 'border-brand-600 bg-brand-50 ring-2 ring-brand-600'
                           : 'border-stone-200 bg-stone-50 hover:border-brand-200 hover:bg-brand-50/60'
@@ -851,7 +853,7 @@ export default function InvoiceBuilder({
                       >
                         <Star className="h-4 w-4" fill={favorites.includes(detail.item.id) ? 'currentColor' : 'none'} />
                       </button>
-                      <span className="tile-chip flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-stone-100 text-[#0f766e]">
+                      <span className="tile-add flex h-8 w-8 shrink-0 items-center justify-center rounded-[0.65rem] border border-stone-200 bg-stone-50 text-stone-500">
                         <Plus className="h-4 w-4" />
                       </span>
                     </span>
@@ -885,7 +887,7 @@ export default function InvoiceBuilder({
                       </span>
                     )}
                     <span
-                      className="pointer-events-none mt-2 line-clamp-2 break-words text-[15px] font-bold leading-snug [overflow-wrap:anywhere] lg:mt-0.5 lg:min-h-0 lg:flex-1 lg:overflow-hidden lg:py-0.5 lg:font-extrabold lg:leading-[1.35]"
+                      className={`pointer-events-none mt-2 line-clamp-2 break-words text-[15px] font-bold leading-snug [overflow-wrap:anywhere] lg:mt-0.5 lg:min-h-0 lg:flex-1 lg:overflow-hidden lg:py-0.5 lg:font-extrabold lg:leading-[1.35] ${inCartQty.gt(0) ? 'in-cart-name lg:pe-24' : ''}`}
                       style={fit ? { fontSize: fit.nameFont } : undefined}
                     >
                       {detail.item.name}
@@ -902,7 +904,7 @@ export default function InvoiceBuilder({
                       )}
                     </span>
                     <span className="pointer-events-none flex shrink-0 items-baseline justify-between gap-2 text-[13px] tabular-nums text-stone-500 lg:mt-auto lg:pt-1 lg:leading-[1.25]">
-                      <b className="text-brand-700 lg:font-extrabold" style={fit ? { fontSize: fit.priceFont } : undefined}>{basePrice ? money(basePrice) : 'دون سعر'}</b>
+                      <b className="pos-tile-price text-brand-700 lg:font-extrabold" style={fit ? { fontSize: fit.priceFont } : undefined}>{basePrice ? money(basePrice) : 'دون سعر'}</b>
                       {detail.item.track_stock && fit && !fit.showMeta && fit.tileW >= 110 && (
                         <span className={`hidden text-[11px] font-semibold text-stone-400 lg:inline ${stockQty.lt(0) ? 'font-bold text-brick' : ''}`}>
                           {qty(stockQty.toString())} {detail.item.base_unit_name}
@@ -923,23 +925,23 @@ export default function InvoiceBuilder({
                       </span>
                     )}
                     {inCartQty.gt(0) && (
-                      <span className="tile-counter absolute end-2 top-2 z-10 hidden items-center gap-0.5 rounded-full border border-teal-100 bg-white/95 p-0.5 shadow-sm lg:flex">
+                      <span className="tile-counter absolute end-2 top-2 z-10 hidden items-center gap-0.5 rounded-xl border border-stone-200 bg-white p-0.5 lg:flex">
                         <button
                           type="button"
                           aria-label={`إنقاص كمية ${detail.item.name}`}
                           onClick={() => decrementFromCart(detail)}
-                          className="flex h-7 w-7 items-center justify-center rounded-full text-teal-700 transition-colors hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                          className="counter-btn flex h-7 w-7 items-center justify-center rounded-lg text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
                         >
                           <Minus className="h-4 w-4" />
                         </button>
-                        <span className="min-w-7 text-center text-[15px] font-extrabold tabular-nums text-teal-800" aria-label={`الكمية في الفاتورة ${qty(inCartQty.toString())}`}>
+                        <span className="counter-value min-w-8 rounded-md bg-stone-50 px-1 py-0.5 text-center text-sm font-extrabold tabular-nums text-stone-700" aria-label={`الكمية في الفاتورة ${qty(inCartQty.toString())}`}>
                           {qty(inCartQty.toString())}
                         </span>
                         <button
                           type="button"
                           aria-label={`زيادة كمية ${detail.item.name}`}
                           onClick={() => addToCart(detail)}
-                          className="flex h-7 w-7 items-center justify-center rounded-full bg-teal-700 text-white transition-colors hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                          className="counter-btn counter-btn-plus flex h-7 w-7 items-center justify-center rounded-lg text-[#0f766e] transition-colors hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
                         >
                           <Plus className="h-4 w-4" />
                         </button>
@@ -953,8 +955,8 @@ export default function InvoiceBuilder({
         </section>
 
         {/* Cart */}
-        <section className="card sticky top-4 flex min-h-0 flex-col overflow-hidden p-4 lg:static lg:p-4">
-          <h2 className="mb-2 flex shrink-0 items-center gap-2 font-bold lg:text-lg">
+        <section className="cart-panel card sticky top-4 flex min-h-0 flex-col overflow-hidden p-4 lg:static lg:max-h-full lg:self-start lg:p-2.5">
+          <h2 className="mb-2 flex shrink-0 items-center gap-2 font-bold lg:mb-1.5 lg:text-base">
             <ShoppingCart className="h-5 w-5 text-brand-700" />
             {titles.cart}
             {cart.length > 0 && (
@@ -979,222 +981,113 @@ export default function InvoiceBuilder({
               <Empty title="السلة فارغة" hint="اختر صنفًا من القائمة أو اقرأ رمزًا شريطيًا بالماسح" />
             </div>
           ) : (
-            <ul className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pe-1">
-              {cart.map((line) => (
-                <li key={line.key} className="rounded-2xl border border-stone-200 p-2.5 lg:rounded-[1.25rem] lg:border-stone-200/70 lg:p-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        aria-hidden
-                        className="tile-letter-area tile-letter-glyph hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg text-base font-extrabold lg:flex"
-                        style={{
-                          ['--cat' as string]: line.detail.item.category
-                            ? categoryColor(line.detail.item.category)
-                            : '#0f766e',
-                        }}
-                      >
-                        {line.detail.item.name.trim().charAt(0)}
-                      </span>
-                      <p className="flex items-center gap-2 font-bold leading-snug lg:flex-col lg:items-start lg:gap-0">
-                        <span
-                          className="rounded-md bg-stone-100 px-1.5 py-0.5 text-[13px] font-extrabold tabular-nums text-stone-600 lg:order-2 lg:bg-transparent lg:p-0 lg:text-[11px] lg:font-semibold lg:text-stone-400"
-                          dir="ltr"
-                        >
-                          {line.detail.item.sku}
-                        </span>
-                        <span className="lg:order-1">{line.detail.item.name}</span>
-                      </p>
-                    </div>
+            <ul className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pe-1">
+              {cart.map((line) => {
+                const showDetails = expandedLine === line.key || kind === 'purchase';
+                return (
+                <li key={line.key} className="cart-line rounded-xl border border-stone-200 px-2 py-1.5 lg:border-stone-200/70">
+                  <div className="flex items-center gap-1">
+                    <p className="flex min-w-0 flex-1 items-baseline gap-1.5 font-bold leading-snug">
+                      <span className="truncate text-sm">{line.detail.item.name}</span>
+                      <span className="shrink-0 text-[11px] font-semibold tabular-nums text-stone-400" dir="ltr">{line.detail.item.sku}</span>
+                    </p>
+                    <button
+                      type="button"
+                      aria-label={showDetails && kind !== 'purchase' ? 'إخفاء سعر ووحدة السطر' : 'تعديل سعر ووحدة السطر'}
+                      aria-expanded={showDetails}
+                      title="السعر والوحدة"
+                      className="shrink-0 rounded-md p-1 text-stone-400 transition-colors hover:bg-stone-100 hover:text-teal-700"
+                      onClick={() => setExpandedLine(expandedLine === line.key ? null : line.key)}
+                    >
+                      <ChevronDown className={`h-4 w-4 transition-transform ${showDetails ? 'rotate-180' : ''}`} />
+                    </button>
                     <button
                       aria-label="حذف السطر"
-                      className="rounded-lg p-1 text-stone-400 hover:bg-red-50 hover:text-brick"
+                      className="shrink-0 rounded-md p-1 text-stone-400 hover:bg-red-50 hover:text-brick"
                       onClick={() => setCart((lines) => lines.filter((l) => l.key !== line.key))}
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
-                  <div className="mt-2 grid grid-cols-[128px_1fr_112px] items-end gap-2 lg:mt-1.5">
-                    <label className="block">
-                      <div className="flex items-center rounded-lg border border-stone-300 lg:rounded-full lg:border-stone-200 lg:p-0.5">
-                        <button
-                          className="px-2 py-1.5 text-stone-500 hover:text-brand-700 lg:rounded-full lg:bg-[#0f766e] lg:p-1.5 lg:text-white lg:hover:bg-[#115e59] lg:hover:text-white"
-                          aria-label="إنقاص الكمية"
-                          onClick={() =>
-                            updateLine(line.key, {
-                              quantity: Decimal.max(safeDecimal(line.quantity).minus(1), 0).toString(),
-                            })
-                          }
-                        >
-                          <Minus className="h-4 w-4" />
-                        </button>
-                        <input
-                          className="w-full min-w-0 bg-transparent text-center text-[15px] font-extrabold tabular-nums outline-none" dir="ltr"
-                          type="text"
-                          inputMode="decimal"
-                          value={line.quantity}
-                          onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
-                          onBlur={(e) => {
-                            const evaluated = evalExpression(e.target.value);
-                            if (evaluated !== null) updateLine(line.key, { quantity: evaluated });
-                          }}
-                          aria-label="الكمية"
-                        />
-                        <button
-                          className="px-2 py-1.5 text-stone-500 hover:text-brand-700 lg:rounded-full lg:bg-[#0f766e] lg:p-1.5 lg:text-white lg:hover:bg-[#115e59] lg:hover:text-white"
-                          aria-label="زيادة الكمية"
-                          onClick={() =>
-                            updateLine(line.key, {
-                              quantity: safeDecimal(line.quantity).plus(1).toString(),
-                            })
-                          }
-                        >
-                          <Plus className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </label>
-                    <label className="block">
-                      <select
-                        className="input !py-1.5"
-                        value={line.unitName}
-                        onChange={(e) => {
-                          const unitName = e.target.value;
-                          updateLine(line.key, {
-                            unitName,
-                            unitPrice: isSale ? defaultPrice(line.detail, unitName) : line.unitPrice,
-                          });
-                        }}
-                        aria-label="الوحدة"
+                  <div className="mt-1 flex items-center gap-1.5">
+                    <div className="qty-control flex w-[108px] shrink-0 items-center gap-0.5 rounded-lg border border-stone-200 p-0.5">
+                      <button
+                        className="qty-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-700"
+                        aria-label="إنقاص الكمية"
+                        onClick={() => updateLine(line.key, { quantity: Decimal.max(safeDecimal(line.quantity).minus(1), 0).toString() })}
                       >
-                        {line.detail.units.map((unit) => (
-                          <option key={unit.id} value={unit.name}>
-                            {unit.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block">
-<input
-                        className="input !py-1.5 text-center font-extrabold tabular-nums disabled:bg-stone-100 disabled:text-stone-500" dir="ltr"
-                        type="text"
-                        inputMode="decimal"
-                        disabled={priceLocked}
-                        title={priceLocked ? 'السعر من النظام ولا يتغير من هنا' : undefined}
-                        value={line.unitPrice}
-                        onChange={(e) => updateLine(line.key, { unitPrice: e.target.value })}
-                          onBlur={(e) => {
-                            const evaluated = evalExpression(e.target.value, 2);
-                            if (evaluated !== null) updateLine(line.key, { unitPrice: evaluated });
-                          }}
-                        placeholder="السعر"
-                        aria-label="سعر الوحدة"
-                      />
-                    </label>
-                  </div>
-                  <div className="mt-1.5 flex items-center gap-2 text-[13px]">
-                    {kind === 'purchase' && (
-              <div className="grid grid-cols-[1fr_1fr_auto] items-end gap-2 rounded-2xl border border-stone-200 p-2.5">
-                <label className="block">
-                  <span className="label">إضافة</span>
-                  <div className="flex gap-1.5">
-                    <input
-                      className="input text-center"
-                      type="text"
-                      inputMode="decimal"
-                      dir="ltr"
-                      value={additionValue}
-                      onChange={(e) => setAdditionValue(e.target.value)}
-                      placeholder="0"
-                      aria-label="قيمة الإضافة"
-                    />
-                    <select
-                      className="input !w-auto"
-                      value={additionType}
-                      onChange={(e) => setAdditionType(e.target.value as typeof additionType)}
-                      aria-label="نوع الإضافة"
-                    >
-                      <option value="percent">%</option>
-                      <option value="amount">مبلغ</option>
-                    </select>
-                  </div>
-                </label>
-                <label className="block">
-                  <span className="label">خصم %</span>
-                  <input
-                    className="input text-center"
-                    type="text"
-                    inputMode="decimal"
-                    dir="ltr"
-                    value={invoiceDiscountType === 'percent' ? invoiceDiscountValue : ''}
-                    onChange={(e) => {
-                      setInvoiceDiscountType(e.target.value ? 'percent' : 'none');
-                      setInvoiceDiscountValue(e.target.value);
-                    }}
-                    placeholder="0"
-                    aria-label="خصم الفاتورة بالمئة"
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="btn-outline whitespace-nowrap"
-                  title="خصم كسور الجنيه من الإجمالي"
-                  onClick={() => {
-                    const fraction = totals.total.minus(totals.total.floor());
-                    if (fraction.lte(0)) return;
-                    const existing = totals.invoiceDiscount;
-                    setInvoiceDiscountType('amount');
-                    setInvoiceDiscountValue(existing.plus(fraction).toString());
-                  }}
-                >
-                  خصم الفكة
-                </button>
-                {(totals.tableTax.gt(0) || totals.invoiceDiscount.gt(0)) && (
-                  <p className="col-span-3 text-[13px] font-semibold text-stone-500">
-                    {totals.tableTax.gt(0) && <>إضافة {money(totals.tableTax)} </>}
-                    {totals.invoiceDiscount.gt(0) && <>· خصم {money(totals.invoiceDiscount)}</>}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {!priceLocked && session.advanced && kind !== 'purchase' && (
-                    <select
-                      className="input !w-auto !py-1 text-[13px]"
-                      value={line.discountType}
-                      onChange={(e) =>
-                        updateLine(line.key, {
-                          discountType: e.target.value as CartLine['discountType'],
-                        })
-                      }
-                      aria-label="نوع خصم السطر"
-                    >
-                      <option value="none">دون خصم</option>
-                      <option value="percent">خصم %</option>
-                      <option value="amount">خصم مبلغ</option>
-                    </select>
-                    )}
-                    {!priceLocked && line.discountType !== 'none' && (
+                        <Minus className="h-4 w-4" />
+                      </button>
                       <input
-                        className="input !w-24 !py-1 text-center"
-                        type="number"
-                        min="0"
-                        step="any"
-                        value={line.discountValue}
-                        onChange={(e) => updateLine(line.key, { discountValue: e.target.value })}
-                        aria-label="قيمة الخصم"
+                        className="w-full min-w-0 bg-transparent text-center text-[15px] font-extrabold tabular-nums outline-none" dir="ltr"
+                        type="text" inputMode="decimal" value={line.quantity}
+                        onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
+                        onBlur={(e) => { const v = evalExpression(e.target.value); if (v !== null) updateLine(line.key, { quantity: v }); }}
+                        aria-label="الكمية"
                       />
-                    )}
-                    <span className="ms-auto font-bold lg:text-base lg:font-extrabold lg:text-[#0f766e]">
+                      <button
+                        className="qty-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-700"
+                        aria-label="زيادة الكمية"
+                        onClick={() => updateLine(line.key, { quantity: safeDecimal(line.quantity).plus(1).toString() })}
+                      >
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <span className="min-w-0 truncate text-xs tabular-nums text-stone-400">
+                      × {line.unitPrice || '0'}
+                    </span>
+                    <span className="cart-line-total ms-auto shrink-0 text-[15px] font-extrabold tabular-nums lg:text-[#0f766e]">
                       {money(safeDecimal(line.quantity).times(new Decimal(evalExpression(line.unitPrice, 2) ?? '0')))}
                     </span>
                   </div>
+                  {showDetails && (
+                    <div className="mt-1.5 grid grid-cols-2 gap-1.5 border-t border-dashed border-stone-200 pt-1.5">
+                      <select
+                        className="input !py-1 text-[13px]" value={line.unitName}
+                        onChange={(e) => { const unitName = e.target.value; updateLine(line.key, { unitName, unitPrice: isSale ? defaultPrice(line.detail, unitName) : line.unitPrice }); }}
+                        aria-label="الوحدة"
+                      >
+                        {line.detail.units.map((unit) => (<option key={unit.id} value={unit.name}>{unit.name}</option>))}
+                      </select>
+                      <input
+                        className="input !py-1 text-center text-[13px] font-extrabold tabular-nums disabled:bg-stone-100 disabled:text-stone-500" dir="ltr"
+                        type="text" inputMode="decimal" disabled={priceLocked}
+                        title={priceLocked ? 'السعر من النظام ولا يتغير من هنا' : undefined}
+                        value={line.unitPrice}
+                        onChange={(e) => updateLine(line.key, { unitPrice: e.target.value })}
+                        onBlur={(e) => { const v = evalExpression(e.target.value, 2); if (v !== null) updateLine(line.key, { unitPrice: v }); }}
+                        placeholder="السعر" aria-label="سعر الوحدة"
+                      />
+                      {!priceLocked && session.advanced && kind !== 'purchase' && (
+                        <select
+                          className="input !py-1 text-[13px]" value={line.discountType}
+                          onChange={(e) => updateLine(line.key, { discountType: e.target.value as CartLine['discountType'] })}
+                          aria-label="نوع خصم السطر"
+                        >
+                          <option value="none">دون خصم</option>
+                          <option value="percent">خصم %</option>
+                          <option value="amount">خصم مبلغ</option>
+                        </select>
+                      )}
+                      {!priceLocked && line.discountType !== 'none' && (
+                        <input
+                          className="input !py-1 text-center text-[13px]" type="number" min="0" step="any"
+                          value={line.discountValue}
+                          onChange={(e) => updateLine(line.key, { discountValue: e.target.value })}
+                          aria-label="قيمة الخصم"
+                        />
+                      )}
+                    </div>
+                  )}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
 
-          <div className="mt-2 shrink-0 space-y-2 border-t border-stone-100 pt-2 lg:space-y-2 lg:pt-2 [&_.input]:lg:!py-1.5">
-            <div className="grid grid-cols-2 gap-2">
-              <div className="grid grid-cols-2 rounded-xl bg-stone-200/60 p-1 text-sm font-semibold lg:rounded-full lg:bg-stone-100">
+          <div className="cart-footer mt-1.5 shrink-0 space-y-1.5 border-t border-stone-100 pt-1.5">
+            <div className="grid grid-cols-[1fr_122px] gap-1.5">
+              <div className="grid grid-cols-2 rounded-full bg-stone-100 p-0.5 text-[13px] font-semibold">
                 {(
                   [
                     ['cash', isReturn ? 'رد نقدي' : 'نقدي'],
@@ -1204,7 +1097,7 @@ export default function InvoiceBuilder({
                   <button
                     key={value}
                     onClick={() => setSettlement(value)}
-                    className={`rounded-lg py-1.5 lg:rounded-full lg:py-1 ${settlement === value ? 'bg-white shadow-card' : 'text-stone-500'}`}
+                    className={`rounded-full py-1 ${settlement === value ? 'bg-white shadow-card' : 'text-stone-500'}`}
                   >
                     {label}
                   </button>
@@ -1212,7 +1105,7 @@ export default function InvoiceBuilder({
               </div>
               <input
                 type="date"
-                className="input"
+                className="input !px-2 text-[13px]"
                 value={businessDate}
                 onChange={(e) => setBusinessDate(e.target.value)}
                 aria-label="تاريخ الفاتورة"
@@ -1220,7 +1113,7 @@ export default function InvoiceBuilder({
             </div>
 
             {settlement === 'cash' && (
-              <div className="grid grid-cols-3 rounded-xl bg-stone-200/60 p-1 text-sm font-semibold lg:gap-2 lg:bg-transparent lg:p-0">
+              <div className="grid grid-cols-3 gap-1.5 text-[13px] font-semibold">
                 {(
                   [
                     ['cash', 'نقدي', Banknote],
@@ -1232,21 +1125,21 @@ export default function InvoiceBuilder({
                     key={value}
                     onClick={() => setPaymentMethod(value)}
                     aria-pressed={paymentMethod === value}
-                    className={`payment-method-btn rounded-lg py-1.5 transition-colors lg:flex lg:items-center lg:justify-center lg:gap-1.5 lg:rounded-full lg:border lg:bg-white lg:py-1.5 lg:text-[13px] ${
+                    className={`payment-method-btn flex items-center justify-center gap-1 rounded-full border bg-white py-1 transition-colors ${
                       paymentMethod === value
-                        ? 'bg-white shadow-card lg:border-teal-600 lg:bg-teal-50 lg:text-teal-800 lg:shadow-none payment-method-active'
-                        : 'text-stone-500 lg:border-stone-200 lg:text-stone-500 lg:hover:border-teal-300 lg:hover:text-teal-700'
+                        ? 'border-teal-600 bg-teal-50 text-teal-800 payment-method-active'
+                        : 'border-stone-200 text-stone-500 hover:border-teal-300 hover:text-teal-700'
                     }`}
                   >
-                    <Icon className="hidden h-4 w-4 lg:block" aria-hidden />
+                    <Icon className="h-3.5 w-3.5" aria-hidden />
                     {label}
                   </button>
                 ))}
               </div>
             )}
 
-            <div>
-              <select className="input" value={partyId} onChange={(e) => setPartyId(e.target.value)} aria-label={isSale ? 'العميل' : 'المورد'}>
+            <div className="flex gap-1.5">
+              <select className="input min-w-0 flex-1 text-[13px]" value={partyId} onChange={(e) => setPartyId(e.target.value)} aria-label={isSale ? 'العميل' : 'المورد'}>
                 <option value="">{settlement === 'credit' ? (isSale ? 'اختر العميل…' : 'اختر المورد…') : isSale ? 'دون عميل (نقدي)' : 'دون مورد (نقدي)'}</option>
                 {state.data.parties.map((party) => (
                   <option key={party.id} value={party.id}>
@@ -1254,17 +1147,29 @@ export default function InvoiceBuilder({
                   </option>
                 ))}
               </select>
+              <button
+                type="button"
+                aria-label="ملحوظة على الفاتورة"
+                aria-expanded={showNote || !!note}
+                title="ملحوظة"
+                onClick={() => setShowNote((v) => !v)}
+                className={`flex shrink-0 items-center justify-center rounded-xl border px-2 transition-colors ${note ? 'border-teal-600 bg-teal-50 text-teal-700' : 'border-stone-200 text-stone-400 hover:text-teal-700'}`}
+              >
+                <StickyNote className="h-4 w-4" />
+              </button>
             </div>
 
+            {(showNote || note) && (
             <div>
               <input
-                className="input"
+                className="input text-[13px]"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="ملحوظة على الفاتورة (اختيارية)"
                 aria-label="ملحوظة على الفاتورة"
               />
             </div>
+            )}
 
             {kind === 'sale' && session.advanced && state.data.reps.length > 0 && (
               <Field label="المندوب (اختياري)">
@@ -1311,52 +1216,63 @@ export default function InvoiceBuilder({
             </div>
             )}
 
-            <div className="hidden rounded-2xl bg-stone-100 px-3 py-2 lg:block">
-              <dl className="space-y-1.5 text-sm">
-                <div className="flex items-center justify-between text-stone-500">
-                  <dt>المجموع</dt>
-                  <dd className="font-bold tabular-nums text-stone-700">{money(totals.gross)}</dd>
-                </div>
-                {totals.discount.plus(totals.invoiceDiscount).gt(0) && (
-                  <div className="flex items-center justify-between text-stone-500">
-                    <dt>الخصم</dt>
-                    <dd className="font-bold tabular-nums text-brand-700">
-                      −{money(totals.discount.plus(totals.invoiceDiscount))}
-                    </dd>
+            {kind === 'purchase' && (
+              <div className="grid grid-cols-[1fr_76px_auto] items-end gap-1.5 rounded-xl border border-stone-200 p-1.5">
+                <label className="block">
+                  <span className="mb-0.5 block text-[11px] font-bold text-stone-400">إضافة</span>
+                  <div className="flex gap-1">
+                    <input className="input min-w-0 text-center text-[13px]" type="text" inputMode="decimal" dir="ltr" value={additionValue} onChange={(e) => setAdditionValue(e.target.value)} placeholder="0" aria-label="قيمة الإضافة" />
+                    <select className="input !w-auto text-[13px]" value={additionType} onChange={(e) => setAdditionType(e.target.value as typeof additionType)} aria-label="نوع الإضافة">
+                      <option value="percent">%</option>
+                      <option value="amount">مبلغ</option>
+                    </select>
                   </div>
+                </label>
+                <label className="block">
+                  <span className="mb-0.5 block text-[11px] font-bold text-stone-400">خصم %</span>
+                  <input className="input text-center text-[13px]" type="text" inputMode="decimal" dir="ltr" value={invoiceDiscountType === 'percent' ? invoiceDiscountValue : ''} onChange={(e) => { setInvoiceDiscountType(e.target.value ? 'percent' : 'none'); setInvoiceDiscountValue(e.target.value); }} placeholder="0" aria-label="خصم الفاتورة بالمئة" />
+                </label>
+                <button type="button" className="btn-outline whitespace-nowrap !px-2 !py-1 text-[12px]" title="خصم كسور الجنيه من الإجمالي" onClick={() => { const fraction = totals.total.minus(totals.total.floor()); if (fraction.lte(0)) return; setInvoiceDiscountType('amount'); setInvoiceDiscountValue(totals.invoiceDiscount.plus(fraction).toString()); }}>
+                  خصم الفكة
+                </button>
+                {(totals.tableTax.gt(0) || totals.invoiceDiscount.gt(0)) && (
+                  <p className="col-span-3 text-[12px] font-semibold text-stone-500">
+                    {totals.tableTax.gt(0) && <>إضافة {money(totals.tableTax)} </>}
+                    {totals.invoiceDiscount.gt(0) && <>· خصم {money(totals.invoiceDiscount)}</>}
+                  </p>
                 )}
-                {totals.tableTax.gt(0) && (
+              </div>
+            )}
+
+            <div className="rounded-xl bg-stone-100 px-2.5 py-1.5">
+              {(totals.discount.plus(totals.invoiceDiscount).gt(0) || totals.tableTax.gt(0)) && (
+                <dl className="space-y-0.5 text-[12px]">
                   <div className="flex items-center justify-between text-stone-500">
-                    <dt>الإضافة</dt>
-                    <dd className="font-bold tabular-nums text-stone-700">{money(totals.tableTax)}</dd>
+                    <dt>المجموع</dt><dd className="font-bold tabular-nums">{money(totals.gross)}</dd>
                   </div>
-                )}
-              </dl>
-              <div className="mt-2.5 flex items-end justify-between border-t border-dashed border-stone-300 pt-2.5">
-                <span className="text-base font-bold">الإجمالي</span>
-                <span className="text-[26px] font-extrabold leading-none tabular-nums text-ink">
-                  {money(totals.total)}
-                </span>
+                  {totals.discount.plus(totals.invoiceDiscount).gt(0) && (
+                    <div className="flex items-center justify-between text-stone-500">
+                      <dt>الخصم</dt><dd className="font-bold tabular-nums text-brand-700">−{money(totals.discount.plus(totals.invoiceDiscount))}</dd>
+                    </div>
+                  )}
+                  {totals.tableTax.gt(0) && (
+                    <div className="flex items-center justify-between text-stone-500">
+                      <dt>الإضافة</dt><dd className="font-bold tabular-nums">{money(totals.tableTax)}</dd>
+                    </div>
+                  )}
+                </dl>
+              )}
+              <div className="flex items-end justify-between">
+                <span className="text-sm font-bold">الإجمالي</span>
+                <span className="text-[22px] font-extrabold leading-none tabular-nums text-ink">{money(totals.total)}</span>
               </div>
             </div>
-            <dl className="flex items-center justify-between rounded-2xl bg-paper px-3.5 py-2.5 lg:hidden">
-              <dt className="text-base font-bold">
-                الإجمالي
-                {totals.invoiceDiscount.gt(0) && (
-                  <span className="ms-2 text-xs font-semibold text-brand-700">
-                    بعد خصم {money(totals.invoiceDiscount)}
-                  </span>
-                )}
-              </dt>
-              <dd className="text-2xl font-bold text-brand-800">{money(totals.total)}</dd>
-            </dl>
-
             {kind === 'sale' && settlement === 'cash' && (
-              <div className="rounded-2xl border border-stone-200 p-2.5 lg:border-stone-200/70 lg:p-2">
+              <div className="rounded-xl border border-stone-200 px-2 py-1.5">
                 <div className="flex items-center gap-2">
                   <span className="shrink-0 text-[13px] font-bold text-stone-500">كم دفع العميل؟</span>
                   <input
-                    className="input text-center text-lg font-bold"
+                    className="input min-w-0 text-center text-base font-bold"
                     dir="ltr"
                     type="number"
                     min="0"
@@ -1392,7 +1308,7 @@ export default function InvoiceBuilder({
                   </button>
                 </div>
                 {tendered && new Decimal(tendered).gte(totals.total) && (
-                  <p className="mt-2.5 flex items-center justify-between text-base font-extrabold">
+                  <p className="mt-1 flex items-center justify-between text-sm font-extrabold">
                     <span>المتبقي للعميل</span>
                     <span className="tabular-nums text-brand-800">
                       {money(new Decimal(tendered).minus(totals.total))}
@@ -1409,7 +1325,7 @@ export default function InvoiceBuilder({
             )}
 
             <button
-              className="btn-amber w-full !py-3 text-base lg:rounded-2xl lg:text-lg"
+              className="btn-amber w-full !py-2.5 text-base lg:rounded-xl"
               disabled={busy || cart.length === 0}
               onClick={submit}
             >
