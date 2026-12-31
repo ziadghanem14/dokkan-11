@@ -91,6 +91,10 @@ export default function InvoiceBuilder({
     session.me.role !== 'cashier' &&
     (!session.me.permissions || session.me.permissions.includes('price_override'));
   const priceLocked = isSale && !canOverridePrice;
+  // Cashier sale screen is review-and-sell only: date, settlement,
+  // payment method, customer and note stay at their defaults
+  // (today / cash / cash / no customer / no note) and are not shown.
+  const hideCashierFooter = kind === 'sale' && session.me.role === 'cashier';
   const isReturn = kind === 'sale_return' || kind === 'purchase_return';
   const titles = TITLES[kind];
   const [search, setSearch] = useState('');
@@ -1087,6 +1091,7 @@ export default function InvoiceBuilder({
           )}
 
           <div className="cart-footer mt-1.5 shrink-0 space-y-1.5 border-t border-stone-100 pt-1.5">
+            {!hideCashierFooter && (
             <div className="grid grid-cols-[minmax(0,1fr)_142px] gap-1.5">
               <div className="grid grid-cols-2 rounded-full bg-stone-100 p-0.5 text-[13px] font-semibold">
                 {(
@@ -1113,8 +1118,9 @@ export default function InvoiceBuilder({
                 aria-label="تاريخ الفاتورة"
               />
             </div>
+            )}
 
-            {settlement === 'cash' && (
+            {!hideCashierFooter && settlement === 'cash' && (
               <div className="grid grid-cols-3 gap-1.5 text-[13px] font-semibold">
                 {(
                   [
@@ -1140,6 +1146,7 @@ export default function InvoiceBuilder({
               </div>
             )}
 
+            {!hideCashierFooter && (
             <div className="flex gap-1.5">
               <select className="input min-w-0 flex-1 text-[13px]" value={partyId} onChange={(e) => setPartyId(e.target.value)} aria-label={isSale ? 'العميل' : 'المورد'}>
                 <option value="">{settlement === 'credit' ? (isSale ? 'اختر العميل…' : 'اختر المورد…') : isSale ? 'دون عميل (نقدي)' : 'دون مورد (نقدي)'}</option>
@@ -1160,8 +1167,9 @@ export default function InvoiceBuilder({
                 <StickyNote className="h-4 w-4" />
               </button>
             </div>
+            )}
 
-            {(showNote || note) && (
+            {!hideCashierFooter && (showNote || note) && (
             <div>
               <input
                 className="input text-[13px]"
@@ -1173,7 +1181,7 @@ export default function InvoiceBuilder({
             </div>
             )}
 
-            {kind === 'sale' && session.advanced && state.data.reps.length > 0 && (
+            {kind === 'sale' && !hideCashierFooter && session.advanced && state.data.reps.length > 0 && (
               <Field label="المندوب (اختياري)">
                 <select className="input" value={salesRep} onChange={(e) => setSalesRep(e.target.value)}>
                   <option value="">دون مندوب</option>
