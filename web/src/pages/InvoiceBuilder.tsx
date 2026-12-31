@@ -332,7 +332,13 @@ export default function InvoiceBuilder({
   function addToCart(detail: ItemDetail, unitName?: string) {
     const unit = unitName ?? detail.item.base_unit_name;
     setCart((lines) => {
-      const existing = lines.find((l) => l.detail.item.id === detail.item.id && l.unitName === unit);
+      // Purchases: the same item can arrive in several batches at
+      // different prices on one invoice, so every add is its own
+      // line with its own editable price. Sales/returns merge.
+      const existing =
+        kind === 'purchase'
+          ? undefined
+          : lines.find((l) => l.detail.item.id === detail.item.id && l.unitName === unit);
       if (existing) {
         return lines.map((l) =>
           l.key === existing.key
@@ -355,12 +361,17 @@ export default function InvoiceBuilder({
     });
   }
 
-  /** Tile counter minus: step the base-unit line down, removing it at zero. */
+  /** Tile counter minus: step the base-unit line down, removing it at zero.
+   * Purchases hold several lines per item: step the last one down so
+   * earlier priced batches stay untouched. */
   function decrementFromCart(detail: ItemDetail) {
     setCart((lines) => {
+      const matches = lines.filter((l) => l.detail.item.id === detail.item.id);
       const target =
-        lines.find((l) => l.detail.item.id === detail.item.id && l.unitName === detail.item.base_unit_name) ??
-        lines.find((l) => l.detail.item.id === detail.item.id);
+        kind === 'purchase'
+          ? [...matches].reverse().find((l) => l.unitName === detail.item.base_unit_name) ??
+            matches[matches.length - 1]
+          : matches.find((l) => l.unitName === detail.item.base_unit_name) ?? matches[0];
       if (!target) return lines;
       const next = safeDecimal(target.quantity).minus(1);
       if (next.lte(0)) return lines.filter((l) => l.key !== target.key);
@@ -400,6 +411,31 @@ export default function InvoiceBuilder({
 
   function updateLine(key: number, patch: Partial<CartLine>) {
     setCart((lines) => lines.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  }
+
+  /** Enter in a quantity/price field evaluates the expression in
+   * place (100/3 -> 33.33) and moves to the next quantity/price
+   * field; it never submits the invoice or adds an item. */
+  function onCalcEnter(
+    event: React.KeyboardEvent<HTMLInputElement>,
+    key: number,
+    field: 'quantity' | 'unitPrice',
+  ) {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    const value = evalExpression(event.currentTarget.value, field === 'unitPrice' ? 2 : undefined);
+    if (value !== null) updateLine(key, { [field]: value });
+    const panel = event.currentTarget.closest('.cart-panel');
+    const fields = panel
+      ? [...panel.querySelectorAll<HTMLInputElement>('input[aria-label="الكمية"], input[aria-label="سعر الوحدة"]:not(:disabled)')]
+      : [];
+    const next = fields[fields.indexOf(event.currentTarget) + 1];
+    if (next) {
+      next.focus();
+      next.select();
+    } else {
+      event.currentTarget.select();
+    }
   }
 
   const submitRef = useRef<() => Promise<void>>(async () => {});
@@ -981,8 +1017,11 @@ export default function InvoiceBuilder({
           </h2>
 
           {cart.length === 0 ? (
-            <div className="grid min-h-[120px] flex-1 place-items-center">
-              <Empty title="السلة فارغة" hint="اختر صنفًا من القائمة أو اقرأ رمزًا شريطيًا بالماسح" />
+            <div className="flex items-center justify-center gap-2 py-5 text-center">
+              <ShoppingCart className="h-4 w-4 shrink-0 text-stone-300" aria-hidden />
+              <p className="text-[13px] font-semibold text-stone-400">
+                السلة فارغة — اختر صنفًا من القائمة
+              </p>
             </div>
           ) : (
             <ul className="cart-lines min-h-0 flex-1 overflow-y-auto">
@@ -1011,6 +1050,7 @@ export default function InvoiceBuilder({
                         className="w-full min-w-0 bg-transparent text-center text-sm font-extrabold tabular-nums outline-none" dir="ltr"
                         type="text" inputMode="decimal" value={line.quantity}
                         onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
+                        onKeyDown={(e) => onCalcEnter(e, line.key, 'quantity')}
                         onBlur={(e) => { const v = evalExpression(e.target.value); if (v !== null) updateLine(line.key, { quantity: v }); }}
                         aria-label="الكمية"
                       />
@@ -1060,6 +1100,7 @@ export default function InvoiceBuilder({
                         title={priceLocked ? 'السعر من النظام ولا يتغير من هنا' : undefined}
                         value={line.unitPrice}
                         onChange={(e) => updateLine(line.key, { unitPrice: e.target.value })}
+                        onKeyDown={(e) => onCalcEnter(e, line.key, 'unitPrice')}
                         onBlur={(e) => { const v = evalExpression(e.target.value, 2); if (v !== null) updateLine(line.key, { unitPrice: v }); }}
                         placeholder="السعر" aria-label="سعر الوحدة"
                       />
@@ -1227,26 +1268,28 @@ export default function InvoiceBuilder({
             )}
 
             {kind === 'purchase' && (
-              <div className="grid grid-cols-[1fr_76px_auto] items-end gap-1.5 rounded-xl border border-stone-200 p-1.5">
-                <label className="block">
-                  <span className="mb-0.5 block text-[11px] font-bold text-stone-400">إضافة</span>
-                  <div className="flex gap-1">
-                    <input className="input min-w-0 text-center text-[13px]" type="text" inputMode="decimal" dir="ltr" value={additionValue} onChange={(e) => setAdditionValue(e.target.value)} placeholder="0" aria-label="قيمة الإضافة" />
-                    <select className="input !w-auto text-[13px]" value={additionType} onChange={(e) => setAdditionType(e.target.value as typeof additionType)} aria-label="نوع الإضافة">
-                      <option value="percent">%</option>
-                      <option value="amount">مبلغ</option>
-                    </select>
-                  </div>
-                </label>
-                <label className="block">
-                  <span className="mb-0.5 block text-[11px] font-bold text-stone-400">خصم %</span>
-                  <input className="input text-center text-[13px]" type="text" inputMode="decimal" dir="ltr" value={invoiceDiscountType === 'percent' ? invoiceDiscountValue : ''} onChange={(e) => { setInvoiceDiscountType(e.target.value ? 'percent' : 'none'); setInvoiceDiscountValue(e.target.value); }} placeholder="0" aria-label="خصم الفاتورة بالمئة" />
-                </label>
-                <button type="button" className="btn-outline whitespace-nowrap !px-2 !py-1 text-[12px]" title="خصم كسور الجنيه من الإجمالي" onClick={() => { const fraction = totals.total.minus(totals.total.floor()); if (fraction.lte(0)) return; setInvoiceDiscountType('amount'); setInvoiceDiscountValue(totals.invoiceDiscount.plus(fraction).toString()); }}>
+              <div className="space-y-1.5 rounded-xl border border-stone-200 p-2">
+                <div className="grid grid-cols-[minmax(0,1fr)_72px] items-end gap-1.5">
+                  <label className="block min-w-0">
+                    <span className="mb-0.5 block text-[11px] font-bold text-stone-400">إضافة</span>
+                    <div className="flex min-w-0 gap-1">
+                      <input className="input min-w-0 flex-1 text-center text-[13px]" type="text" inputMode="decimal" dir="ltr" value={additionValue} onChange={(e) => setAdditionValue(e.target.value)} placeholder="0" aria-label="قيمة الإضافة" />
+                      <select className="input !w-[62px] shrink-0 !px-1 text-[13px]" value={additionType} onChange={(e) => setAdditionType(e.target.value as typeof additionType)} aria-label="نوع الإضافة">
+                        <option value="percent">%</option>
+                        <option value="amount">مبلغ</option>
+                      </select>
+                    </div>
+                  </label>
+                  <label className="block">
+                    <span className="mb-0.5 block text-[11px] font-bold text-stone-400">خصم %</span>
+                    <input className="input text-center text-[13px]" type="text" inputMode="decimal" dir="ltr" value={invoiceDiscountType === 'percent' ? invoiceDiscountValue : ''} onChange={(e) => { setInvoiceDiscountType(e.target.value ? 'percent' : 'none'); setInvoiceDiscountValue(e.target.value); }} placeholder="0" aria-label="خصم الفاتورة بالمئة" />
+                  </label>
+                </div>
+                <button type="button" className="btn-outline w-full !py-1 text-[12.5px]" title="خصم كسور الجنيه من الإجمالي" onClick={() => { const fraction = totals.total.minus(totals.total.floor()); if (fraction.lte(0)) return; setInvoiceDiscountType('amount'); setInvoiceDiscountValue(totals.invoiceDiscount.plus(fraction).toString()); }}>
                   خصم الفكة
                 </button>
                 {(totals.tableTax.gt(0) || totals.invoiceDiscount.gt(0)) && (
-                  <p className="col-span-3 text-[12px] font-semibold text-stone-500">
+                  <p className="text-[12px] font-semibold text-stone-500">
                     {totals.tableTax.gt(0) && <>إضافة {money(totals.tableTax)} </>}
                     {totals.invoiceDiscount.gt(0) && <>· خصم {money(totals.invoiceDiscount)}</>}
                   </p>
