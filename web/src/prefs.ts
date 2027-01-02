@@ -7,7 +7,7 @@ export interface DevicePrefs {
   autoLockMinutes: number;
 }
 
-const KEY = 'dokkan.device_prefs';
+const KEY = 'cashier.device_prefs';
 const DEFAULTS: DevicePrefs = { dark: false, touch: false, sound: false, autoLockMinutes: 0 };
 
 export function loadPrefs(): DevicePrefs {
@@ -33,7 +33,7 @@ export function savePrefs(patch: Partial<DevicePrefs>): DevicePrefs {
   } catch {
     // best-effort: preferences must never break selling
   }
-  window.dispatchEvent(new CustomEvent('dokkan:prefs', { detail: next }));
+  window.dispatchEvent(new CustomEvent('cashier:prefs', { detail: next }));
   return next;
 }
 

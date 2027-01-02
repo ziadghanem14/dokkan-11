@@ -79,7 +79,7 @@ export default function Items() {
               onClick={() => {
                 if (state.status !== 'ready') return;
                 void exportExcel(
-                  'dokkan-items.xlsx',
+                  'cashier-items.xlsx',
                   'الأصناف',
                   state.data.items.map((item) => ({
                     الرمز: item.sku,
@@ -370,8 +370,8 @@ function CreateItem({
             <input className="input disabled:opacity-60" dir="ltr" value={sku} onChange={(e) => setSku(e.target.value)} required placeholder="SUG-1KG" disabled={!!existing} />
           </Field>
           <Field label="التصنيف (مشروبات، وجبات خفيفة…)">
-            <input className="input" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="اختياري — لتصفية مربعات البيع" list="dokkan-categories" />
-            <datalist id="dokkan-categories">
+            <input className="input" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="اختياري — لتصفية مربعات البيع" list="cashier-categories" />
+            <datalist id="cashier-categories">
               {['مشروبات', 'وجبات خفيفة', 'حلويات', 'سجائر ومعسل', 'بقالة', 'ألبان', 'مجمدات', 'منظفات'].map((name) => (
                 <option key={name} value={name} />
               ))}

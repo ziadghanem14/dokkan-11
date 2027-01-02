@@ -1,14 +1,20 @@
 import Decimal from 'decimal.js';
+import { currentLang } from './i18n';
 
 Decimal.set({ rounding: Decimal.ROUND_HALF_UP });
 
 export { Decimal };
 
 /** "1710.00" -> "1,710.00 ج.م" */
-export function money(value: string | Decimal): string {
+export function moneyParts(value: string | Decimal): { amount: string; currency: string } {
   const d = new Decimal(value);
-  const formatted = d.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return `${formatted} ج.م`;
+  const amount = d.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return { amount, currency: currentLang() === 'en' ? 'EGP' : 'ج.م' };
+}
+
+export function money(value: string | Decimal): string {
+  const { amount, currency } = moneyParts(value);
+  return `${amount} ${currency}`;
 }
 
 /** Trim trailing zeros for quantities: "19.0000" -> "19", "2.5000" -> "2.5" */

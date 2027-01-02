@@ -1,3 +1,4 @@
+import { locale } from '../i18n';
 import { useEffect, useState } from 'react';
 import { get, type Aging, type Item, type Party, type Statement } from '../api';
 import { Empty, ErrorBox, Field, Loading, PageHeader } from '../components/ui';
@@ -33,7 +34,7 @@ interface TrialBalance {
 }
 
 function AccountsTab() {
-  const [partyId, setPartyId] = useState(() => sessionStorage.getItem('dokkan.statement_party') ?? '');
+  const [partyId, setPartyId] = useState(() => sessionStorage.getItem('cashier.statement_party') ?? '');
   const [from, setFrom] = useState(addDaysIso(todayIso(), -90));
   const [to, setTo] = useState(todayIso());
   const [statement, setStatement] = useState<Statement | null>(null);
@@ -627,7 +628,7 @@ export function ItemMovementTab() {
                         <td className="td whitespace-nowrap text-stone-500">
                           {row.business_date}
                           {' · '}
-                          {new Date(row.created_at).toLocaleTimeString('ar-EG', {
+                          {new Date(row.created_at).toLocaleTimeString(locale(), {
                             hour: '2-digit',
                             minute: '2-digit',
                           })}
@@ -694,7 +695,7 @@ function ItemProfitTab() {
               className="btn-outline mb-4"
               onClick={() =>
                 void exportExcel(
-                  'dokkan-item-profit.xlsx',
+                  'cashier-item-profit.xlsx',
                   'ربح كل صنف',
                   state.data.map((row) => ({
                     الصنف: row.name,
@@ -839,7 +840,7 @@ function ComparisonTab() {
               className="btn-outline mb-4"
               onClick={() =>
                 void exportExcel(
-                  'dokkan-sales-comparison.xlsx',
+                  'cashier-sales-comparison.xlsx',
                   'مقارنة فترتين',
                   [...state.data.rows, state.data.total].map((row) => ({
                     [GROUP_LABEL[groupBy]]: row.label,
@@ -981,7 +982,7 @@ function StockValueTab() {
                 className="btn-outline mb-4"
                 onClick={() =>
                   void exportExcel(
-                    'dokkan-stock-value.xlsx',
+                    'cashier-stock-value.xlsx',
                     'قيمة المخزن',
                     state.data.items.map((row) => ({
                       المخزن: row.warehouse,

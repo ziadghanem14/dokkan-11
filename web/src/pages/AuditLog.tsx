@@ -1,3 +1,4 @@
+import { locale } from '../i18n';
 import { useMemo, useState } from 'react';
 import { get } from '../api';
 import { Empty, ErrorBox, Loading, PageHeader } from '../components/ui';
@@ -255,9 +256,9 @@ export default function AuditLog() {
                     className={`hover:bg-brand-50/50 ${entry.action === 'invoice.voided' ? 'bg-red-50/40' : ''}`}
                   >
                     <td className="td whitespace-nowrap text-stone-500">
-                      {new Date(entry.created_at).toLocaleDateString('ar-EG')}
+                      {new Date(entry.created_at).toLocaleDateString(locale())}
                       {' · '}
-                      {new Date(entry.created_at).toLocaleTimeString('ar-EG', {
+                      {new Date(entry.created_at).toLocaleTimeString(locale(), {
                         hour: '2-digit',
                         minute: '2-digit',
                       })}

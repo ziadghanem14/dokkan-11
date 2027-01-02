@@ -122,7 +122,7 @@ export default function Dashboard() {
   const todayInvoices = hourly.reduce((sum, h) => sum + h.invoices, 0);
   const greeting = new Date().getHours() < 12 ? 'صباح الخير' : 'مساء الخير';
   const firstName = (session.me.name ?? '').trim().split(' ')[0];
-  const shopLogo = localStorage.getItem(`dokkan.logo${storageScope()}`);
+  const shopLogo = localStorage.getItem(`cashier.logo${storageScope()}`);
 
   return (
     <div>
@@ -134,7 +134,7 @@ export default function Dashboard() {
             <p className="text-lg font-extrabold text-stone-800">
               {greeting}{firstName ? ` يا ${firstName}` : ''}
             </p>
-            <p className="text-sm font-semibold text-stone-500">{session.me.company_name ?? 'دكان'}</p>
+            <p className="text-sm font-semibold text-stone-500">{session.me.company_name ?? 'Cashier'}</p>
           </div>
         </div>
         <p className="mt-4 text-sm font-semibold text-stone-500">مبيعات اليوم</p>

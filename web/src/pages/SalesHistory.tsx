@@ -1,3 +1,4 @@
+import { locale } from '../i18n';
 import { Ban, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { get, post } from '../api';
@@ -160,7 +161,7 @@ export default function SalesHistory() {
                   >
                     <td className="td font-semibold tabular-nums" dir="ltr" title={row.document_number}>#{row.sequence}</td>
                     <td className="td text-stone-500">
-                      {row.business_date} · {new Date(row.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                      {row.business_date} · {new Date(row.created_at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}
                     </td>
                     <td className="td">
                       {row.party_name ?? 'نقدي دون عميل أو مورد'}
@@ -247,7 +248,7 @@ export default function SalesHistory() {
                   const target =
                     detail.invoice.invoice_type === 'sale' ? 'sale_return' : 'purchase_return';
                   sessionStorage.setItem(
-                    'dokkan.pending_return',
+                    'cashier.pending_return',
                     JSON.stringify({ id: detail.invoice.id, kind: target }),
                   );
                   setDetail(null);

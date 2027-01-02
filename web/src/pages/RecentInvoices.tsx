@@ -1,3 +1,4 @@
+import { locale } from '../i18n';
 import { ChevronLeft, ChevronRight, CopyPlus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { get } from '../api';
@@ -115,7 +116,7 @@ export default function RecentInvoices({
                     </span>
                     <span className="mt-0.5 block text-[12px] text-stone-500">
                       {row.business_date} ·{' '}
-                      {new Date(row.created_at).toLocaleTimeString('ar-EG', {
+                      {new Date(row.created_at).toLocaleTimeString(locale(), {
                         hour: '2-digit',
                         minute: '2-digit',
                       })}{' '}

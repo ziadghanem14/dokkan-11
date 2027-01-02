@@ -1,3 +1,4 @@
+import { locale } from '../i18n';
 import { useState } from 'react';
 import { get, post } from '../api';
 import { Empty, ErrorBox, Field, Loading, PageHeader } from '../components/ui';
@@ -140,7 +141,7 @@ export default function Shift() {
           <section className="card p-5">
             <h2 className="mb-1 font-bold">وردية مفتوحة</h2>
             <p className="mb-4 text-sm text-stone-500">
-              بدأت {new Date(current.shift.opened_at).toLocaleString('ar-EG')} برصيد{' '}
+              بدأت {new Date(current.shift.opened_at).toLocaleString(locale())} برصيد{' '}
               {money(current.shift.opening_cash)}
             </p>
             <dl className="space-y-2 rounded-2xl bg-paper p-4 text-sm">
@@ -225,7 +226,7 @@ export default function Shift() {
                   <li key={shift.id} className="py-3 text-sm">
                     <div className="flex items-center justify-between gap-3">
                       <span className="font-semibold">
-                        {shift.closed_at ? new Date(shift.closed_at).toLocaleString('ar-EG') : ''}
+                        {shift.closed_at ? new Date(shift.closed_at).toLocaleString(locale()) : ''}
                       </span>
                       <span
                         className={`rounded-full px-2.5 py-1 text-[13px] font-bold tabular-nums ${
@@ -383,7 +384,7 @@ function DrawerMovements() {
                   <span className="block text-[13px] text-stone-500">{movement.note}</span>
                 )}
                 <span className="block text-[13px] text-stone-400">
-                  {movement.business_date} · {new Date(movement.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                  {movement.business_date} · {new Date(movement.created_at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}
                 </span>
               </span>
               <span className="font-bold tabular-nums">

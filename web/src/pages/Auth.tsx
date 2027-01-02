@@ -16,6 +16,7 @@ import {
   type Tokens,
 } from '../api';
 import { BUILD } from '../build';
+import LanguageToggle from '../components/LanguageToggle';
 
 const roleLabel: Record<string, string> = {
   owner: 'مدير النظام',
@@ -146,20 +147,23 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
   return (
     <div className="flex min-h-full flex-col bg-paper">
       <header className="relative overflow-hidden bg-gradient-to-l from-brand-800 via-brand-700 to-brand-600 px-6 py-6 text-white sm:px-10">
-        <div className="mx-auto flex max-w-5xl items-center gap-5">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3 sm:gap-5">
           <img
             src={logo}
-            alt="دكان"
-            className="h-20 w-20 shrink-0 rounded-3xl bg-white object-contain p-1.5 shadow-lg"
+            alt="Cashier"
+            className="h-14 w-14 shrink-0 rounded-3xl sm:h-20 sm:w-20 bg-white object-contain p-1.5 shadow-lg"
           />
           <div>
-            <h1 className="text-4xl font-extrabold leading-tight sm:text-5xl">أهلًا وسهلًا</h1>
+            <h1 className="text-3xl font-extrabold leading-tight sm:text-5xl">أهلًا وسهلًا</h1>
             <p className="mt-1 text-base text-brand-100/90 sm:text-lg">
-              دكان — إدارة المحل والمخزون والحسابات في مكان واحد
+              Cashier
             </p>
           </div>
-          <span className="ms-auto hidden text-xs font-semibold text-brand-100/60 sm:block" dir="ltr">
-            {BUILD}
+          <span className="ms-auto flex items-center gap-3">
+            <LanguageToggle className="text-white" />
+            <span className="hidden text-xs font-semibold text-brand-100/60 sm:block" dir="ltr">
+              {BUILD}
+            </span>
           </span>
         </div>
         <div
@@ -168,7 +172,7 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
         />
       </header>
 
-      <main className="flex flex-1 items-center justify-center p-5 sm:p-8">
+      <main className="flex flex-1 items-start justify-center p-5 pt-8 sm:items-center sm:p-8">
         <form onSubmit={submit} className="w-full max-w-5xl">
           {error && (
             <p className="mx-auto mb-5 max-w-2xl rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-center font-semibold text-brick">

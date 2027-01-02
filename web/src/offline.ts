@@ -14,9 +14,9 @@ export interface OutboxOperation {
   last_error?: string;
 }
 
-const outboxKey = () => `dokkan.outbox${storageScope()}`;
-const DEVICE_KEY = 'dokkan.device_id';
-const SEQUENCE_KEY = 'dokkan.offline_sequence';
+const outboxKey = () => `cashier.outbox${storageScope()}`;
+const DEVICE_KEY = 'cashier.device_id';
+const SEQUENCE_KEY = 'cashier.offline_sequence';
 
 export function deviceId(): string {
   let id = localStorage.getItem(DEVICE_KEY);
@@ -37,7 +37,7 @@ export function pendingOperations(): OutboxOperation[] {
 
 function saveOperations(operations: OutboxOperation[]) {
   localStorage.setItem(outboxKey(), JSON.stringify(operations));
-  window.dispatchEvent(new CustomEvent('dokkan:outbox-changed'));
+  window.dispatchEvent(new CustomEvent('cashier:outbox-changed'));
 }
 
 export function queueSale(payload: Record<string, unknown>): OutboxOperation {

@@ -218,7 +218,7 @@ html.touch main button { min-height: 44px; }
     border-color: #f0dcc2;
     padding: 0.75rem 1rem;
   }
-  .input:focus { border-color: #ee6c00; box-shadow: 0 0 0 3px #fdeeda; }
+  .input:focus { border-color: #0f766e; box-shadow: 0 0 0 3px #ccfbf1; }
   .pos-tile {
     border-radius: 1.5rem !important;
     border-color: #f3e3cf !important;
@@ -528,3 +528,13 @@ html.dark .cart-line .border-stone-100 { border-color: #2e3036; }
 html.dark .sidebar-nav:hover { scrollbar-color: #3a3d44 transparent; }
 html.dark .sidebar-nav:hover::-webkit-scrollbar-thumb { background: #3a3d44; }
 .build-stamp { overflow: visible; }
+
+/* Category row: scrolls, no visible scrollbar, soft fade at the edges. */
+.category-row { scrollbar-width: none; -ms-overflow-style: none; }
+.category-row::-webkit-scrollbar { display: none; }
+@media (min-width: 1024px) {
+  .category-row {
+    mask-image: linear-gradient(to left, transparent, black 18px, black calc(100% - 18px), transparent);
+    -webkit-mask-image: linear-gradient(to left, transparent, black 18px, black calc(100% - 18px), transparent);
+  }
+}

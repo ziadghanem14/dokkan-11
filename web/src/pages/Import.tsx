@@ -207,7 +207,7 @@ export default function ImportPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `dokkan-${kind}-template.csv`;
+    link.download = `cashier-${kind}-template.csv`;
     link.click();
     URL.revokeObjectURL(url);
   }

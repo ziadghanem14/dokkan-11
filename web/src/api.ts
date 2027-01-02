@@ -9,7 +9,7 @@ const IS_ANDROID = typeof navigator !== 'undefined' && /Android/i.test(navigator
  *  local server; browser/PWA is served by the company server itself. */
 export const NEEDS_SERVER_ADDRESS = IN_TAURI && IS_ANDROID && !import.meta.env.VITE_API_URL;
 
-const SERVER_URL_KEY = 'dokkan.server_url';
+const SERVER_URL_KEY = 'cashier.server_url';
 
 /** Normalize a typed server address, or null when it cannot be one. */
 export function normalizeServerUrl(input: string): string | null {
@@ -78,8 +78,8 @@ export async function activateWithCode(input: string): Promise<{ companyName: st
   const serverUrl = await checkServerUrl(body.server_url);
   setServerUrl(serverUrl);
   try {
-    localStorage.setItem(`dokkan.license.${encodeURIComponent(serverUrl)}`, JSON.stringify(body.license ?? null));
-    localStorage.setItem('dokkan.company_name', body.company_name ?? '');
+    localStorage.setItem(`cashier.license.${encodeURIComponent(serverUrl)}`, JSON.stringify(body.license ?? null));
+    localStorage.setItem('cashier.company_name', body.company_name ?? '');
   } catch {
     // best-effort
   }
@@ -98,7 +98,7 @@ export async function checkServerUrl(input: string): Promise<string> {
   }
   const body = (await response.json().catch(() => null)) as { service?: string } | null;
   if (!response.ok || body?.service !== 'dokkan') {
-    throw new Error('هذا العنوان لا يعمل عليه خادم دكان');
+    throw new Error('هذا العنوان لا يعمل عليه خادم Cashier');
   }
   return url;
 }
@@ -130,8 +130,8 @@ export interface Tokens {
   refresh_token: string;
 }
 
-const accessKey = () => `dokkan.access_token${storageScope()}`;
-const refreshKey = () => `dokkan.refresh_token${storageScope()}`;
+const accessKey = () => `cashier.access_token${storageScope()}`;
+const refreshKey = () => `cashier.refresh_token${storageScope()}`;
 
 export function storedTokens(): Tokens | null {
   const access = localStorage.getItem(accessKey());
@@ -173,7 +173,7 @@ async function rawRequest(path: string, init: RequestInit, token?: string): Prom
 // Master data the POS needs while offline. Reports/invoices/payments
 // are never cached: stale money numbers are worse than an error.
 const CACHEABLE = ['/me', '/branches', '/warehouses', '/parties', '/items', '/stock/positions'];
-const cacheKey = (path: string) => `dokkan.cache${storageScope()}.${path}`;
+const cacheKey = (path: string) => `cashier.cache${storageScope()}.${path}`;
 
 function readCache<T>(path: string): T | null {
   try {
@@ -191,7 +191,7 @@ export function clearCache() {
   const keys: string[] = [];
   for (let i = 0; i < localStorage.length; i += 1) {
     const key = localStorage.key(i);
-    if (key?.startsWith(`dokkan.cache${storageScope()}.`)) keys.push(key);
+    if (key?.startsWith(`cashier.cache${storageScope()}.`)) keys.push(key);
   }
   keys.forEach((key) => localStorage.removeItem(key));
 }
@@ -242,7 +242,7 @@ export interface SavedAccount {
   has_pin: boolean;
 }
 
-const savedAccountsKey = () => `dokkan.saved_accounts${storageScope()}`;
+const savedAccountsKey = () => `cashier.saved_accounts${storageScope()}`;
 
 export function savedAccounts(): SavedAccount[] {
   try {
@@ -289,7 +289,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     if (cacheable && error instanceof ApiError && error.status === 0) {
       const cached = readCache<T>(path);
       if (cached !== null) {
-        window.dispatchEvent(new CustomEvent('dokkan:offline-cache'));
+        window.dispatchEvent(new CustomEvent('cashier:offline-cache'));
         return cached;
       }
     }
@@ -325,7 +325,7 @@ async function apiOnline<T>(path: string, init: RequestInit, cacheable: boolean)
   // Any real response proves the local server is reachable, whatever a
   // separate health ping thinks (webview mixed-content rules can block
   // the ping while normal API calls pass).
-  window.dispatchEvent(new CustomEvent('dokkan:api-ok'));
+  window.dispatchEvent(new CustomEvent('cashier:api-ok'));
   if (cacheable) writeCache(path, data);
   return data;
 }

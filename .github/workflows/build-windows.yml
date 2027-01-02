@@ -124,7 +124,7 @@ jobs:
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: Dokkan-Standalone-Windows-Installer
+          name: Cashier-Standalone-Windows-Installer
           path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
 
@@ -139,7 +139,7 @@ jobs:
           if (-not $env:AZURE_SSH_KEY) { Write-Host 'AZURE_SSH_KEY secret missing, skipping publish'; exit 0 }
           $version = (Select-String -Path 'web\src\build.ts' -Pattern "BUILD = '([^']+)'").Matches[0].Groups[1].Value
           $installer = Get-ChildItem 'src-tauri\target\release\bundle\nsis\*.exe' | Select-Object -First 1
-          $name = "Dokkan_${version}_setup.exe"
+          $name = "Cashier_${version}_setup.exe"
           Copy-Item $installer.FullName $name -Force
           $sha = (Get-FileHash $name -Algorithm SHA256).Hash.ToLower()
           $manifest = [ordered]@{

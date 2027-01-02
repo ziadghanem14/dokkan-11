@@ -50,7 +50,7 @@ fn default_home() -> PathBuf {
     if let Some(home) = env_path("HOME") {
         return home.join(".local/share/dokkan");
     }
-    PathBuf::from("dokkan-data")
+    PathBuf::from("cashier-data")
 }
 
 fn find_pg_bin() -> Option<PathBuf> {
@@ -270,7 +270,7 @@ fn run() -> Result<(), String> {
         .env(
             "DATABASE_URL",
             format!(
-                "postgres://dokkan:{}@127.0.0.1:{pg_port}/postgres",
+                "postgres://cashier:{}@127.0.0.1:{pg_port}/postgres",
                 secrets.pg_password
             ),
         )

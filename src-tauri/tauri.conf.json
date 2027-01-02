@@ -10,7 +10,7 @@
         "minHeight": 640,
         "minWidth": 1024,
         "resizable": true,
-        "title": "دكان",
+        "title": "Cashier",
         "width": 1440,
         "useHttpsScheme": true
       }
@@ -48,7 +48,7 @@
       }
     }
   },
-  "identifier": "com.dokkan.app",
-  "productName": "Dokkan",
+  "identifier": "com.cashier.app",
+  "productName": "Cashier",
   "version": "0.1.0"
 }

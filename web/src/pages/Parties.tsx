@@ -131,7 +131,7 @@ export default function Parties() {
                           <button
                             className="btn-ghost !py-1.5 text-[13px]"
                             onClick={() => {
-                              sessionStorage.setItem('dokkan.statement_party', party.id);
+                              sessionStorage.setItem('cashier.statement_party', party.id);
                               session.navigate('reports');
                             }}
                           >

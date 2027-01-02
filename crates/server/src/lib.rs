@@ -1208,7 +1208,7 @@ async fn stock_shortages(
 fn backup_dir() -> std::path::PathBuf {
     match std::env::var("DOKKAN_HOME") {
         Ok(home) if !home.is_empty() => std::path::PathBuf::from(home).join("backups"),
-        _ => std::path::PathBuf::from("dokkan-backups"),
+        _ => std::path::PathBuf::from("cashier-backups"),
     }
 }
 
@@ -1291,7 +1291,7 @@ pub async fn auto_backup(database_url: &str) {
         }
         return;
     }
-    let filename = format!("dokkan-auto-{}.dump", Utc::now().format("%Y%m%d-%H%M%S"));
+    let filename = format!("cashier-auto-{}.dump", Utc::now().format("%Y%m%d-%H%M%S"));
     let path = dir.join(&filename);
     if run_pg_tool(
         "pg_dump",
@@ -1374,7 +1374,7 @@ async fn create_backup(State(state): State<AppState>, user: AuthUser) -> ApiResu
             format!("مجلد النسخ الاحتياطي: {e}"),
         )
     })?;
-    let filename = format!("dokkan-{}.dump", Utc::now().format("%Y%m%d-%H%M%S"));
+    let filename = format!("cashier-{}.dump", Utc::now().format("%Y%m%d-%H%M%S"));
     let path = dir.join(&filename);
     run_pg_tool(
         "pg_dump",
@@ -2899,7 +2899,7 @@ async fn apply_update(
     let dir = cloud_sync_dir().join("updates-download");
     std::fs::create_dir_all(&dir)
         .map_err(|e| ApiError::bad_request(format!("مجلد التحديث: {e}")))?;
-    let path = dir.join(format!("Dokkan_{}_setup.exe", manifest.version));
+    let path = dir.join(format!("Cashier_{}_setup.exe", manifest.version));
     std::fs::write(&path, &bytes)
         .map_err(|e| ApiError::bad_request(format!("حفظ المثبّت: {e}")))?;
     #[cfg(windows)]

@@ -1,3 +1,4 @@
+import { locale } from '../i18n';
 import { CloudUpload, DatabaseBackup, Download, Hand, KeyRound, Lock, Moon, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Smartphone, Volume2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { NEEDS_SERVER_ADDRESS, activateWithCode, checkServerUrl, formatActivationCode, del, get, patch, post, rememberAccount, setServerUrl, storedServerUrl,
@@ -11,6 +12,7 @@ import { useSession } from '../context';
 import { todayIso } from '../format';
 import { BUILD } from '../build';
 import { loadPrefs, savePrefs, type DevicePrefs } from '../prefs';
+import LanguageToggle from '../components/LanguageToggle';
 import AuditLog from './AuditLog';
 import { Tabs } from './Grouped';
 import ImportPage from './Import';
@@ -338,7 +340,7 @@ function BackupSection({ canManage }: { canManage: boolean }) {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-semibold" dir="ltr">{backup.filename}</span>
                     <span className="text-[13px] text-stone-400">
-                      {new Date(backup.created_at).toLocaleString('ar-EG')} · {sizeLabel(backup.size_bytes)}
+                      {new Date(backup.created_at).toLocaleString(locale())} · {sizeLabel(backup.size_bytes)}
                     </span>
                   </span>
                   <button
@@ -500,7 +502,7 @@ function CloudSyncSection() {
         </div>
         {status.last_success && (
           <p className="text-sm text-emerald-700">
-            آخر مزامنة ناجحة: {new Date(status.last_success).toLocaleString('ar-EG')}
+            آخر مزامنة ناجحة: {new Date(status.last_success).toLocaleString(locale())}
             {status.rows ? ` (${status.rows} سجل)` : ''}
           </p>
         )}
@@ -704,7 +706,7 @@ function ShopIdentitySection() {
         canvas.height = Math.max(1, Math.round(image.height * scale));
         canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
         try {
-          localStorage.setItem(`dokkan.logo${storageScope()}`, canvas.toDataURL('image/png'));
+          localStorage.setItem(`cashier.logo${storageScope()}`, canvas.toDataURL('image/png'));
           session.toast('حُفظ الشعار على هذا الجهاز');
           void session.refreshOrg();
         } catch {
@@ -957,6 +959,10 @@ function DevicePrefsSection() {
       <p className="mb-4 text-sm leading-6 text-stone-500">
         هذه التفضيلات خاصة بهذا الجهاز فقط، ولا تنتقل إلى الأجهزة الأخرى ولا تؤثر في بيانات المحل.
       </p>
+      <div className="mb-4 flex items-center gap-3">
+        <span className="text-sm font-bold">اللغة</span>
+        <LanguageToggle />
+      </div>
       <div className="space-y-3">
         {toggles.map((toggle) => (
           <label key={toggle.key} className="flex cursor-pointer items-center gap-3">

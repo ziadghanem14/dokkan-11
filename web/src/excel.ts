@@ -1,3 +1,5 @@
+import { translateText } from './i18n';
+
 /** Excel export/import via SheetJS, loaded on demand so the till
  *  bundle stays light until someone actually uses it. */
 export async function exportExcel(
@@ -6,9 +8,10 @@ export async function exportExcel(
   rows: Array<Record<string, string | number>>,
 ): Promise<void> {
   const XLSX = await import('xlsx');
-  const sheet = XLSX.utils.json_to_sheet(rows);
+  const translated = rows.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [translateText(k), typeof v === 'string' ? translateText(v) : v])));
+  const sheet = XLSX.utils.json_to_sheet(translated);
   const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, sheet, sheetName);
+  XLSX.utils.book_append_sheet(book, sheet, translateText(sheetName).slice(0, 31));
   XLSX.writeFile(book, filename);
 }
 

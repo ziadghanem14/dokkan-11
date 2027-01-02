@@ -17,6 +17,7 @@ import {
   addDaysIso,
   evalExpression,
   money,
+  moneyParts,
   normalizeSearch,
   previewTotals,
   qty,
@@ -101,7 +102,7 @@ export default function InvoiceBuilder({
   const [search, setSearch] = useState('');
   const [favorites, setFavorites] = useState<string[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem(`dokkan.favorites${storageScope()}`) ?? '[]') as string[];
+      return JSON.parse(localStorage.getItem(`cashier.favorites${storageScope()}`) ?? '[]') as string[];
     } catch {
       return [];
     }
@@ -109,7 +110,7 @@ export default function InvoiceBuilder({
   function toggleFavorite(id: string) {
     setFavorites((prev) => {
       const next = prev.includes(id) ? prev.filter((f) => f !== id) : [...prev, id];
-      localStorage.setItem(`dokkan.favorites${storageScope()}`, JSON.stringify(next));
+      localStorage.setItem(`cashier.favorites${storageScope()}`, JSON.stringify(next));
       return next;
     });
   }
@@ -138,7 +139,7 @@ export default function InvoiceBuilder({
   const [originalInvoiceId] = useState<string | null>(() => {
     if (!isReturn) return null;
     try {
-      const raw = sessionStorage.getItem('dokkan.pending_return');
+      const raw = sessionStorage.getItem('cashier.pending_return');
       if (!raw) return null;
       const pending = JSON.parse(raw) as { id: string; kind: string };
       return pending.kind === kind ? pending.id : null;
@@ -208,7 +209,7 @@ export default function InvoiceBuilder({
 
   // Cart survives navigation/refresh: saved per invoice kind on this
   // device, restored once item details load, cleared on submit.
-  const cartStorageKey = `dokkan.cart${storageScope()}.${kind}`;
+  const cartStorageKey = `cashier.cart${storageScope()}.${kind}`;
   const [cartRestored, setCartRestored] = useState(false);
   useEffect(() => {
     if (state.status !== 'ready' || cartRestored) return;
@@ -530,7 +531,7 @@ export default function InvoiceBuilder({
       setInvoiceDiscountValue('');
       setTableTax('');
       searchRef.current?.focus();
-      sessionStorage.removeItem('dokkan.pending_return');
+      sessionStorage.removeItem('cashier.pending_return');
       playSuccessSound();
       onSubmitted?.();
     };
@@ -652,7 +653,7 @@ export default function InvoiceBuilder({
     // tiles pack at the top/start of the grid instead of filling it.
     let { cols, rows } = best;
     let tileW = Math.min(best.tileW, 240);
-    let tileH = Math.min(best.tileH, 190);
+    let tileH = Math.min(best.tileH, 112);
     const capped = tileW < best.tileW - 1 || tileH < best.tileH - 1;
     if (capped) {
       // Re-pack at capped width so few items sit side by side in a
@@ -660,12 +661,12 @@ export default function InvoiceBuilder({
       cols = Math.min(n, Math.max(1, Math.floor((gridSize.w + gap) / (240 + gap))));
       rows = Math.ceil(n / cols);
       tileW = Math.min(240, (gridSize.w - gap * (cols - 1)) / cols);
-      tileH = Math.min(190, (gridSize.h - gap * (rows - 1)) / rows);
+      tileH = Math.min(112, (gridSize.h - gap * (rows - 1)) / rows);
     }
     const pad = tileH >= 128 ? 12 : tileH >= 88 ? 8 : 6;
-    const priceFont = tileH >= 150 ? 30 : tileH >= 118 ? 23 : tileH >= 92 ? 18 : tileH >= 70 ? 16 : 14;
+    const priceFont = tileH >= 108 ? 25 : tileH >= 96 ? 22 : tileH >= 92 ? 18 : tileH >= 70 ? 16 : 14;
     const showMeta = tileH >= 70 && tileW >= 90;
-    const stockFont = tileH >= 118 ? 17 : tileH >= 88 ? 15 : 13;
+    const stockFont = tileH >= 108 ? 16 : tileH >= 88 ? 15 : 13;
     // Reserve the fixed rows first (stock, price) so a two-line name
     // can never push the price out of the tile: the name font
     // shrinks to whatever height is actually left.
@@ -758,7 +759,7 @@ export default function InvoiceBuilder({
 
       <div className="grid items-start gap-4 lg:min-h-0 lg:flex-1 lg:items-stretch lg:gap-4 lg:grid-cols-[1fr_292px] lg:[grid-template-rows:minmax(0,1fr)] xl:grid-cols-[1fr_308px]">
         {/* Products */}
-        <section className="card flex min-h-0 flex-col overflow-hidden p-4 lg:p-4">
+        <section className={`card flex min-h-0 flex-col overflow-hidden p-4 lg:p-4 ${fit?.capped ? 'lg:h-fit lg:self-start' : ''}`}>
           <div className="lg:flex lg:shrink-0 lg:items-center lg:gap-3">
           <div className="relative mb-3 shrink-0 lg:mb-0 lg:w-[340px] lg:shrink-0">
             <Search className="pointer-events-none absolute start-3 top-1/2 h-5 w-5 -translate-y-1/2 text-stone-400" />
@@ -766,14 +767,14 @@ export default function InvoiceBuilder({
               ref={searchRef}
               autoFocus
               className="input !py-3 !ps-10 text-base lg:rounded-full lg:!py-2 lg:!ps-11 lg:text-sm"
-              placeholder="ابحث بالاسم أو الرمز أو اقرأ الرمز الشريطي بالماسح ثم اضغط Enter…"
+              placeholder="ابحث بالاسم أو الكود"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={onSearchEnter}
             />
           </div>
           {(categories.length > 0 || kind === 'sale') && (
-            <div className="mb-3 flex shrink-0 flex-wrap items-center gap-1.5 lg:mb-0 lg:min-w-0 lg:flex-1 lg:flex-nowrap lg:overflow-x-auto lg:pb-0.5">
+            <div className="category-row mb-3 flex shrink-0 flex-wrap items-center gap-1.5 lg:mb-0 lg:min-w-0 lg:flex-1 lg:flex-nowrap lg:overflow-x-auto lg:pb-0.5">
               {categories.length > 0 && (
                 <>
                   <button
@@ -788,12 +789,7 @@ export default function InvoiceBuilder({
                       onClick={() => setCategory(name)}
                       className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-semibold lg:border lg:px-3 lg:py-1.5 lg:text-[13px] lg:whitespace-nowrap ${category === name ? 'bg-brand-700 text-white lg:border-transparent' : 'bg-stone-100 text-stone-600 hover:bg-stone-200 lg:border-stone-200 lg:bg-white lg:hover:border-teal-300 lg:hover:bg-teal-50'}`}
                     >
-                      <span
-                        aria-hidden
-                        className="hidden h-2 w-2 shrink-0 rounded-full lg:block"
-                        style={{ backgroundColor: categoryColor(name) }}
-                      />
-                      {name}
+{name}
                     </button>
                   ))}
                 </>
@@ -907,7 +903,7 @@ export default function InvoiceBuilder({
                       </span>
                     )}
                     <span
-                      className={`pointer-events-none mt-2 line-clamp-2 break-words text-[15px] font-bold leading-snug [overflow-wrap:anywhere] lg:mt-0.5 lg:min-h-0 lg:flex-1 lg:overflow-hidden lg:py-0.5 lg:font-extrabold lg:leading-[1.35] ${inCartQty.gt(0) ? 'in-cart-name lg:pe-24' : ''}`}
+                      className={`pointer-events-none mt-2 line-clamp-2 break-words text-[15px] font-bold leading-snug [overflow-wrap:anywhere] lg:mt-0.5 lg:min-h-0 lg:overflow-hidden lg:py-0.5 lg:font-extrabold lg:leading-[1.35] ${inCartQty.gt(0) ? 'in-cart-name lg:pe-24' : ''}`}
                       style={fit ? { fontSize: fit.nameFont } : undefined}
                     >
                       {detail.item.name}
@@ -925,8 +921,8 @@ export default function InvoiceBuilder({
                         </span>
                       </span>
                     )}
-                    <span className="pointer-events-none flex shrink-0 items-baseline justify-between gap-2 text-[13px] tabular-nums text-stone-500 lg:mt-auto lg:pt-1 lg:leading-[1.25]">
-                      <b className="pos-tile-price text-brand-700 lg:font-extrabold" style={fit ? { fontSize: fit.priceFont } : undefined}>{basePrice ? money(basePrice) : 'دون سعر'}</b>
+                    <span className="pointer-events-none flex shrink-0 items-baseline justify-between gap-2 text-[13px] tabular-nums text-stone-500 lg:mt-0.5 lg:pt-0 lg:leading-[1.25]">
+                      <b className="pos-tile-price text-brand-700 lg:font-extrabold" style={fit ? { fontSize: fit.priceFont } : undefined}>{basePrice ? <>{moneyParts(basePrice).amount} <span className="text-[0.55em] font-bold opacity-70">{moneyParts(basePrice).currency}</span></> : 'دون سعر'}</b>
                       {detail.item.track_stock && fit && !fit.showMeta && fit.tileW >= 110 && (
                         <span className={`hidden text-[13px] font-bold text-stone-500 lg:inline ${stockQty.lt(0) ? 'text-brick' : ''}`}>
                           {qty(stockQty.toString())} {detail.item.base_unit_name}

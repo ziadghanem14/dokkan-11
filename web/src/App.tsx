@@ -36,6 +36,7 @@ import {
   type Warehouse,
 } from './api';
 import { applyPrefs, loadPrefs } from './prefs';
+import { applyLang } from './i18n';
 import { normalizeSearch } from './format';
 import { ErrorBox, Loading } from './components/ui';
 import { SessionContext, type Page, type Session } from './context';
@@ -56,8 +57,8 @@ const NAV: Array<{
   /** Visible when the user has ANY of these permissions. */
   permissions?: string[];
 }> = [
-  { page: 'dashboard', label: 'لوحة المتابعة', icon: LayoutDashboard },
-  { page: 'pos', label: 'نقطة البيع', icon: ShoppingCart, permissions: ['sell', 'sales_history'] },
+  { page: 'dashboard', label: 'المتابعة', icon: LayoutDashboard },
+  { page: 'pos', label: 'البيع', icon: ShoppingCart, permissions: ['sell', 'sales_history'] },
   { page: 'goods', label: 'البضاعة', icon: Package, permissions: ['items', 'stock'] },
   { page: 'purchase', label: 'المشتريات', icon: Truck, permissions: ['purchase'] },
   {
@@ -139,8 +140,8 @@ export default function App() {
     // restart. Browser/PWA keeps its session.
     const isDesktop =
       '__TAURI_INTERNALS__' in window && !/Android/i.test(navigator.userAgent);
-    if (isDesktop && !sessionStorage.getItem('dokkan.launched')) {
-      sessionStorage.setItem('dokkan.launched', '1');
+    if (isDesktop && !sessionStorage.getItem('cashier.launched')) {
+      sessionStorage.setItem('cashier.launched', '1');
       clearTokens();
       clearCache();
       return false;
@@ -150,16 +151,16 @@ export default function App() {
   const [org, setOrg] = useState<OrgState | null>(null);
   const [orgError, setOrgError] = useState<string | null>(null);
   const [page, setPage] = useState<Page>('dashboard');
-  const [branchId, setBranchId] = useState(() => localStorage.getItem(`dokkan.branch_id${storageScope()}`) ?? '');
+  const [branchId, setBranchId] = useState(() => localStorage.getItem(`cashier.branch_id${storageScope()}`) ?? '');
   const [warehouseId, setWarehouseId] = useState(
-    () => localStorage.getItem(`dokkan.warehouse_id${storageScope()}`) ?? '',
+    () => localStorage.getItem(`cashier.warehouse_id${storageScope()}`) ?? '',
   );
   const [advanced, setAdvancedState] = useState(
-    () => localStorage.getItem('dokkan.advanced') === '1',
+    () => localStorage.getItem('cashier.advanced') === '1',
   );
   const setAdvanced = useCallback((value: boolean) => {
     setAdvancedState(value);
-    localStorage.setItem('dokkan.advanced', value ? '1' : '0');
+    localStorage.setItem('cashier.advanced', value ? '1' : '0');
   }, []);
   const [toasts, setToasts] = useState<
     Array<{ id: number; message: string; kind: 'success' | 'error' }>
@@ -180,14 +181,18 @@ export default function App() {
 
   // Device preferences (dark/touch) apply immediately, also on the
   // sign-in screen; the prefs event keeps auto-lock in sync.
+  const [, setLangTick] = useState(0);
   useEffect(() => {
     applyPrefs();
+    applyLang();
+    const onLang = () => { applyLang(); setLangTick((n) => n + 1); };
+    window.addEventListener('cashier:lang', onLang);
     const onPrefs = () => {
       applyPrefs();
       setAutoLockMinutes(loadPrefs().autoLockMinutes);
     };
-    window.addEventListener('dokkan:prefs', onPrefs);
-    return () => window.removeEventListener('dokkan:prefs', onPrefs);
+    window.addEventListener('cashier:prefs', onPrefs);
+    return () => { window.removeEventListener('cashier:prefs', onPrefs); window.removeEventListener('cashier:lang', onLang); };
   }, []);
 
   useEffect(() => {
@@ -287,9 +292,9 @@ export default function App() {
     const onOutbox = () => setPendingCount(pendingOperations().length);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
-    window.addEventListener('dokkan:offline-cache', onCache);
-    window.addEventListener('dokkan:api-ok', onApiOk);
-    window.addEventListener('dokkan:outbox-changed', onOutbox);
+    window.addEventListener('cashier:offline-cache', onCache);
+    window.addEventListener('cashier:api-ok', onApiOk);
+    window.addEventListener('cashier:outbox-changed', onOutbox);
     void ping();
     const interval = window.setInterval(() => void ping(), 15000);
     return () => {
@@ -297,9 +302,9 @@ export default function App() {
       window.clearInterval(interval);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
-      window.removeEventListener('dokkan:offline-cache', onCache);
-      window.removeEventListener('dokkan:api-ok', onApiOk);
-      window.removeEventListener('dokkan:outbox-changed', onOutbox);
+      window.removeEventListener('cashier:offline-cache', onCache);
+      window.removeEventListener('cashier:api-ok', onApiOk);
+      window.removeEventListener('cashier:outbox-changed', onOutbox);
     };
   }, [runSync]);
 
@@ -383,10 +388,10 @@ export default function App() {
   }, [org, page, advanced]);
 
   useEffect(() => {
-    if (branchId) localStorage.setItem(`dokkan.branch_id${storageScope()}`, branchId);
+    if (branchId) localStorage.setItem(`cashier.branch_id${storageScope()}`, branchId);
   }, [branchId]);
   useEffect(() => {
-    if (warehouseId) localStorage.setItem(`dokkan.warehouse_id${storageScope()}`, warehouseId);
+    if (warehouseId) localStorage.setItem(`cashier.warehouse_id${storageScope()}`, warehouseId);
   }, [warehouseId]);
 
   // Keep warehouse inside the selected branch when possible.
@@ -461,10 +466,10 @@ export default function App() {
     <SessionContext.Provider value={session}>
       <div className="flex min-h-full">
         {/* Sidebar (right in RTL) */}
-        <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col overflow-x-hidden bg-brand-800 p-4 text-white max-lg:w-[76px] max-lg:px-2.5 max-md:hidden lg:w-[80px] lg:px-3 lg:py-5">
+        <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col overflow-x-hidden bg-brand-800 p-4 text-white max-lg:w-[76px] max-lg:px-2.5 max-md:hidden lg:w-[88px] lg:px-3 lg:py-5">
           <div className="mb-7 flex items-center gap-3 px-1.5 pt-1 lg:justify-center lg:px-0" title={`${session.me.company_name || 'المحل'} — نسخة ${BUILD}`}>
             <img
-              src={localStorage.getItem(`dokkan.logo${storageScope()}`) || logo}
+              src={localStorage.getItem(`cashier.logo${storageScope()}`) || logo}
               alt={session.me.company_name || 'المحل'}
               className="h-11 w-11 shrink-0 rounded-2xl bg-white object-contain p-0.5"
             />
@@ -487,13 +492,13 @@ export default function App() {
               <button
                 key={item.page}
                 onClick={() => setPage(item.page)}
-                className={`nav-item ${(NAV_PARENT[page] ?? page) === item.page ? 'nav-item-active' : ''} max-lg:justify-center max-lg:px-2 lg:justify-center lg:px-2`}
+                className={`nav-item ${(NAV_PARENT[page] ?? page) === item.page ? 'nav-item-active' : ''} max-lg:justify-center max-lg:px-2 lg:flex-col lg:justify-center lg:gap-1 lg:px-1 lg:py-2`}
                 aria-current={(NAV_PARENT[page] ?? page) === item.page ? 'page' : undefined}
                 aria-label={item.label}
                 title={item.label}
               >
                 <item.icon className="h-5 w-5 shrink-0" />
-                <span className="max-lg:hidden lg:hidden">{item.label}</span>
+                <span className="max-lg:hidden lg:block lg:max-w-full lg:truncate lg:text-[10px] lg:font-bold lg:leading-tight">{item.label}</span>
               </button>
             ))}
           </nav>
@@ -502,13 +507,10 @@ export default function App() {
             <p className="px-1.5 text-sm font-semibold max-lg:hidden lg:hidden">
               {roleLabel[session.me.role] ?? session.me.role}
             </p>
-            <button onClick={logout} className="nav-item mt-1 max-lg:justify-center max-lg:px-2 lg:justify-center lg:px-2" title="تسجيل خروج" aria-label="تسجيل خروج">
+            <button onClick={logout} className="nav-item mt-1 max-lg:justify-center max-lg:px-2 lg:flex-col lg:justify-center lg:gap-1 lg:px-1 lg:py-2" title="تسجيل خروج" aria-label="تسجيل خروج">
               <LogOut className="h-5 w-5 shrink-0" />
-              <span className="max-lg:hidden lg:hidden">تسجيل خروج</span>
+              <span className="max-lg:hidden lg:block lg:text-[10px] lg:font-bold lg:leading-tight">خروج</span>
             </button>
-            <p className="build-stamp px-1.5 pt-2 text-[11px] font-semibold text-brand-100/50 max-lg:hidden lg:mx-auto lg:whitespace-nowrap lg:pt-3 lg:text-center lg:text-[10.5px] lg:tracking-wide lg:text-stone-400 lg:[writing-mode:vertical-rl]" title={`نسخة ${BUILD}`}>
-              نسخة <span dir="ltr">{BUILD}</span>
-            </p>
           </div>
         </aside>
 
@@ -1056,8 +1058,8 @@ function LockScreen({
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-brand-800 p-6 text-white">
       <div className="w-full max-w-sm text-center">
         <img
-          src={localStorage.getItem(`dokkan.logo${storageScope()}`) || logo}
-          alt="دكان"
+          src={localStorage.getItem(`cashier.logo${storageScope()}`) || logo}
+          alt="Cashier"
           className="mx-auto h-16 w-16 rounded-2xl bg-white object-contain p-1"
         />
         <h1 className="mt-4 text-2xl font-bold">قُفل البرنامج لعدم الاستخدام</h1>
