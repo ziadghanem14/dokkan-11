@@ -1,8 +1,10 @@
 import { CloudUpload, DatabaseBackup, Download, Hand, KeyRound, Lock, Moon, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Smartphone, Volume2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { del, get, patch, post, rememberAccount,
+import { NEEDS_SERVER_ADDRESS, activateWithCode, checkServerUrl, formatActivationCode, del, get, patch, post, rememberAccount, setServerUrl, storedServerUrl,
   storeTokens,
-  type Tokens, type BackupInfo, type Branch, type Warehouse } from '../api';
+  type Tokens, type BackupInfo, type Branch, type Warehouse,
+  storageScope,
+} from '../api';
 import { Modal, PageHeader } from '../components/ui';
 import { useLoad } from '../hooks';
 import { useSession } from '../context';
@@ -223,6 +225,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
             visible: true,
             content: (
               <div className="grid items-start gap-4 lg:grid-cols-2">
+                {NEEDS_SERVER_ADDRESS && <ServerAddressSection />}
                 <ShopIdentitySection />
                 <PinSection />
                 <PasswordSection />
@@ -453,7 +456,7 @@ function CloudSyncSection() {
             dir="ltr"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://mvp-dokkan.westeurope.cloudapp.azure.com"
+            placeholder="https://company.example.com"
           />
         </label>
         <label className="block">
@@ -604,6 +607,65 @@ function normalizeDigits(value: string): string {
     .replace(/\D/g, '');
 }
 
+/** Neutral Android app only: switch company with a one-time activation
+ *  code. Sessions, carts and queued sales are stored per company server,
+ *  so switching back restores them. Manual address is support-only. */
+function ServerAddressSection() {
+  const session = useSession();
+  const [code, setCode] = useState('');
+  const [url, setUrl] = useState(storedServerUrl());
+  const [advanced, setAdvanced] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const activate = async () => {
+    setBusy(true);
+    try {
+      const { serverUrl } = await activateWithCode(code);
+      if (serverUrl === url) { session.toast('هذه هي شركتك الحالية'); return; }
+      window.location.reload();
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'تعذّر التفعيل', 'error');
+    } finally { setBusy(false); }
+  };
+  const saveManual = async () => {
+    setBusy(true);
+    try {
+      const checked = await checkServerUrl(url);
+      if (checked === storedServerUrl()) { session.toast('هذا هو عنوان الخادم الحالي'); return; }
+      setServerUrl(checked);
+      window.location.reload();
+    } catch (error) {
+      session.toast(error instanceof Error ? error.message : 'تعذّر التحقق من العنوان', 'error');
+    } finally { setBusy(false); }
+  };
+  return (
+    <section className="card p-5">
+      <h2 className="mb-1 text-base font-bold">تفعيل شركة أخرى</h2>
+      <div className="space-y-3">
+        <input className="input text-center text-lg font-extrabold tracking-widest" dir="ltr"
+          autoCapitalize="characters" autoCorrect="off" autoComplete="off" value={code}
+          onChange={(e) => setCode(formatActivationCode(e.target.value))}
+          placeholder="XXXX-XXXX-XXXX" aria-label="كود تفعيل الشركة" />
+        <button className="btn-primary min-h-[48px] !bg-[#0f766e] px-6 text-base font-extrabold hover:!bg-[#115e59] disabled:!opacity-75"
+          disabled={busy || code.replace(/[^A-Za-z0-9]/g, '').length !== 12} onClick={() => void activate()}>
+          {busy ? 'جارٍ التفعيل…' : 'تفعيل'}
+        </button>
+        <button type="button" className="block text-sm font-bold text-stone-400 underline" onClick={() => setAdvanced(!advanced)}>
+          عنوان الخادم يدويًا
+        </button>
+        {advanced && (<>
+          <input className="input" dir="ltr" inputMode="url" autoCapitalize="none" autoCorrect="off"
+            value={url} onChange={(e) => setUrl(e.target.value)}
+            placeholder="company.example.com" aria-label="عنوان خادم الشركة" />
+          <button className="btn-primary min-h-[48px] px-6 text-base font-extrabold disabled:!opacity-75"
+            disabled={busy || !url.trim()} onClick={() => void saveManual()}>
+            {busy ? 'جارٍ التحقق…' : 'التحقق والحفظ'}
+          </button>
+        </>)}
+      </div>
+    </section>
+  );
+}
+
 function ShopIdentitySection() {
   const session = useSession();
   const [name, setName] = useState(session.me.company_name ?? '');
@@ -642,7 +704,7 @@ function ShopIdentitySection() {
         canvas.height = Math.max(1, Math.round(image.height * scale));
         canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
         try {
-          localStorage.setItem('dokkan.logo', canvas.toDataURL('image/png'));
+          localStorage.setItem(`dokkan.logo${storageScope()}`, canvas.toDataURL('image/png'));
           session.toast('حُفظ الشعار على هذا الجهاز');
           void session.refreshOrg();
         } catch {

@@ -19,7 +19,8 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  API_URL,
+  apiUrl,
+  storageScope,
   clearCache,
   clearTokens,
   get,
@@ -136,7 +137,8 @@ export default function App() {
     // screen waits for the server, so this also fixes that.
     // sessionStorage survives a reload inside one launch, not a
     // restart. Browser/PWA keeps its session.
-    const isDesktop = '__TAURI_INTERNALS__' in window;
+    const isDesktop =
+      '__TAURI_INTERNALS__' in window && !/Android/i.test(navigator.userAgent);
     if (isDesktop && !sessionStorage.getItem('dokkan.launched')) {
       sessionStorage.setItem('dokkan.launched', '1');
       clearTokens();
@@ -148,9 +150,9 @@ export default function App() {
   const [org, setOrg] = useState<OrgState | null>(null);
   const [orgError, setOrgError] = useState<string | null>(null);
   const [page, setPage] = useState<Page>('dashboard');
-  const [branchId, setBranchId] = useState(() => localStorage.getItem('dokkan.branch_id') ?? '');
+  const [branchId, setBranchId] = useState(() => localStorage.getItem(`dokkan.branch_id${storageScope()}`) ?? '');
   const [warehouseId, setWarehouseId] = useState(
-    () => localStorage.getItem('dokkan.warehouse_id') ?? '',
+    () => localStorage.getItem(`dokkan.warehouse_id${storageScope()}`) ?? '',
   );
   const [advanced, setAdvancedState] = useState(
     () => localStorage.getItem('dokkan.advanced') === '1',
@@ -260,7 +262,7 @@ export default function App() {
       try {
         const controller = new AbortController();
         const timer = window.setTimeout(() => controller.abort(), 3000);
-        const response = await fetch(`${API_URL}/health`, {
+        const response = await fetch(`${apiUrl()}/health`, {
           signal: controller.signal,
           cache: 'no-store',
         });
@@ -381,10 +383,10 @@ export default function App() {
   }, [org, page, advanced]);
 
   useEffect(() => {
-    if (branchId) localStorage.setItem('dokkan.branch_id', branchId);
+    if (branchId) localStorage.setItem(`dokkan.branch_id${storageScope()}`, branchId);
   }, [branchId]);
   useEffect(() => {
-    if (warehouseId) localStorage.setItem('dokkan.warehouse_id', warehouseId);
+    if (warehouseId) localStorage.setItem(`dokkan.warehouse_id${storageScope()}`, warehouseId);
   }, [warehouseId]);
 
   // Keep warehouse inside the selected branch when possible.
@@ -462,7 +464,7 @@ export default function App() {
         <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col overflow-x-hidden bg-brand-800 p-4 text-white max-lg:w-[76px] max-lg:px-2.5 max-md:hidden lg:w-[80px] lg:px-3 lg:py-5">
           <div className="mb-7 flex items-center gap-3 px-1.5 pt-1 lg:justify-center lg:px-0" title={`${session.me.company_name || 'المحل'} — نسخة ${BUILD}`}>
             <img
-              src={localStorage.getItem('dokkan.logo') || logo}
+              src={localStorage.getItem(`dokkan.logo${storageScope()}`) || logo}
               alt={session.me.company_name || 'المحل'}
               className="h-11 w-11 shrink-0 rounded-2xl bg-white object-contain p-0.5"
             />
@@ -1054,8 +1056,8 @@ function LockScreen({
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-brand-800 p-6 text-white">
       <div className="w-full max-w-sm text-center">
         <img
-          src={logo}
-          alt="MVP Gaming Center"
+          src={localStorage.getItem(`dokkan.logo${storageScope()}`) || logo}
+          alt="دكان"
           className="mx-auto h-16 w-16 rounded-2xl bg-white object-contain p-1"
         />
         <h1 className="mt-4 text-2xl font-bold">قُفل البرنامج لعدم الاستخدام</h1>

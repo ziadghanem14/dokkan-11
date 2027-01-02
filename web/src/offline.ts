@@ -3,7 +3,7 @@
 // when the connection returns; the server deduplicates by that UUID,
 // so retrying a half-finished sync never posts a sale twice.
 
-import { post } from './api';
+import { post, storageScope } from './api';
 
 export interface OutboxOperation {
   client_uuid: string;
@@ -14,7 +14,7 @@ export interface OutboxOperation {
   last_error?: string;
 }
 
-const OUTBOX_KEY = 'dokkan.outbox';
+const outboxKey = () => `dokkan.outbox${storageScope()}`;
 const DEVICE_KEY = 'dokkan.device_id';
 const SEQUENCE_KEY = 'dokkan.offline_sequence';
 
@@ -29,14 +29,14 @@ export function deviceId(): string {
 
 export function pendingOperations(): OutboxOperation[] {
   try {
-    return JSON.parse(localStorage.getItem(OUTBOX_KEY) ?? '[]') as OutboxOperation[];
+    return JSON.parse(localStorage.getItem(outboxKey()) ?? '[]') as OutboxOperation[];
   } catch {
     return [];
   }
 }
 
 function saveOperations(operations: OutboxOperation[]) {
-  localStorage.setItem(OUTBOX_KEY, JSON.stringify(operations));
+  localStorage.setItem(outboxKey(), JSON.stringify(operations));
   window.dispatchEvent(new CustomEvent('dokkan:outbox-changed'));
 }
 

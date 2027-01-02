@@ -1,11 +1,16 @@
 // Dokkan service worker: the app shell and assets work offline after
 // the first load, so the POS opens with the connection down. API calls
 // are never cached here — data caching/outbox live in the app itself.
-const CACHE = 'dokkan-shell-v2';
+const CACHE = 'dokkan-shell-v3';
 const API_PREFIXES = [
   '/auth/', '/me', '/branches', '/warehouses', '/parties', '/items',
   '/invoices', '/payments', '/stock/', '/aging', '/trial-balance',
   '/period-lock', '/reports/', '/import/', '/sync/', '/users', '/health',
+  // Money/state endpoints must never be served cache-first either:
+  // a stale cash balance or shift state is worse than an error.
+  '/cash-balance', '/cheques', '/drawer-movements', '/expenses',
+  '/installments', '/reps', '/shifts', '/backup', '/pending-purchases',
+  '/updates/',
 ];
 
 self.addEventListener('install', (event) => {

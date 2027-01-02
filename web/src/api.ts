@@ -1,41 +1,152 @@
 // API client for dokkan-server. Money/quantities travel as decimal
 // strings; company and creator come from the JWT on the server side.
 
-// Inside the standalone desktop app the embedded server listens on
-// 18080; in browser development the dev server is on 8080.
 const IN_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+const IS_ANDROID = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+/** The Android app is a neutral monitoring client: it has no local
+ *  server and no company baked in, so the user enters their company
+ *  server address on first launch. Desktop Tauri talks to its embedded
+ *  local server; browser/PWA is served by the company server itself. */
+export const NEEDS_SERVER_ADDRESS = IN_TAURI && IS_ANDROID && !import.meta.env.VITE_API_URL;
+
+const SERVER_URL_KEY = 'dokkan.server_url';
+
+/** Normalize a typed server address, or null when it cannot be one. */
+export function normalizeServerUrl(input: string): string | null {
+  const trimmed = input.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    if (!url.hostname.includes('.') && url.hostname !== 'localhost') return null;
+    const path = url.pathname.replace(/\/+$/, '');
+    return `${url.origin}${path === '/' ? '' : path}`;
+  } catch {
+    return null;
+  }
+}
+
+export function storedServerUrl(): string {
+  try {
+    return normalizeServerUrl(localStorage.getItem(SERVER_URL_KEY) ?? '') ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function setServerUrl(url: string) {
+  localStorage.setItem(SERVER_URL_KEY, url);
+}
+
+/** Owner admin dashboard that resolves a one-time activation code to the
+ *  company's server. Temporary Azure host until a product domain exists. */
+export const ADMIN_URL =
+  (import.meta.env.VITE_ADMIN_URL as string | undefined) ??
+  'https://mvp-dokkan.spaincentral.cloudapp.azure.com/dokkan-admin';
+
+export function normalizeActivationCode(input: string): string {
+  return input.toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+export function formatActivationCode(input: string): string {
+  return normalizeActivationCode(input)
+    .slice(0, 12)
+    .replace(/(.{4})(?=.)/g, '$1-');
+}
+
+/** First launch only: redeem the complex company code, store the server
+ *  address and signed license it resolves to, never ask again. */
+export async function activateWithCode(input: string): Promise<{ companyName: string; serverUrl: string }> {
+  const code = normalizeActivationCode(input);
+  if (code.length !== 12) throw new Error('الكود ناقص، اكتبه كما وصلك من مسؤول النظام');
+  let response: Response;
+  try {
+    response = await fetch(`${ADMIN_URL}/api/activate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: formatActivationCode(code) }),
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch {
+    throw new Error('لا يمكن الوصول إلى خادم التفعيل، تأكد من اتصال الإنترنت');
+  }
+  const body = (await response.json().catch(() => null)) as
+    | { company_name?: string; server_url?: string; license?: unknown; error?: string }
+    | null;
+  if (!response.ok || !body?.server_url) {
+    throw new Error(body?.error ?? 'الكود غير صحيح أو منتهٍ، اطلب كودًا جديدًا من مسؤول النظام');
+  }
+  const serverUrl = await checkServerUrl(body.server_url);
+  setServerUrl(serverUrl);
+  try {
+    localStorage.setItem(`dokkan.license.${encodeURIComponent(serverUrl)}`, JSON.stringify(body.license ?? null));
+    localStorage.setItem('dokkan.company_name', body.company_name ?? '');
+  } catch {
+    // best-effort
+  }
+  return { companyName: body.company_name ?? '', serverUrl };
+}
+
+/** Verify an address really is a Dokkan server before saving it. */
+export async function checkServerUrl(input: string): Promise<string> {
+  const url = normalizeServerUrl(input);
+  if (!url) throw new Error('العنوان غير صحيح، اكتبه مثل company.example.com');
+  let response: Response;
+  try {
+    response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(10000) });
+  } catch {
+    throw new Error('لا يمكن الوصول إلى هذا العنوان، تأكد منه ومن اتصال الإنترنت');
+  }
+  const body = (await response.json().catch(() => null)) as { service?: string } | null;
+  if (!response.ok || body?.service !== 'dokkan') {
+    throw new Error('هذا العنوان لا يعمل عليه خادم دكان');
+  }
+  return url;
+}
+
 // In a phone/PC browser the UI is served by dokkan-server itself, so the
 // API is the same origin. Vite dev (5173) still talks to the dev server.
 const BROWSER_API =
   typeof window !== 'undefined' && window.location.port !== '5173'
     ? window.location.origin
     : 'http://127.0.0.1:8080';
-export const API_URL =
-  (import.meta.env.VITE_API_URL as string | undefined) ??
-  (IN_TAURI ? 'http://127.0.0.1:18080' : BROWSER_API);
+
+export function apiUrl(): string {
+  if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL as string;
+  if (NEEDS_SERVER_ADDRESS) return storedServerUrl();
+  return IN_TAURI ? 'http://127.0.0.1:18080' : BROWSER_API;
+}
+
+/** Storage namespace per company server on the neutral Android app, so
+ *  switching companies never mixes sessions, carts or queued sales.
+ *  Desktop/web keep the legacy unscoped keys. */
+export function storageScope(): string {
+  return NEEDS_SERVER_ADDRESS && storedServerUrl()
+    ? `.${encodeURIComponent(storedServerUrl())}`
+    : '';
+}
 
 export interface Tokens {
   access_token: string;
   refresh_token: string;
 }
 
-const ACCESS_KEY = 'dokkan.access_token';
-const REFRESH_KEY = 'dokkan.refresh_token';
+const accessKey = () => `dokkan.access_token${storageScope()}`;
+const refreshKey = () => `dokkan.refresh_token${storageScope()}`;
 
 export function storedTokens(): Tokens | null {
-  const access = localStorage.getItem(ACCESS_KEY);
-  const refresh = localStorage.getItem(REFRESH_KEY);
+  const access = localStorage.getItem(accessKey());
+  const refresh = localStorage.getItem(refreshKey());
   return access && refresh ? { access_token: access, refresh_token: refresh } : null;
 }
 
 export function storeTokens(tokens: Tokens) {
-  localStorage.setItem(ACCESS_KEY, tokens.access_token);
-  localStorage.setItem(REFRESH_KEY, tokens.refresh_token);
+  localStorage.setItem(accessKey(), tokens.access_token);
+  localStorage.setItem(refreshKey(), tokens.refresh_token);
 }
 
 export function clearTokens() {
-  localStorage.removeItem(ACCESS_KEY);
-  localStorage.removeItem(REFRESH_KEY);
+  localStorage.removeItem(accessKey());
+  localStorage.removeItem(refreshKey());
 }
 
 export class ApiError extends Error {
@@ -51,7 +162,7 @@ async function rawRequest(path: string, init: RequestInit, token?: string): Prom
   if (init.body) headers['content-type'] = 'application/json';
   if (token) headers.authorization = `Bearer ${token}`;
   try {
-    return await fetch(`${API_URL}${path}`, { ...init, headers });
+    return await fetch(`${apiUrl()}${path}`, { ...init, headers });
   } catch {
     // status 0 = network unreachable (offline). Callers decide: reads
     // fall back to cache, POS sales go to the outbox.
@@ -62,7 +173,7 @@ async function rawRequest(path: string, init: RequestInit, token?: string): Prom
 // Master data the POS needs while offline. Reports/invoices/payments
 // are never cached: stale money numbers are worse than an error.
 const CACHEABLE = ['/me', '/branches', '/warehouses', '/parties', '/items', '/stock/positions'];
-const cacheKey = (path: string) => `dokkan.cache.${path}`;
+const cacheKey = (path: string) => `dokkan.cache${storageScope()}.${path}`;
 
 function readCache<T>(path: string): T | null {
   try {
@@ -80,7 +191,7 @@ export function clearCache() {
   const keys: string[] = [];
   for (let i = 0; i < localStorage.length; i += 1) {
     const key = localStorage.key(i);
-    if (key?.startsWith('dokkan.cache.')) keys.push(key);
+    if (key?.startsWith(`dokkan.cache${storageScope()}.`)) keys.push(key);
   }
   keys.forEach((key) => localStorage.removeItem(key));
 }
@@ -131,11 +242,11 @@ export interface SavedAccount {
   has_pin: boolean;
 }
 
-const SAVED_ACCOUNTS_KEY = 'dokkan.saved_accounts';
+const savedAccountsKey = () => `dokkan.saved_accounts${storageScope()}`;
 
 export function savedAccounts(): SavedAccount[] {
   try {
-    const raw = localStorage.getItem(SAVED_ACCOUNTS_KEY);
+    const raw = localStorage.getItem(savedAccountsKey());
     return raw ? (JSON.parse(raw) as SavedAccount[]) : [];
   } catch {
     return [];
@@ -152,7 +263,7 @@ export function rememberAccount(me: Me) {
   };
   const rest = savedAccounts().filter((a) => a.email !== entry.email);
   try {
-    localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify([entry, ...rest].slice(0, 6)));
+    localStorage.setItem(savedAccountsKey(), JSON.stringify([entry, ...rest].slice(0, 6)));
   } catch {
     // best-effort
   }
@@ -161,7 +272,7 @@ export function rememberAccount(me: Me) {
 export function forgetAccount(email: string) {
   try {
     localStorage.setItem(
-      SAVED_ACCOUNTS_KEY,
+      savedAccountsKey(),
       JSON.stringify(savedAccounts().filter((a) => a.email !== email)),
     );
   } catch {

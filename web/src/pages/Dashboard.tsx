@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, BarChart3, Boxes, Package, RefreshCw, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
-import { get, type Item, type Party, type Shortage, type StockPosition } from '../api';
+import { get, type Item, type Party, type Shortage, type StockPosition,
+  storageScope,
+} from '../api';
 import { Empty, ErrorBox, Loading, PageHeader } from '../components/ui';
 import { useSession } from '../context';
 import { Decimal, money, qty, todayIso, whatsappLink } from '../format';
@@ -120,7 +122,7 @@ export default function Dashboard() {
   const todayInvoices = hourly.reduce((sum, h) => sum + h.invoices, 0);
   const greeting = new Date().getHours() < 12 ? 'صباح الخير' : 'مساء الخير';
   const firstName = (session.me.name ?? '').trim().split(' ')[0];
-  const shopLogo = localStorage.getItem('dokkan.logo');
+  const shopLogo = localStorage.getItem(`dokkan.logo${storageScope()}`);
 
   return (
     <div>

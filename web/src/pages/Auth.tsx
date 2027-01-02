@@ -2,10 +2,16 @@ import logo from '../assets/logo.png';
 import { KeyRound, LockOpen, Mail, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import {
+  NEEDS_SERVER_ADDRESS,
+  activateWithCode,
+  checkServerUrl,
+  formatActivationCode,
   forgetAccount,
   post,
   savedAccounts,
+  setServerUrl,
   storeTokens,
+  storedServerUrl,
   type SavedAccount,
   type Tokens,
 } from '../api';
@@ -33,12 +39,18 @@ function normalizeDigits(value: string): string {
 export default function Auth({ onAuthenticated }: { onAuthenticated: () => void }) {
   const [accounts, setAccounts] = useState<SavedAccount[]>(() => savedAccounts());
   const [selectedEmail, setSelectedEmail] = useState<string>(() => accounts[0]?.email ?? '');
-  const [mode, setMode] = useState<'accounts' | 'login' | 'register' | 'restore'>(
-    accounts.length > 0 ? 'accounts' : 'login',
+  const [mode, setMode] = useState<'accounts' | 'login' | 'register' | 'restore' | 'server' | 'activate'>(
+    NEEDS_SERVER_ADDRESS && !storedServerUrl()
+      ? 'activate'
+      : accounts.length > 0
+        ? 'accounts'
+        : 'login',
   );
+  const [serverUrl, setServerUrlInput] = useState(storedServerUrl());
+  const [activationCode, setActivationCode] = useState('');
   const [usePin, setUsePin] = useState<boolean>(() => Boolean(accounts[0]?.has_pin));
   const [companyName, setCompanyName] = useState('');
-  const [restoreUrl, setRestoreUrl] = useState('https://mvp-dokkan.spaincentral.cloudapp.azure.com');
+  const [restoreUrl, setRestoreUrl] = useState('');
   const [restoreKey, setRestoreKey] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -67,6 +79,25 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
     setBusy(true);
     setError(null);
     try {
+      if (mode === 'activate') {
+        await activateWithCode(activationCode);
+        const next = savedAccounts();
+        setAccounts(next);
+        setSelectedEmail(next[0]?.email ?? '');
+        setUsePin(Boolean(next[0]?.has_pin));
+        setMode(next.length > 0 ? 'accounts' : 'login');
+        return;
+      }
+      if (mode === 'server') {
+        const url = await checkServerUrl(serverUrl);
+        setServerUrl(url);
+        const next = savedAccounts();
+        setAccounts(next);
+        setSelectedEmail(next[0]?.email ?? '');
+        setUsePin(Boolean(next[0]?.has_pin));
+        setMode(next.length > 0 ? 'accounts' : 'login');
+        return;
+      }
       let tokens: Tokens;
       if (mode === 'accounts') {
         if (!selected) return;
@@ -104,8 +135,12 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
       ? usePin
         ? pin.length >= 4
         : password.length > 0
-      : mode === 'restore'
-        ? restoreUrl.length > 0 && restoreKey.length >= 16
+      : mode === 'activate'
+        ? activationCode.replace(/[^A-Za-z0-9]/g, '').length === 12
+        : mode === 'server'
+          ? serverUrl.trim().length > 0
+        : mode === 'restore'
+          ? restoreUrl.trim().length > 0 && restoreKey.length >= 16
         : email.length > 0 && password.length > 0 && (mode === 'login' || companyName.length > 0);
 
   return (
@@ -252,7 +287,7 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
               ) : (
                 <>
                   <h2 className="text-lg font-extrabold">
-                    {mode === 'login' ? 'الدخول بحساب آخر' : mode === 'restore' ? 'استعادة البيانات من النسخة الاحتياطية' : 'إنشاء محل جديد'}
+                    {mode === 'activate' ? 'كود تفعيل الشركة' : mode === 'server' ? 'عنوان خادم الشركة' : mode === 'login' ? 'الدخول بحساب آخر' : mode === 'restore' ? 'استعادة البيانات من النسخة الاحتياطية' : 'إنشاء محل جديد'}
                   </h2>
                   <div className="mt-4 space-y-4">
                     {mode === 'register' && (
@@ -270,12 +305,50 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
                         />
                       </div>
                     )}
-                    {mode === 'restore' ? (
+                    {mode === 'activate' ? (
                       <>
-                        <p className="text-sm leading-relaxed text-stone-500">
-                          لجهاز جديد أو بعد فرمتة القرص: نزّل أحدث نسخة احتياطية من الخادم
-                          واستعد كل بيانات المحل كما كانت.
-                        </p>
+                        <div>
+                          <input
+                            id="auth-activation-code" aria-label="كود تفعيل الشركة"
+                            className="input !py-3 text-center text-lg font-extrabold tracking-widest"
+                            dir="ltr"
+                            autoCapitalize="characters"
+                            autoCorrect="off"
+                            autoComplete="off"
+                            value={activationCode}
+                            onChange={(e) => setActivationCode(formatActivationCode(e.target.value))}
+                            placeholder="XXXX-XXXX-XXXX"
+                            required
+                            autoFocus
+                          />
+                        </div>
+                        <button type="button" className="text-sm font-bold text-stone-400 underline" onClick={() => { setServerUrlInput(storedServerUrl()); setMode('server'); setError(null); }}>
+                          عنوان الخادم يدويًا
+                        </button>
+                      </>
+                    ) : mode === 'server' ? (
+                      <>
+                        <div>
+                          <label className="mb-1.5 block font-bold" htmlFor="auth-server-url">
+                            عنوان خادم الشركة
+                          </label>
+                          <input
+                            id="auth-server-url"
+                            className="input !py-3"
+                            dir="ltr"
+                            inputMode="url"
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            value={serverUrl}
+                            onChange={(e) => setServerUrlInput(e.target.value)}
+                            placeholder="company.example.com"
+                            required
+                            autoFocus
+                          />
+                        </div>
+                      </>
+                    ) : mode === 'restore' ? (
+                      <>
                         <div>
                           <label className="mb-1.5 block font-bold" htmlFor="auth-restore-url">
                             رابط الخادم
@@ -286,6 +359,7 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
                             dir="ltr"
                             value={restoreUrl}
                             onChange={(e) => setRestoreUrl(e.target.value)}
+                            placeholder="https://company.example.com"
                             required
                           />
                         </div>
@@ -361,10 +435,10 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
             <button
               type="submit"
               disabled={busy || !secretReady}
-              className="flex min-h-[220px] flex-col items-center justify-center gap-3 rounded-3xl bg-amber2 text-ink shadow-card transition hover:brightness-105 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex min-h-[52px] items-center justify-center gap-2 self-start rounded-2xl bg-[#0f766e] px-6 py-3 text-white shadow-card transition hover:bg-[#115e59] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-75"
             >
-              <LockOpen size={72} strokeWidth={1.6} />
-              <span className="text-3xl font-extrabold">{busy ? 'جارٍ التنفيذ…' : mode === 'restore' ? 'استعادة البيانات' : 'دخول النظام'}</span>
+              <LockOpen size={20} strokeWidth={2} />
+              <span className="text-lg font-extrabold">{busy ? 'جارٍ التنفيذ…' : mode === 'activate' ? 'تفعيل' : mode === 'server' ? 'التحقق والحفظ' : mode === 'restore' ? 'استعادة البيانات' : 'دخول النظام'}</span>
             </button>
           </div>
         </form>
@@ -372,6 +446,7 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
 
       <footer className="bg-brand-700 px-4 py-3 text-white sm:px-6">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-2">
+          {mode !== 'server' && mode !== 'activate' && (
           <button
             type="button"
             className="flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 font-extrabold text-brand-800 transition hover:bg-brand-50"
@@ -385,7 +460,21 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
             <Mail size={17} />
             حساب آخر
           </button>
-          {accounts.length === 0 && mode !== 'restore' && (
+          )}
+          {NEEDS_SERVER_ADDRESS && mode !== 'server' && mode !== 'activate' && (
+            <button
+              type="button"
+              className="flex items-center gap-2 rounded-xl bg-white/15 px-5 py-2.5 font-extrabold text-white transition hover:bg-white/25"
+              onClick={() => {
+                setActivationCode('');
+                setMode('activate');
+                setError(null);
+              }}
+            >
+              تفعيل شركة أخرى
+            </button>
+          )}
+          {accounts.length === 0 && mode !== 'restore' && mode !== 'server' && mode !== 'activate' && !NEEDS_SERVER_ADDRESS && (
             <button
               type="button"
               className="flex items-center gap-2 rounded-xl bg-white/15 px-5 py-2.5 font-extrabold text-white transition hover:bg-white/25"
@@ -397,10 +486,10 @@ export default function Auth({ onAuthenticated }: { onAuthenticated: () => void 
               استعادة من النسخة الاحتياطية
             </button>
           )}
-          {accounts.length === 0 && mode !== 'register' && (
+          {accounts.length === 0 && mode !== 'register' && mode !== 'server' && mode !== 'activate' && !NEEDS_SERVER_ADDRESS && (
             <button
               type="button"
-              className="flex items-center gap-2 rounded-xl bg-amber2 px-5 py-2.5 font-extrabold text-ink transition hover:brightness-105"
+              className="flex items-center gap-2 rounded-xl bg-[#0f766e] px-5 py-2.5 font-extrabold text-white transition hover:bg-[#115e59]"
               onClick={() => {
                 setMode('register');
                 setError(null);

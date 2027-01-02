@@ -49,10 +49,8 @@ jobs:
         working-directory: src-tauri
         run: tauri android init
 
-      - name: Build APK (monitoring client, API = online mirror)
+      - name: Build APK (neutral monitoring client, company server entered on first launch)
         working-directory: src-tauri
-        env:
-          VITE_API_URL: https://mvp-dokkan.spaincentral.cloudapp.azure.com
         run: tauri android build --apk --debug --target aarch64
 
       - name: Collect APK
@@ -60,13 +58,13 @@ jobs:
           version=$(grep -o "BUILD = '[^']*'" web/src/build.ts | cut -d"'" -f2)
           apk=$(find src-tauri/gen/android -name '*.apk' | head -1)
           echo "APK: $apk"
-          cp "$apk" "MVP-Gaming-Center_${version}.apk"
+          cp "$apk" "Dokkan_${version}.apk"
           ls -lh *.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MVP-Android-APK
+          name: Dokkan-Android-APK
           path: '*.apk'
           if-no-files-found: error
 
@@ -80,4 +78,4 @@ jobs:
           chmod 600 "$key"
           scp -i "$key" -o StrictHostKeyChecking=accept-new *.apk dokkan@mvp-dokkan.spaincentral.cloudapp.azure.com:~/
           ssh -i "$key" -o StrictHostKeyChecking=accept-new dokkan@mvp-dokkan.spaincentral.cloudapp.azure.com \
-            'sudo docker cp ~/MVP-Gaming-Center_*.apk deploy-app-1:/data/updates/ && rm -f ~/MVP-Gaming-Center_*.apk && echo published'
+            'sudo docker cp ~/Dokkan_*.apk deploy-app-1:/data/updates/ && rm -f ~/Dokkan_*.apk && echo published'

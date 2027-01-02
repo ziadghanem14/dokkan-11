@@ -8,6 +8,7 @@ import {
   type Party,
   type PostedInvoice,
   type StockPosition,
+  storageScope,
 } from '../api';
 import { Empty, ErrorBox, Field, Loading, PageHeader } from '../components/ui';
 import { useSession } from '../context';
@@ -100,7 +101,7 @@ export default function InvoiceBuilder({
   const [search, setSearch] = useState('');
   const [favorites, setFavorites] = useState<string[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem('dokkan.favorites') ?? '[]') as string[];
+      return JSON.parse(localStorage.getItem(`dokkan.favorites${storageScope()}`) ?? '[]') as string[];
     } catch {
       return [];
     }
@@ -108,7 +109,7 @@ export default function InvoiceBuilder({
   function toggleFavorite(id: string) {
     setFavorites((prev) => {
       const next = prev.includes(id) ? prev.filter((f) => f !== id) : [...prev, id];
-      localStorage.setItem('dokkan.favorites', JSON.stringify(next));
+      localStorage.setItem(`dokkan.favorites${storageScope()}`, JSON.stringify(next));
       return next;
     });
   }
@@ -207,7 +208,7 @@ export default function InvoiceBuilder({
 
   // Cart survives navigation/refresh: saved per invoice kind on this
   // device, restored once item details load, cleared on submit.
-  const cartStorageKey = `dokkan.cart.${kind}`;
+  const cartStorageKey = `dokkan.cart${storageScope()}.${kind}`;
   const [cartRestored, setCartRestored] = useState(false);
   useEffect(() => {
     if (state.status !== 'ready' || cartRestored) return;
