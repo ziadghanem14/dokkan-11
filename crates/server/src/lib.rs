@@ -3122,7 +3122,7 @@ fn license_slot() -> &'static std::sync::RwLock<Option<SignedLicense>> {
         let cached = std::fs::read_to_string(license_cache_path())
             .ok()
             .and_then(|t| serde_json::from_str::<SignedLicense>(&t).ok())
-            .filter(|l| verify_license(l));
+            .filter(verify_license);
         std::sync::RwLock::new(cached)
     })
 }
