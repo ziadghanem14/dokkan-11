@@ -3068,6 +3068,248 @@ pub async fn cloud_has_pending_purchases() -> bool {
 }
 
 
+// ---------- subscription license enforcement ----------
+// The owner admin dashboard signs a license (Ed25519). A provisioned
+// company server gets CASHIER_ADMIN_URL/CASHIER_COMPANY_ID/
+// CASHIER_COMPANY_KEY, fetches the license, verifies it against the
+// pinned public key below, caches the last valid one, and computes:
+// active/trial -> full work; 14 days after end_date -> grace, full
+// work; after that (or suspended, or >30 days since the last valid
+// license while offline) -> read-only: login, reads, reports and
+// export keep working, every write is refused server-side. Without
+// the env vars (MVP permanent, development) nothing changes.
+// Rotating the admin signing key requires a new client build with the
+// new pinned key; old licenses then stop verifying.
+const LICENSE_PUBLIC_KEY_HEX: &str =
+    "0372983d5cbc1f4907547a1226e2e8edf6bcc2e7bd4f5d9006b38101aeb0b651";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct LicensePayload {
+    company_id: i64,
+    name: String,
+    plan: String,
+    status: String,
+    end_date: Option<String>,
+    #[serde(default)]
+    grace_days: i64,
+    #[serde(default)]
+    offline_grace_days: i64,
+    issued_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SignedLicense {
+    payload: LicensePayload,
+    payload_b64: String,
+    signature_hex: String,
+}
+
+fn license_configured() -> bool {
+    ["CASHIER_ADMIN_URL", "CASHIER_COMPANY_ID", "CASHIER_COMPANY_KEY"]
+        .iter()
+        .all(|k| std::env::var(k).is_ok_and(|v| !v.trim().is_empty()))
+}
+
+fn license_cache_path() -> std::path::PathBuf {
+    cloud_sync_dir().join("license.json")
+}
+
+static LICENSE: std::sync::OnceLock<std::sync::RwLock<Option<SignedLicense>>> =
+    std::sync::OnceLock::new();
+
+fn license_slot() -> &'static std::sync::RwLock<Option<SignedLicense>> {
+    LICENSE.get_or_init(|| {
+        let cached = std::fs::read_to_string(license_cache_path())
+            .ok()
+            .and_then(|t| serde_json::from_str::<SignedLicense>(&t).ok())
+            .filter(|l| verify_license(l));
+        std::sync::RwLock::new(cached)
+    })
+}
+
+fn verify_license(lic: &SignedLicense) -> bool {
+    use base64::Engine;
+    let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(&lic.payload_b64) else {
+        return false;
+    };
+    // The signed bytes must be exactly the payload we act on.
+    let Ok(payload) = serde_json::from_slice::<LicensePayload>(&raw) else {
+        return false;
+    };
+    if payload.company_id != lic.payload.company_id
+        || payload.plan != lic.payload.plan
+        || payload.status != lic.payload.status
+        || payload.end_date != lic.payload.end_date
+        || payload.issued_at != lic.payload.issued_at
+    {
+        return false;
+    }
+    let Ok(sig) = hex::decode(&lic.signature_hex) else {
+        return false;
+    };
+    verify_ed25519(LICENSE_PUBLIC_KEY_HEX, &raw, &sig)
+}
+
+fn verify_ed25519(public_key_hex: &str, msg: &[u8], sig: &[u8]) -> bool {
+    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    let Ok(key_bytes) = hex::decode(public_key_hex) else { return false };
+    let Ok(key_array) = <[u8; 32]>::try_from(key_bytes.as_slice()) else { return false };
+    let Ok(key) = VerifyingKey::from_bytes(&key_array) else { return false };
+    let Ok(sig_array) = <[u8; 64]>::try_from(sig) else { return false };
+    key.verify(msg, &Signature::from_bytes(&sig_array)).is_ok()
+}
+
+/// Effective status today: active | trial | grace | read_only.
+/// Pure so tests can pin every boundary.
+fn effective_license_status(
+    payload: &LicensePayload,
+    today: NaiveDate,
+    now_ts: i64,
+) -> &'static str {
+    if payload.status == "suspended" {
+        return "read_only";
+    }
+    if payload.plan == "permanent" {
+        return "active";
+    }
+    let offline_days = if payload.offline_grace_days > 0 { payload.offline_grace_days } else { 30 };
+    if now_ts - payload.issued_at > offline_days * 86400 {
+        return "read_only";
+    }
+    let Some(end) = payload
+        .end_date
+        .as_deref()
+        .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+    else {
+        return "read_only";
+    };
+    if today <= end {
+        return if payload.plan == "trial" { "trial" } else { "active" };
+    }
+    let grace = if payload.grace_days > 0 { payload.grace_days } else { 14 };
+    if today <= end + chrono::Duration::days(grace) {
+        return "grace";
+    }
+    "read_only"
+}
+
+fn license_read_only() -> bool {
+    if !license_configured() {
+        return false;
+    }
+    let guard = license_slot().read().unwrap();
+    match guard.as_ref() {
+        // Configured but no valid license ever fetched: the offline
+        // allowance cannot start, so writes wait for a license.
+        None => true,
+        Some(lic) => {
+            effective_license_status(&lic.payload, Utc::now().date_naive(), Utc::now().timestamp())
+                == "read_only"
+        }
+    }
+}
+
+async fn refresh_license() -> Result<(), String> {
+    if !license_configured() {
+        return Ok(());
+    }
+    let admin = std::env::var("CASHIER_ADMIN_URL").unwrap().trim_end_matches('/').to_string();
+    let cid = std::env::var("CASHIER_COMPANY_ID").unwrap();
+    let key = std::env::var("CASHIER_COMPANY_KEY").unwrap();
+    let resp = reqwest::Client::new()
+        .post(format!("{admin}/api/companies/{cid}/license"))
+        .header("X-Company-Key", key)
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("license fetch {}", resp.status()));
+    }
+    let lic: SignedLicense = resp.json().await.map_err(|e| e.to_string())?;
+    if !verify_license(&lic) {
+        return Err("license signature invalid".into());
+    }
+    if let Ok(text) = serde_json::to_string(&lic) {
+        let _ = std::fs::write(license_cache_path(), text);
+    }
+    *license_slot().write().unwrap() = Some(lic);
+    Ok(())
+}
+
+fn spawn_license_refresher() {
+    if !license_configured() {
+        return;
+    }
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = refresh_license().await {
+                tracing::warn!("license refresh failed: {e}");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+        }
+    });
+}
+
+async fn license_status() -> Json<serde_json::Value> {
+    if !license_configured() {
+        return Json(serde_json::json!({"configured": false, "status": "active"}));
+    }
+    let guard = license_slot().read().unwrap();
+    match guard.as_ref() {
+        None => Json(serde_json::json!({"configured": true, "status": "read_only"})),
+        Some(lic) => {
+            let status = effective_license_status(
+                &lic.payload,
+                Utc::now().date_naive(),
+                Utc::now().timestamp(),
+            );
+            let grace_end = lic.payload.end_date.as_deref().and_then(|d| {
+                NaiveDate::parse_from_str(d, "%Y-%m-%d").ok().map(|end| {
+                    (end + chrono::Duration::days(if lic.payload.grace_days > 0 {
+                        lic.payload.grace_days
+                    } else {
+                        14
+                    }))
+                    .to_string()
+                })
+            });
+            Json(serde_json::json!({
+                "configured": true, "status": status, "plan": lic.payload.plan,
+                "end_date": lic.payload.end_date, "grace_end": grace_end,
+                "company_name": lic.payload.name,
+            }))
+        }
+    }
+}
+
+async fn license_refresh(_user: AuthUser) -> ApiResult<serde_json::Value> {
+    refresh_license()
+        .await
+        .map_err(|_| ApiError::bad_request("تعذّر تحديث حالة الاشتراك، تحقق من الاتصال"))?;
+    Ok(license_status().await)
+}
+
+async fn license_readonly(
+    request: Request<axum::body::Body>,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let path = request.uri().path().to_string();
+    let allowed = request.method() == Method::GET
+        || path == "/auth/register-company"
+        || path == "/auth/login"
+        || path == "/auth/pin-login"
+        || path == "/auth/refresh"
+        || path == "/auth/logout"
+        || path == "/license/refresh";
+    if license_read_only() && !allowed {
+        return Err(ApiError::forbidden(
+            "انتهى الاشتراك، النظام في وضع القراءة والتقارير فقط حتى التجديد",
+        ));
+    }
+    Ok(next.run(request).await)
+}
+
 async fn mirror_readonly(
     request: Request<axum::body::Body>,
     next: Next,
@@ -3075,7 +3317,7 @@ async fn mirror_readonly(
     let readonly = std::env::var("DOKKAN_MIRROR_READONLY").is_ok_and(|v| v == "1");
     let path = request.uri().path().to_string();
     let allowed =
-        request.method() == Method::GET || path.starts_with("/auth/") || path == "/sync/mirror" || path == "/sync/backup" || path == "/pending-purchases" || path.starts_with("/sync/pending-purchases");
+        request.method() == Method::GET || path.starts_with("/auth/") || path == "/sync/mirror" || path == "/sync/backup" || path == "/pending-purchases" || path.starts_with("/sync/pending-purchases") || path == "/license/refresh";
     if readonly && !allowed {
         return Err(ApiError::forbidden(
             "النسخة المنشورة عبر الإنترنت للمتابعة فقط، والبيع والتعديل من جهاز المحل ويصلان إلى هنا بالمزامنة",
@@ -3085,8 +3327,11 @@ async fn mirror_readonly(
 }
 
 pub fn router(state: AppState) -> Router {
+    spawn_license_refresher();
     let router = Router::new()
         .route("/health", get(health))
+        .route("/license/status", get(license_status))
+        .route("/license/refresh", post(license_refresh))
         .route("/openapi.json", get(openapi))
         .route("/auth/register-company", post(register_company))
         .route("/auth/login", post(login))
@@ -3184,6 +3429,7 @@ pub fn router(state: AppState) -> Router {
         // frontend origin before any public deployment.
         .layer(middleware::from_fn(mark_dirty_on_write))
         .layer(middleware::from_fn(mirror_readonly))
+        .layer(middleware::from_fn(license_readonly))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state);
@@ -3232,5 +3478,62 @@ mod update_tests {
         assert!(version_newer("2026-12-24.14", "2026-12-24.13"));
         assert!(!version_newer("2026-12-24.13", "2026-12-24.13"));
         assert!(!version_newer("2026-12-24.9", "2026-12-24.13"));
+    }
+}
+
+#[cfg(test)]
+mod license_tests {
+    use super::{effective_license_status, verify_license, LicensePayload, SignedLicense};
+    use chrono::NaiveDate;
+
+    fn payload(plan: &str, status: &str, end: Option<&str>, issued_at: i64) -> LicensePayload {
+        LicensePayload {
+            company_id: 7, name: "Test".into(), plan: plan.into(), status: status.into(),
+            end_date: end.map(str::to_string), grace_days: 14, offline_grace_days: 30, issued_at,
+        }
+    }
+    fn day(s: &str) -> NaiveDate { NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap() }
+    const NOW: i64 = 1_800_000_000;
+
+    #[test]
+    fn active_grace_then_read_only() {
+        let p = payload("annual", "active", Some("2027-01-31"), NOW);
+        assert_eq!(effective_license_status(&p, day("2027-01-31"), NOW), "active");
+        assert_eq!(effective_license_status(&p, day("2027-02-01"), NOW), "grace");
+        assert_eq!(effective_license_status(&p, day("2027-02-14"), NOW), "grace");
+        assert_eq!(effective_license_status(&p, day("2027-02-15"), NOW), "read_only");
+    }
+    #[test]
+    fn permanent_never_expires_and_suspended_is_read_only() {
+        let p = payload("permanent", "active", None, NOW - 999 * 86400);
+        assert_eq!(effective_license_status(&p, day("2030-01-01"), NOW), "active");
+        let p = payload("annual", "suspended", Some("2028-01-01"), NOW);
+        assert_eq!(effective_license_status(&p, day("2027-06-01"), NOW), "read_only");
+    }
+    #[test]
+    fn offline_allowance_is_30_days() {
+        let p = payload("annual", "active", Some("2028-01-01"), NOW - 31 * 86400);
+        assert_eq!(effective_license_status(&p, day("2027-06-01"), NOW), "read_only");
+        let p = payload("annual", "active", Some("2028-01-01"), NOW - 29 * 86400);
+        assert_eq!(effective_license_status(&p, day("2027-06-01"), NOW), "active");
+    }
+    #[test]
+    fn renewal_restores_active() {
+        let old = payload("annual", "read_only", Some("2026-12-01"), NOW);
+        assert_eq!(effective_license_status(&old, day("2027-01-02"), NOW), "read_only");
+        let renewed = payload("annual", "active", Some("2028-01-02"), NOW);
+        assert_eq!(effective_license_status(&renewed, day("2027-01-02"), NOW), "active");
+    }
+    #[test]
+    fn forged_license_is_rejected() {
+        use base64::Engine;
+        let p = payload("annual", "active", Some("2028-01-01"), NOW);
+        let raw = serde_json::to_vec(&p).unwrap();
+        let lic = SignedLicense {
+            payload: p,
+            payload_b64: base64::engine::general_purpose::STANDARD.encode(raw),
+            signature_hex: "00".repeat(64),
+        };
+        assert!(!verify_license(&lic));
     }
 }

@@ -13,7 +13,7 @@ const inTauri = '__TAURI_INTERNALS__' in window;
 if (import.meta.env.PROD && !inTauri && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
-      .register('/sw.js')
+      .register('sw.js')
       .then((registration) => registration.update())
       .catch(() => {
         // Offline shell is an enhancement; the app still works online.

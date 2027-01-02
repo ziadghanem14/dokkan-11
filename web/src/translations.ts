@@ -1286,5 +1286,17 @@ export const EN: Record<string, string> = {
  "عصائر": "Juices",
  "مياه": "Water",
  "مشروبات ساخنة": "Hot drinks",
- "مشروبات طاقة": "Energy drinks"
+ "مشروبات طاقة": "Energy drinks",
+ "الاشتراك": "Subscription",
+ "الاشتراك نشط": "Subscription active",
+ "تجربة": "Trial",
+ "فترة سماح": "Grace period",
+ "قراءة فقط": "Read only",
+ "تحديث الحالة": "Refresh status",
+ "انتهى الاشتراك، قراءة وتقارير فقط حتى التجديد": "Subscription ended, read and reports only until renewal",
+ "انتهى الاشتراك، النظام في وضع القراءة والتقارير فقط حتى التجديد": "Subscription ended, the system is read and reports only until renewal",
+ "تعذّر تحديث حالة الاشتراك، تحقق من الاتصال": "Could not refresh subscription status, check your connection",
+ "انتهى الاشتراك، فترة سماح حتى ${license.grace_end ?? ''}": "Subscription ended, grace period until ${license.grace_end ?? ''}",
+ "فترة سماح حتى ${license.grace_end ?? ''}": "Grace period until ${license.grace_end ?? ''}",
+ "حتى ${license.end_date}": "Until ${license.end_date}"
 };

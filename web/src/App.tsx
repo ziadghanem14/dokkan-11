@@ -38,6 +38,7 @@ import {
 import { applyPrefs, loadPrefs } from './prefs';
 import { applyLang } from './i18n';
 import { normalizeSearch } from './format';
+import { LicenseBanner } from './components/LicenseStatus';
 import { ErrorBox, Loading } from './components/ui';
 import { SessionContext, type Page, type Session } from './context';
 import Auth from './pages/Auth';
@@ -590,6 +591,7 @@ export default function App() {
           </header>
 
           <AlertStrip session={session} onNavigate={setPage} />
+          <LicenseBanner />
 
           <main className="mx-auto max-w-[1600px] p-4 lg:px-8 lg:py-5">
             <div key={page} className="page-in">

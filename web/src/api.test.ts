@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeServerUrl } from './api';
+import { browserBasePath, normalizeServerUrl } from './api';
+
+describe('browserBasePath', () => {
+  it('extracts the company path, root stays empty', () => {
+    expect(browserBasePath('/c/alnoor/')).toBe('/c/alnoor');
+    expect(browserBasePath('/c/alnoor/health')).toBe('/c/alnoor');
+    expect(browserBasePath('/')).toBe('');
+    expect(browserBasePath('/mvp-closing/')).toBe('');
+    expect(browserBasePath('/c/')).toBe('');
+  });
+});
 
 describe('normalizeServerUrl', () => {
   it('adds https and strips trailing slash', () => {

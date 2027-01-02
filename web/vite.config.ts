@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react';
 
 // Tauri expects a fixed dev port and ignores src-tauri changes.
 export default defineConfig({
+  // Relative assets: the same build serves at / and under /c/<sub>/.
+  base: './',
   plugins: [react()],
   clearScreen: false,
   server: {

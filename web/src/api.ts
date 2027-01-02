@@ -103,11 +103,20 @@ export async function checkServerUrl(input: string): Promise<string> {
   return url;
 }
 
+/** Company online copies may live under a path on a shared host
+ *  (…/c/<subdomain>/, temporary until a product domain exists).
+ *  The API then sits under that same prefix; root installs return ''. */
+export function browserBasePath(pathname: string): string {
+  const m = pathname.match(/^\/c\/[a-z0-9][a-z0-9-]*\//);
+  return m ? m[0].slice(0, -1) : '';
+}
+
 // In a phone/PC browser the UI is served by dokkan-server itself, so the
-// API is the same origin. Vite dev (5173) still talks to the dev server.
+// API is the same origin (+ company path when under /c/<sub>/).
+// Vite dev (5173) still talks to the dev server.
 const BROWSER_API =
   typeof window !== 'undefined' && window.location.port !== '5173'
-    ? window.location.origin
+    ? window.location.origin + browserBasePath(window.location.pathname)
     : 'http://127.0.0.1:8080';
 
 export function apiUrl(): string {
@@ -120,9 +129,15 @@ export function apiUrl(): string {
  *  switching companies never mixes sessions, carts or queued sales.
  *  Desktop/web keep the legacy unscoped keys. */
 export function storageScope(): string {
-  return NEEDS_SERVER_ADDRESS && storedServerUrl()
-    ? `.${encodeURIComponent(storedServerUrl())}`
-    : '';
+  if (NEEDS_SERVER_ADDRESS && storedServerUrl()) {
+    return `.${encodeURIComponent(storedServerUrl())}`;
+  }
+  // Companies sharing one host under /c/<sub>/ must not share tokens,
+  // caches or saved accounts with each other or with the root install.
+  if (typeof window !== 'undefined' && browserBasePath(window.location.pathname)) {
+    return `.${encodeURIComponent(window.location.origin + browserBasePath(window.location.pathname))}`;
+  }
+  return '';
 }
 
 export interface Tokens {

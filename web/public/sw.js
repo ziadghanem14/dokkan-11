@@ -1,7 +1,9 @@
 // Dokkan service worker: the app shell and assets work offline after
 // the first load, so the POS opens with the connection down. API calls
 // are never cached here — data caching/outbox live in the app itself.
-const CACHE = 'cashier-shell-v3';
+const CACHE = 'cashier-shell-v4';
+// Scope-relative: '/' at root, '/c/<sub>/' for a company path install.
+const BASE = new URL('./', self.location.href).pathname;
 const API_PREFIXES = [
   '/auth/', '/me', '/branches', '/warehouses', '/parties', '/items',
   '/invoices', '/payments', '/stock/', '/aging', '/trial-balance',
@@ -15,7 +17,7 @@ const API_PREFIXES = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.add('/')).then(() => self.skipWaiting()),
+    caches.open(CACHE).then((cache) => cache.add(BASE)).then(() => self.skipWaiting()),
   );
 });
 
@@ -31,7 +33,9 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
-  if (API_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(prefix))) {
+  if (!url.pathname.startsWith(BASE)) return;
+  const rel = `/${url.pathname.slice(BASE.length)}`;
+  if (API_PREFIXES.some((prefix) => rel === prefix || rel.startsWith(prefix))) {
     return;
   }
   // Navigations are network-first: the cached shell once pinned the
@@ -43,11 +47,11 @@ self.addEventListener('fetch', (event) => {
         .then(async (response) => {
           if (response.ok) {
             const cache = await caches.open(CACHE);
-            cache.put('/', response.clone());
+            cache.put(BASE, response.clone());
           }
           return response;
         })
-        .catch(() => caches.match('/')),
+        .catch(() => caches.match(BASE)),
     );
     return;
   }

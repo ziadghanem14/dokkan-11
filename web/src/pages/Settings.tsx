@@ -13,6 +13,7 @@ import { todayIso } from '../format';
 import { BUILD } from '../build';
 import { loadPrefs, savePrefs, type DevicePrefs } from '../prefs';
 import LanguageToggle from '../components/LanguageToggle';
+import { LicenseSection } from '../components/LicenseStatus';
 import AuditLog from './AuditLog';
 import { Tabs } from './Grouped';
 import ImportPage from './Import';
@@ -228,6 +229,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
             content: (
               <div className="grid items-start gap-4 lg:grid-cols-2">
                 {NEEDS_SERVER_ADDRESS && <ServerAddressSection />}
+                <LicenseSection />
                 <ShopIdentitySection />
                 <PinSection />
                 <PasswordSection />
